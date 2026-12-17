@@ -2,11 +2,11 @@
 
 ## 1. Каркас, конфигурация, гейт
 
-- [ ] 1.1 Завести Go-модуль и раскладку модулей по `design.md` («Карта модулей»); проверить: `go build ./...`, `go vet ./...`, `cmd/agent --help` печатает режимы `serve`, `ask`, `status`, `approve`, `reject`, `reply`, `watch`.
-- [ ] 1.2 `internal/config` (только stdlib): флаги запуска, окружение (секреты + контракт ТЗ), строгий JSON-конфиг по `AGENT_CONFIG`/`--config` (`DisallowUnknownFields`), дефолты, `-1` для целочисленных лимитов, запрет `-1` для duration-ключей, непустые `model`/`pool`; перечень и значения — `docs/contracts.md`, раздел «Конфигурация»; проверить: unit-тесты дефолтов, `-1`, неизвестного поля конфига, битого JSON, отсутствующей переменной окружения, пустых `model`/`pool`. Сверка `model`/`pool` с реестром — в 6.13 (`internal/llm`).
-- [ ] 1.3 `./scripts/check.sh` (`gofmt`, `go vet`, `staticcheck`, `go test -race`) и CI на тот же скрипт; проверить: зелёный, на неотформатированном файле падает и называет его.
-- [ ] 1.4 Тест правил импорта по `design.md`: `domain`/`config`/`logging` — только stdlib, `channel/*` не импортирует `agents`/`gate`/`executor`/`target`/`planner`/`store`, `agentygo` — только в `agents/*`, `llm`, `store`, `orchestrator`; проверить: падает на запрещённом импорте.
-- [ ] 1.5 `internal/logging`: `slog` JSON в stdout, подробные поля, подменяемый приёмник; проверить: запись в подменяемый приёмник, `DEEPSEEK_API_KEY` и ключ SSH в вывод не попадают.
+- [x] 1.1 Завести Go-модуль и раскладку модулей по `design.md` («Карта модулей»); проверить: `go build ./...`, `go vet ./...`, `cmd/agent --help` печатает режимы `serve`, `ask`, `status`, `approve`, `reject`, `reply`, `watch`.
+- [x] 1.2 `internal/config` (только stdlib): флаги запуска, окружение (секреты + контракт ТЗ), строгий JSON-конфиг по `AGENT_CONFIG`/`--config` (`DisallowUnknownFields`), дефолты, `-1` для целочисленных лимитов, запрет `-1` для duration-ключей, непустые `model`/`pool`; перечень и значения — `docs/contracts.md`, раздел «Конфигурация»; проверить: unit-тесты дефолтов, `-1`, неизвестного поля конфига, битого JSON, отсутствующей переменной окружения, пустых `model`/`pool`. Сверка `model`/`pool` с реестром — в 6.13 (`internal/llm`).
+- [x] 1.3 `./scripts/check.sh` (`gofmt`, `go vet`, `staticcheck`, `go test -race`) и CI на тот же скрипт; проверить: зелёный, на неотформатированном файле падает и называет его.
+- [x] 1.4 Тест правил импорта по `design.md`: `domain`/`config`/`logging` — только stdlib, `channel/*` не импортирует `agents`/`gate`/`executor`/`target`/`planner`/`store`, `agentygo` — только в `agents/*`, `llm`, `store`, `orchestrator`; проверить: падает на запрещённом импорте.
+- [x] 1.5 `internal/logging`: `slog` JSON в stdout, подробные поля, подменяемый приёмник; проверить: запись в подменяемый приёмник, `DEEPSEEK_API_KEY` и ключ SSH в вывод не попадают.
 
 ## 2. Домен, журнал, хранилище, память
 
