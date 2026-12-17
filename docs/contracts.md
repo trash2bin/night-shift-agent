@@ -1,0 +1,686 @@
+# Форматы и контракты
+
+Единственное место точных форматов, полей, значений и схем `night-shift-agent`. Поведение — в спеках
+`openspec/`, обоснования — в `design.md`, поведение ядра — в `docs/core-behaviors.md`.
+
+## Конфигурация
+
+Входы процесса разделены на три вида:
+
+- **Флаги запуска** — режим работы и его аргументы: подкоманды `serve`, `ask <text>`, `status [<id>]`,
+  `approve <id> ["<note>"]`, `reject <id> "<reason>"`, `reply <id> "<text>"`, `watch <id>`,
+  служебный `--sandbox-child` (launcher песочницы) и глобальный `--config <path>` (указывается до
+  подкоманды: `agent --config <path> status`).
+- **Окружение** — только секреты и контракт ТЗ: `DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL`,
+  `TARGET_SSH_HOST`, `TARGET_SSH_USER`, `TARGET_SSH_KEY`, `TARGET_SSH_KEY_HOST` (хостовая сторона
+  монтирования ключа; читает compose, не процесс), путь к конфигу `AGENT_CONFIG`, а также
+  `AGENT_WEB_HOST_PORT` (интерполяция compose для публикации порта на loopback; процесс его не
+  читает). Остальные настройки сервиса в окружении не читаются.
+- **JSON-конфиг сервиса** — файл по `AGENT_CONFIG` (по умолчанию `/etc/agent/config.json`),
+  переопределяется флагом `--config`. Формат — JSON: `encoding/json` уже в проекте, реестр моделей
+  ядра тоже JSON, вторая зависимость на YAML не нужна. Файл разбирается строго
+  (`DisallowUnknownFields`): неизвестное поле, нечитаемый файл или неверное значение — сервис не
+  стартует и называет путь с полем.
+
+| Ключ | По умолчанию | Смысл |
+|---|---|---|
+| `model` | — (обязателен) | идентификатор модели из секции `models` реестра; проверяется по `Registry.Models` на старте, уходит в `core.Budget.Model` |
+| `pool` | — (обязателен) | имя пула из секции `pools` реестра; проверяется по `Registry.Pools` на старте, уходит в `core.Budget.Pool` |
+| `model_registry` | `/etc/agent/models.json` | реестр моделей ядра |
+| `state_dir` | `/var/lib/agent` | состояние задач, черновики, бэкапы, память |
+| `journal_path` | `/var/log/agent/journal.jsonl` | журнал задач (контрактный путь) |
+| `control_socket` | `/var/lib/agent/control.sock` | unix-сокет службы задач для CLI |
+| `gate_rules` | `""` (значит `<state_dir>/gate-rules.json`) | файл переопределения правил гейта |
+| `plans_per_task` | `10` | максимум принятых планов на задачу; `-1` — без лимита |
+| `verify_rounds` | `3` | максимум раундов проверки; `-1` — без лимита |
+| `plan_max_actions` | `20` | максимум действий в одном плане; `-1` — без лимита |
+| `plan_add_batch_max` | `20` | максимум действий за один вызов `add_actions`; `-1` — без лимита |
+| `plan_add_calls_max` | `10` | максимум вызовов `add_actions` на один черновик; `-1` — без лимита |
+| `plan_action_repeat_max` | `5` | максимум значения `repeat` у действия; `-1` — без лимита |
+| `plan_pool_reset_on_new_plan` | `false` | при одобрении нового плана очищать пул одобренных действий прошлых планов (`true`) или добавлять новые, сохраняя старые и их счётчики (`false`); оба режима регламентированы и обкатываются на стендах |
+| `disable_ask_user` | `false` | убрать встроенный тул `ask_user` из ops-сессии (`Options.DisableAskUser: true`); у verify он выключен всегда |
+| `script_max_lines` | `120` | максимум строк скрипта `run_script`; `-1` — без лимита |
+| `replies` | `20` | максимум ответов человека, возобновляющих сессию; `-1` — без лимита |
+| `task_timeout` | `30m` | активное время жизни задачи; только строка Go duration, `-1` не принимается |
+| `script_output_cap` | `262144` | предел вывода `run_script`, байт |
+| `read_output_cap` | `262144` | предел вывода `bash`, моста `target_read` и результата `execute_plan_action`, байт |
+| `command_timeout` | `30s` | таймаут читающей команды `bash` по умолчанию |
+| `command_timeout_max` | `300s` | потолок `timeout_ms` вызова `bash` и таймаут действия плана |
+| `memory_notes` | `40` | сколько заметок вклеивается в системный промпт ops |
+| `memory_note_max_bytes` | `4096` | предел размера одной заметки, байт |
+| `session_max_turns` | `60` | `core.Budget.MaxTurns`; `-1` — сентинел `math.MaxInt32` |
+| `session_max_tool_calls` | `300` | `core.Budget.MaxToolCalls`; `-1` — `math.MaxInt32` |
+| `session_max_duration` | `30m` | `core.Budget.MaxDurationMillis`, активное время сессии; только строка Go duration |
+| `session_max_cost_usd` | `-1` | `core.Budget.MaxCostUSD`; `<= 0` — проверка стоимости выключена |
+| `parking_ttl` | `876000h` | `core.LoopConfig.ParkingTTLMillis`; ≈ 100 лет, практически не истекает |
+| `tool_parallelism` | `6` | `core.LoopConfig.MaxToolParallelism` (параллельные провайдерные тулы; дефолт ядра — 4, у нас 6) |
+| `tool_rate_per_second` | `50` | `core.LoopConfig.ToolRatePerSecond` (дефолт ядра — 5) |
+| `tool_rate_burst` | `10` | `core.LoopConfig.ToolRateBurst` (дефолт ядра — 1) |
+| `extra_turns` | `2` | `core.LoopConfig.ExtraTurns` |
+
+Длительности в конфиге — строки положительных Go duration (`30m`, `876000h`); `-1` для них не принимается (только для целочисленных лимитов).
+
+Отображение значений на поля ядра:
+
+- `model` → `core.Budget.Model`, `pool` → `core.Budget.Pool`; оба обязательны, пустые отклоняет и
+  `validateBudget`, и `SessionState.Validate`, и `store.LoadDefaultBudget`.
+- `session_max_turns -1` → `math.MaxInt32`, `session_max_tool_calls -1` → `math.MaxInt32`,
+  `session_max_cost_usd <= 0` → `0` (ядро читает `<= 0` как «проверки нет»). `-1` принимают только
+  целочисленные лимиты; duration-ключи (`task_timeout`, `session_max_duration`, `parking_ttl`,
+  `command_timeout`, `command_timeout_max`) — только строки Go duration, `-1` для них не
+  разбирается и валит старт.
+- `parking_ttl` → `ParkingTTLMillis`; значение `< 1` ядро молча заменяет дефолтом 24 часа.
+- `plans_per_task`, `verify_rounds`, `plan_max_actions`, `plan_add_batch_max`,
+  `plan_add_calls_max`, `plan_action_repeat_max`, `script_max_lines`, `replies` — целочисленные
+  лимиты приложения, `-1` значит «без лимита». `task_timeout` — активное время задачи, только
+  положительная Go duration.
+- Пути по умолчанию: журнал, состояние, сокет и файл правил вычисляются от `state_dir`.
+- Пример конфига в репозитории — `config.example.json` в корне; в образ он кладётся как
+  `/etc/agent/config.json`.
+
+Настройки, значения которых обкатываются на стендах и уточняются по итогам испытаний (меняются
+только ключом конфига, без правок кода): `plan_pool_reset_on_new_plan` (по умолчанию `false`;
+режим `true` тоже регламентирован — очистка пула при одобрении нового плана — и проверяется
+сценариями), `plan_add_batch_max`, `plan_add_calls_max`, `plan_action_repeat_max`,
+`plan_max_actions`, `tool_parallelism` (по умолчанию `6`), `tool_rate_per_second`,
+`tool_rate_burst`, `extra_turns`.
+
+При нечитаемом или неразобранном реестре, нечитаемом или неразобранном JSON-конфиге, неизвестном
+поле конфига, отсутствующей обязательной переменной окружения, неизвестных `model`/`pool`, битом
+файле правил сервис не стартует и называет путь, поле или переменную. Ключи и типы разбирает
+`internal/config` (только stdlib); сверку `model`/`pool` с загруженным реестром выполняет
+`internal/llm` после `LoadRegistry` до сборки `Dependencies` — `config` не импортирует `agentygo`.
+
+Константы кода (не конфиг):
+
+- `UserID` сессий ядра — `"duty"`; `FrontID` — `"agent"`, регистрируется один раз на процесс через
+  `service.RegisterFront("agent")`.
+- `WrapUpPrompt` — текст шаблона сворачивания из `internal/prompts`.
+- `timeout_millis` провайдерных тулов: константа объявления тула `> 0` у `bash`, `run_script`,
+  `remember`, `read_ops_session`, `submit_verdict`. `TimeoutMillis == 0` валит старт сессии ядра, `< 0` значит «без ограничения», поэтому
+  правило `> 0`. У control-тулов (`start_plan`, `add_actions`, `finish_plan`, `execute_plan_action`,
+  `ask_user`) таймаут не объявляется: свой таймаут исполнения действия проверяет код.
+- `agent.Dependencies.Guard` — `agent.NilGuard{}`.
+- Опции сессии: `DisableAskUser` для ops равен `disable_ask_user` (дефолт `false`), для verify —
+  всегда `true`; снимок — в `SessionState.Options`.
+- `internal/prompts` — все тексты для модели (системные промпты, описания тулов, отказы, маркер
+  недоверенного содержимого); литерал такого текста в коде — ошибка.
+
+## Реестр моделей ядра
+
+Файл `model_registry` (по умолчанию `/etc/agent/models.json`), разбирается `llm.LoadRegistry`
+строго: `DisallowUnknownFields`, неизвестное поле — ошибка загрузки с путём и причиной (в том числе
+устаревшее поле `pool` у провайдера).
+
+- Секции: `models` (`id`, `provider`, `capabilities`, `pricing`), `providers` (паттерны ошибок,
+  локдауны, `retries`, `timeout_ms`; поля `pool` нет) и `pools` — именованные упорядоченные цепочки
+  провайдеров: `{"pools":{"smart":["openai","deepseek"]}}`.
+- Каждый провайдер входит хотя бы в один пул. Пустой пул, неизвестный провайдер и повтор в цепочке
+  отклоняют загрузку реестра. Неявного перехода между пулами нет: запасные провайдеры перечисляются
+  в цепочке.
+- Сборка: `llm.LoadRegistry(model_registry)` и
+  `llm.NewRouter(registry, clients, usageSink, meter, logger)`; клиенты — `llm/openai` с
+  `DEEPSEEK_BASE_URL` и `DEEPSEEK_API_KEY`.
+- Стоимость считает роутер по `pricing` реестра: `llm/openai` заполняет только токены
+  (`InputTokens`, `OutputTokens`, `ReasoningTokens`, `CacheReadTokens`, `CacheWriteTokens`). Без
+  реестра или цен `CostUSD` нулевой и денежный потолок не работает.
+- Проверка конфигурации: `model` ∈ `Registry.Models`, `pool` ∈ `Registry.Pools` на старте,
+  ошибка называет переменную. Имя пула ядро сверяет только на первом обращении к модели
+  (`llm.ProviderChain`, `unknown provider pool`).
+
+## Статус и CLI
+
+Форма вывода одна: **JSON-массив объектов задачи** (`status <id>` — массив из одного элемента).
+Поля в фиксированном порядке следования структуры, у необязательных `omitempty`; задачи отсортированы
+по числовому `id`; `id` — десятичная строка (`"7"`); карт и изменчивого времени в выводе нет
+(`updated_at` живёт в вебе и `GET /tasks/{id}`, в `status` не выводится).
+
+```go
+type StatusView struct {
+	ID          string `json:"id"`
+	State       string `json:"state"`
+	Message     string `json:"message"`
+	PlanID      string `json:"plan_id,omitempty"`
+	PlanHash    string `json:"plan_hash,omitempty"`
+	Risk        string `json:"risk,omitempty"`
+	VerifyRound int    `json:"verify_round,omitempty"` // номер последнего раунда проверки
+}
+
+type TaskView struct {
+	ID          string    `json:"id"`
+	State       string    `json:"state"`
+	Message     string    `json:"message"`
+	UpdatedAt   time.Time `json:"updated_at"` // RFC3339 UTC, только веб и GET /tasks/{id}
+	Plan        *Plan     `json:"plan,omitempty"`
+	Verdict     *Verdict  `json:"verdict,omitempty"`
+	VerifyRound int       `json:"verify_round,omitempty"`
+	PlansCount  int       `json:"plans_count"`
+}
+
+type Verdict struct {
+	Round   int     `json:"round"`
+	OK      bool    `json:"ok"`
+	Checks  []Check `json:"checks"`
+	Remarks string  `json:"remarks"`
+}
+
+type Check struct {
+	Name     string `json:"name"`
+	Expected string `json:"expected"`
+	Actual   string `json:"actual"`
+	Pass     bool   `json:"pass"`
+}
+```
+
+Поля `status` — это `StatusView` (без `updated_at`); `status <id>` — массив из одного элемента.
+`TaskView` — проекция для веба и `GET /tasks/{id}`; журнал пишет `Event`, а не `TaskView`.
+Конфигурационный ключ `verify_rounds` (лимит) и поле вывода `verify_round` — разные имена.
+
+Команды CLI (режимы бинарника `agent`): `serve` (демон, команда по умолчанию в образе),
+`--sandbox-child` (служебный launcher песочницы), `ask <text>`, `status [<id>]`, `approve <id> ["<note>"]`,
+`reject <id> "<reason>"`, `reply <id> "<text>"`, `watch <id>`.
+
+| Ситуация | Что делает CLI |
+|---|---|
+| демон работает | запрос к сокету, код 0 при принятом решении |
+| сокет не существует | код ≠ 0, сообщение «task service unavailable at <path>; is the agent daemon running?», задача не создаётся |
+| сокет есть, но нет прав | код ≠ 0, сообщение с путём и причиной |
+| служба отклонила решение | код ≠ 0, текст причины из `409` |
+| `ask` | печатает только идентификатор и выходит сразу: задача уже создана и зафиксирована |
+| `status [<id>]` | печатает JSON-массив (один элемент для `<id>`); неизвестный id — код ≠ 0 |
+| `reject <id> ""` | код ≠ 0 до обращения к службе задач, план остаётся текущим |
+| `watch <id>` | поток событий задачи до завершения или прерывания, только чтение |
+
+HTTP/JSON API (один mux на unix-сокете и TCP):
+
+```
+POST   /tasks                  {"text": "..."}      -> {"id": "7"}
+GET    /tasks                                       -> [{id, state, message, ...}, ...]
+GET    /tasks/{id}                                  -> {id, state, message, ...}
+POST   /tasks/{id}/approve     {"note": "..."}      -> 200 | 409 с причиной
+POST   /tasks/{id}/reject      {"reason": "..."}    -> 200 | 409
+POST   /tasks/{id}/reply       {"text": "..."}      -> 200 | 409
+GET    /tasks/{id}/events                           -> text/event-stream
+GET    /                                          -> веб-интерфейс (только TCP-слушатель)
+```
+
+## Тулы
+
+Наборы закрыты: у ops — ровно восемь имён: `bash`, `start_plan`, `add_actions`, `finish_plan`,
+`ask_user`, `execute_plan_action`, `run_script`, `remember` (при `disable_ask_user: true` —
+семь, без `ask_user`); у verify — ровно `bash` (только чтение), `read_ops_session`, `run_script`,
+`submit_verdict`. `db_query` — фаза 2. Схема аргументов строгая (`jsonschema/v6`): лишнее поле —
+ошибка валидации до исполнения.
+
+Объявление в ядре: `start_plan`, `add_actions`, `finish_plan`, `ask_user`, `execute_plan_action` —
+control-тулы (`core.ToolDef.Control: true`). `Control` — признак объявления (исполнение вне квот,
+таймаута и гейта частоты, последовательно после провайдерных тулов), а не только парковка:
+паркуют только `finish_plan` и встроенный `ask_user`. Ядро исполняет control-тулы последовательно в порядке
+вызовов турна и после всех провайдерных тулов; паркует только один control-тул за турн, парковка
+применяется после цикла. Поэтому `start_plan`/`add_actions`/`finish_plan` в одном турне идут в
+порядке, написанном моделью, а несколько `execute_plan_action` в одном турне исполняются по одному
+в порядке вызовов. Провайдерные тулы (`bash`, `run_script`, `remember`) объявляют
+`timeout_millis > 0` и получают Loop-лимит частоты; они могут исполняться параллельно.
+`Interaction.ID` тул не задаёт: ядро назначает его по id вызова тула.
+
+```json
+bash                  args {"command": string, "timeout_ms"?: int}
+                      result {"exit_code": int, "stdout": string, "stderr": string,
+                              "truncated": bool, "timed_out": bool, "source": string}
+start_plan            args {"title"?: string}
+                      result {"actions": int}
+add_actions           args {"actions": [{"kind": "command", "command": {"argv": [...], "stdin": "..."},
+                                          "reason"?: string, "repeat"?: int},
+                                         {"kind": "file_write", "file": {"path": "/...", "content": "..."},
+                                          "reason"?: string}]}
+                      result {"added": int, "actions": int, "limit": int, "add_calls_left": int}
+finish_plan           args {"summary"?: string}
+                      result (после решения человека) {"decision": "approve"|"reject",
+                              "note": string, "plan_id": string, "plan_hash": string}
+execute_plan_action   args {"plan_id": string, "index": int}
+                      result {"plan_id": string, "index": int, "kind": string,
+                              "action": {"command"?: {"argv": [...], "stdin": "..."},
+                                         "file"?: {"path": string, "size": int, "sha256": string},
+                                         "reason"?: string, "repeat": int},
+                              "exit_code": int, "stdout": string, "stderr": string,
+                              "truncated": bool, "timed_out": bool, "duration_ms": int,
+                              "executions_used": int, "executions_limit": int}
+run_script            args {"script": string, "stdin"?: string, "timeout_ms"?: int}
+                      result {"exit_code": int, "stdout": string, "stderr": string, "truncated": bool}
+remember              args {"note": string, "scope"?: "global"|"server"}; result {"stored": bool}
+read_ops_session      args {"query"?: string, "offset"?: int, "limit"?: int}
+                      result {"items": [{"kind": "message"|"tool_call"|"tool_result", "role": string,
+                                              "text": string, "truncated": bool}],
+                              "total_matches": int, "offset": int, "has_more": bool}
+submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": string,
+                                                    "actual": string, "pass": bool}],
+                              "remarks": string}
+```
+
+Правила значений:
+
+- `bash`: `source` — сама исполненная команда; без `timeout_ms` действует `command_timeout`,
+  значение выше `command_timeout_max` — ошибка вызова; по истечении процесс убивается,
+  `timed_out: true`, возврат уже полученного вывода; класс `mutate` — отказ с указанием собрать
+  план (`start_plan`/`add_actions`/`finish_plan`) и исполнить его действие, класс `forbidden` —
+  отказ с именем правила. Вывод ограничен `read_output_cap`.
+- `start_plan`: открывает черновик плана задачи; необязательный `title` — имя плана (обрезается
+  кодом до 200 символов). Повторный вызов при открытом черновике — ошибка `draft_open:`.
+- `add_actions`: дописывает пачку действий в открытый черновик атомарно; `index` назначает код в
+  порядке добавления (1-based). Каждое `command` проверяется гейтом: `forbidden` отклоняет всю
+  пачку с именем правила. `reason` — зачем действие (необязательное, обрезается до 500 символов).
+  `repeat` — сколько раз действие разрешено исполнить, по умолчанию 1, от 1 до
+  `plan_action_repeat_max`; у `file_write` `repeat` не принимается. Лимиты: размер пачки
+  `plan_add_batch_max`, общее число действий `plan_max_actions`, число вызовов на черновик
+  `plan_add_calls_max`. При превышении пачка отклоняется целиком, черновик сохраняется, ошибка
+  называет текущее число и лимит (`add_limit:`/`plan_limit:`), а модель видит лимиты в описании
+  тула и в результате успешного `add_actions` (`add_calls_left: -1` при `plan_add_calls_max: -1`).
+- `finish_plan`: закрывает черновик — требует непустой черновик; прогоняет проверку схемы и
+  гейта, считает предпросмотр, риск, `plan_id`, `plan_hash`, сохраняет план, очищает черновик и
+  паркует сессию через `tools.Park` с видом `approval` и планом в полезной нагрузке. `summary`
+  (или `title` черновика) обрезается до 200 символов. Отказ планировщика — ошибка, черновик
+  остаётся открытым, парковки нет, счётчик планов не двигается. После возобновления результат
+  вызова несёт решение человека `{decision, note, plan_id, plan_hash}`. Неоткрытый черновик —
+  ошибка `no_open_draft:`; пустой — `draft_empty:`. Если счётчик планов задачи уже равен
+  `plans_per_task`, `finish_plan` не паркует, а задача переходит в `failed` с `Failed: plans_limit`;
+  отказ планировщика — другое: черновик остаётся открытым, счётчик не двигается. После
+  запаркованного `finish_plan` любой следующий control-вызов турна ядро отклоняет ошибкой
+  `AskUserSinglePending`.
+- `execute_plan_action`: один вызов — одно действие одобренного плана (`plan_id`, `index`).
+  Код проверяет: план у задачи есть, решение `approve` записано, `plan_hash` совпал, действие есть
+  в пуле одобренных действий, его счётчик исполнений меньше `repeat`, предусловие всё ещё
+  выполнено. Отказы — шаблоны `internal/prompts/*.tmpl` с машинными префиксами:
+  `plan_not_approved:`, `plan_stale:`, `unknown_action:`, `action_exhausted:`. Исполняется только
+  замороженное действие из хранилища, с таймаутом `command_timeout_max`; перед исполнением берётся
+  замок окна изменения (если ещё не взят) и держится до конца проверки. Результат возвращает модели
+  эхо действия (`command` с `argv`/`stdin` или `file` с `path`/`size`/`sha256`, `reason`,
+  `repeat`), код возврата, оба потока в пределах `read_output_cap`, признаки обрезки и таймаута,
+  длительность и счётчики `executions_used`/`executions_limit` — чтобы модель видела, что именно
+  исполнилось, даже если её контекст сдвинулся. Содержимое `file_write` в эхо не возвращается:
+  только `path`/`size`/`sha256` (контент модель уже передала в `add_actions`). Каждое исполнение
+  пишется в журнал `command` с
+  `exit_code`; `file_write` — `content: "file_write <path>"` и `output_file`.
+- `ask_user` — встроенный тул ядра, ответ по правилу одного исхода `core.Reply` (ниже).
+- `run_script`: лимит строк `script_max_lines`, лимит вывода `script_output_cap`; stateless
+  (временный каталог удаляется).
+- `read_ops_session`: `limit` по умолчанию 50, максимум 200, больше — ошибка вызова; читает через
+  хранилище ядра (`store.SessionStore.LoadHistory` по `ConversationID` ops-сессии).
+- `submit_verdict`: `name` — свободный непустой текст ≤ 64 символов; `checks` может быть пустым;
+  при `ok: false` нужен непустой `checks` либо непустые `remarks`; один вызов на сессию, повторный
+  отклоняется.
+- Результат `bash` и моста `target_read` несёт машинные поля `source` (сама команда) и
+  `truncated`; `run_script` и `execute_plan_action` несут `truncated` и свои поля (эхо действия,
+  вывод, счётчики). Текст для модели — шаблон из `internal/prompts/*.tmpl`.
+
+Ответ на вопрос (`ask_user`) — правило одного исхода `core.Reply`:
+
+- единственный вопрос свободного текста без выбора: приложение шлёт `core.Reply{Text: "<текст>"}`,
+  ядро само подставляет `QuestionID`;
+- вопрос с выбором или несколько вопросов: первый `Reply{Text}` отклоняется `ErrInvalidReply` без
+  изменения состояния; приложение читает `SessionState.PendingInput` через `agent.State` и повторяет
+  `core.Reply{Answers: []core.Answer{{QuestionID: <id вопроса>, Text: "<текст>"}}}` — по одному ответу
+  на каждый вопрос из `PendingInput.FreeText`/`Choices` с тем же текстом;
+- `QuestionID` — id вопроса из `PendingInput.FreeText`/`Choices`, не `PendingInput.ID` (id интеракции);
+- отказ — только `Declined: true` (с необязательным `Text`, который дописывается сообщением
+  пользователя); контрактный CLI команды отказа не имеет;
+- отклонён и повтор — человек получает ошибку, сессия остаётся запаркованной;
+- решение по плану — `core.Reply.Payload` `{"decision","note","plan_id","plan_hash"}` (ядро payload не
+  проверяет; проверка плана и хэша — в приложении до отправки).
+
+## План и предпросмотр
+
+```go
+type Plan struct {
+	ID       string        `json:"id"`        // "<task>-<n>", n — 1-based счётчик принятых планов
+	Task     domain.TaskID `json:"task"`
+	Summary  string        `json:"summary"`   // из модели (finish_plan.summary или title черновика), обрезана кодом до 200 символов
+	Risk     Risk          `json:"risk"`      // считается кодом, модель его не передаёт
+	Actions  []Action      `json:"actions"`
+	PlanHash string        `json:"plan_hash"` // hex(sha256(json.Marshal(actions)))
+}
+
+type Action struct {
+	Index   int            `json:"index"`             // 1-based внутри плана
+	Kind    string         `json:"kind"`              // command | file_write | (фаза 2) sql_exec
+	Command *CommandAction `json:"command,omitempty"` // {argv, stdin?}
+	File    *FileAction    `json:"file,omitempty"`    // {path, content}
+	Reason  string         `json:"reason,omitempty"`  // зачем действие, из add_actions; входит в хэш
+	Repeat  int            `json:"repeat"`            // сколько раз разрешено исполнить, 1..plan_action_repeat_max; входит в хэш
+	Preview Preview        `json:"preview,omitempty"` // считается кодом, не моделью; в хэш не входит
+}
+
+type Preview struct {
+	Diff                string         `json:"diff"`         // unified diff a/ b/, 3 строки контекста
+	NewFile             bool           `json:"new_file"`
+	SizeBefore          int            `json:"size_before"`
+	SHA256Before        string         `json:"sha256_before"`
+	Backup              string         `json:"backup"`
+	Rollback            string         `json:"rollback"`
+	RiskTags            []string       `json:"risk_tags"`
+	Preconditions       []Precondition `json:"preconditions"`
+	ModelClaimsMismatch []string       `json:"model_claims_mismatch"`
+}
+
+type Precondition struct {
+	Kind     string `json:"kind"`     // unit | dir | file | content_sha256
+	Target   string `json:"target"`
+	Expected string `json:"expected"`
+	OK       bool   `json:"ok"`
+}
+```
+
+Правила:
+
+- **Черновик.** Модель собирает план тулами `start_plan` → `add_actions` (можно несколько раз,
+  между ними — чтения `bash`) → `finish_plan`. Черновик — поле задачи в `<state volume>`, один
+  открытый черновик на задачу; он переживает рестарт (продолжение — по файлу задачи, без
+  реконструкции по истории диалога) и очищается успешным `finish_plan` или завершением задачи.
+  Порядок действий — порядок добавления; `index` назначает код. `finish_plan` — единственная
+  парковка в `awaiting_approval`; `start_plan`/`add_actions` не паркуют и счётчик планов не
+  двигают.
+- `plan_id` = `"<task>-<n>"`, `n` — 1-based счётчик **принятых** планов задачи: план, отвергнутый
+  планировщиком, счётчик не двигает; отклонённый человеком план — двигает.
+- `plan_hash` = `hex(sha256(json.Marshal(actions)))`: действия маршалятся полями структуры в их
+  порядке (`index`, `kind`, `command`, `file`, `reason`, `repeat`), пустые необязательные поля
+  (`command`, `file`, `stdin`, `reason`) опущены; `summary` и `preview` в хэш не входят (`preview`
+  с тегом `omitempty` обнуляется перед маршалингом). Имя ключа — `plan_hash` везде: в плане,
+  решении, `TaskView` и журнале (`hash` не используется).
+- **Пул одобренных действий.** У задачи есть пул записей из одобренных планов: ключ
+  `(plan_id, index)`, внутри — замороженное действие, его `preview`/предусловия, счётчик
+  `executions_used` (стартует с 0) и предел `repeat` из действия. При одобрении плана: если
+  `plan_pool_reset_on_new_plan` равно `true` — записи прошлых планов и их счётчики очищаются,
+  добавляются записи нового плана; если `false` — записи нового плана добавляются к старым, старые
+  счётчики сохраняются. Отклонённый человеком план пул не меняет (ничего не добавляет и не
+  убирает). При вердикте проверки `ok: true` задача закрывается, и планы с пулом и счётчиками
+  обнуляются; при `ok: false` или отсутствии вердикта пул и счётчики сохраняются. Значение
+  значение по умолчанию — `false` (новый план добавляет записи к старым, счётчики сохраняются);
+  режим `true` регламентирован так же и проверяется сценариями; окончательные значения обкатываются
+  по итогам стендов.
+- **Исполнение.** После одобрения модель исполняет замороженные действия по одному вызову
+  `execute_plan_action(plan_id, index)`: сама выбирает порядок, подмножество и момент, но не может
+  изменить аргументы, содержимое или добавить новое действие. Перед каждым исполнением код заново
+  проверяет одобрение, `plan_hash`, наличие записи в пуле, счётчик (`executions_used < repeat`) и
+  предусловия всех действий записи; расхождение — отказ `plan_stale:` и требование нового плана.
+  Несколько вызовов в одном турне исполняются последовательно в порядке вызовов. Ошибка действия
+  (ненулевой код, таймаут, обрыв) возвращается модели результатом; модель решает, повторить ли в
+  пределах `repeat` или предложить новый план. Пропущенные и неисполненные действия попадают в
+  факты исполнения для проверки.
+- **Конец исполнения.** Сессия `ops` завершает работу ответом модели без вызовов тулов (ядро
+  закрывает сессию `succeeded`); сразу после этого задача переходит в `verifying` и запускается
+  проверка. Отдельного тула «закончить исполнение» нет.
+- **Замок окна изменения.** Замок берётся на первом `execute_plan_action` и держится до конца
+  следующей проверки (или завершения задачи); пока модель думает между вызовами или задача ждёт
+  человека в `awaiting_*`, замок остаётся у неё. Ожидание другой задачи на занятом замке ограничено
+  её `task_timeout`; оператор может выключить `ask_user` ключом `disable_ask_user`. Чтения других
+  задач не блокируются; вторая задача с одобренным действием ждёт в `executing` с сообщением
+  `Waiting for another plan to finish`.
+- Теги риска ставит код; `risk` — `low`, `medium` или `high`:
+
+| Тег | Когда ставится |
+|---|---|
+| `service_restart` | `command` с `systemctl restart`/`reload`/`stop`/`start`/`try-restart` |
+| `package_install` | `command` с `apt`/`apt-get`/`dpkg -i`/`yum`/`dnf` (install, remove, upgrade) |
+| `config_write` | `file_write` в `/etc`, `/lib/systemd/system`, `/usr/lib/systemd/system` |
+| `file_overwrite` | `file_write` в существующий файл |
+| `new_file` | `file_write` в отсутствующий файл |
+| `data_write` | действие `sql_exec` (фаза 2); в первой поставке не встречается |
+
+  Уровень: `high` — есть `service_restart` или `data_write`; `medium` — есть любая запись
+  (`config_write`, `file_overwrite`, `new_file`, `package_install`); иначе `low`.
+- Бэкап: `file_write` перед первой записью сохраняет оригинал в
+  `<state volume>/backups/<task>/<plan_seq>/<action_index>/original` (всё 1-based; путь лежит в
+  `Preview.backup`); в журнал пишется запись `command`, `actor: ops`, `content: "backup <path>"`,
+  `exit_code` `0`/`1`, `output: "size=<n> sha256=<hex>"`; предпросмотр проверяет, что бэкап читается.
+- Запись решения: `{"plan_id", "plan_hash", "decision", "note"}`, `decision` — `approve` или `reject`
+  строчными; `actor` и `ts` живут в журнале, а не в записи решения. Решение возвращается модели
+  результатом `finish_plan`.
+- `index` — 1-based в плане, в `Preview.preconditions`-проекциях, в `executed`/`execute_plan_action`
+  и в карточке веба.
+- Откат: для `file_write` — `file_write` из бэкапа; для `command`, где обратная команда неоднозначна,
+  `Preview.rollback` говорит это прямо. Откат — отдельный план с новым одобрением.
+- Постоянный запретный набор распространяется и на `file_write`: путь нормализуется (абсолютный,
+  без `..` и обхода через симлинки) и запись в `sudoers`/`sudoers.d`, `authorized_keys`,
+  `/etc/shadow`, `sshd_config` (и `sshd_config.d`) отклоняется уже на `add_actions` с именем
+  правила; одобрение плана и файл переопределения этот запрет не снимают.
+- Фаза 2: `sql_exec` и адаптер БД (`Preview` — число строк, примеры, откат по before-image; чтение —
+  под `BEGIN READ ONLY`, изменение — под `SET LOCAL ROLE`; `pg_dump -Fc` перед первым изменением
+  данных с проверкой восстановления).
+
+## Журнал и артефакты вывода
+
+`/var/log/agent/journal.jsonl` (`journal_path`) на volume `agent_journal`: одно событие в
+строке, запись под мьютексом, одна операция `write` на строку. Журнал никогда не перезаписывается и
+не чинится: недописанный хвост игнорируется читателями (`./scripts/acceptance.sh`, чекеры стендов,
+тесты схемы). `ts` — RFC3339 в UTC с секундами, `task` — десятичная строка (`"7"`).
+
+```go
+type Event struct {
+	Ts         time.Time `json:"ts"`
+	Task       string    `json:"task"`
+	Actor      Actor     `json:"actor"`   // human|ops|verify|watcher|system
+	Type       EventType `json:"type"`    // task|plan|approval|rejection|question|reply|command|verify|result
+	Content    string    `json:"content"`
+	ExitCode   *int      `json:"exit_code,omitempty"`
+	Output     string    `json:"output,omitempty"`      // дайджест вывода, только command
+	OutputFile string    `json:"output_file,omitempty"` // абсолютный путь артефакта
+}
+```
+
+`type → actor → content` (точные строки; переводы строк заменяются пробелами):
+
+| `type` | `actor` | `content` |
+|---|---|---|
+| `task` | `system` | `state=<state>` |
+| `plan` | `ops` | компактный JSON `{"plan_id":"7-1","plan_hash":"<64 hex>","risk":"medium","actions":2}` |
+| `approval` | `human` | компактный JSON `{"plan_id":"7-1","plan_hash":"<64 hex>","decision":"approve","note":"..."}` |
+| `rejection` | `human` | тот же JSON с `"decision":"reject"`, причина — в `note` |
+| `question` | `ops` | текст вопроса одной строкой |
+| `reply` | `human` | текст ответа или заметки одной строкой |
+| `command` | `ops` или `verify` | команда одной строкой; `file_write <path>`; `backup <path>` (в `output` — `size=<n> sha256=<hex>`); `exit_code` — код возврата |
+| `verify` | `verify` | компактный JSON `{"round":1,"ok":false,"failed_checks":1,"remarks":"..."}` |
+| `result` | `system` | компактный JSON `{"state":"done"}` или `{"state":"failed","reason":"<код>"}` |
+
+- `exit_code` присутствует тогда и только тогда, когда `type == command`: обычный код возврата,
+  таймаут читающей команды — `124`, обрыв транспорта или SSH — `255`; признак таймаута и факт обрезки
+  идут в `slog`, не в журнал. Запись `command` есть и у команды, не доехавшей до сервера.
+- `file_write` при исполнении журналируется как `command`: `actor: ops`, `content: "file_write <path>"`,
+  `exit_code` `0` или `1`, плюс `output_file`.
+- Чтения планировщика (текущее содержимое файла, наличие юнита) — `command` с `actor: ops` до одобрения.
+- Полный вывод: файл `/var/lib/agent/outputs/<task>/<seq>.out` (абсолютный путь в `output_file`),
+  содержимое — stdout + `\n--stderr--\n` + stderr. `<seq>` — 1-based монотонный счётчик задачи,
+  выводится из уже существующих файлов и переживает рестарт.
+- `output` — дайджест: первые 20 строк или 2048 байт каждого потока, с `…` в конце, если поток
+  обрезан. Лимиты вывода: `read_output_cap` — читающая команда (`bash`, мост),
+  `script_output_cap` — `run_script`.
+- `command`-действие плана исполняется с таймаутом `command_timeout_max`; модель таймаут
+  действия не задаёт.
+- Локальные прогоны скриптов и служебные события идут только в `slog`: схема журнала закрыта.
+  Отпечаток ключа хоста в журнал не пишется.
+
+## message и причины failed
+
+`message` — одна строка на английском, не длиннее 200 символов, всегда непустая и стабильная между
+вызовами при одном состоянии и одних данных задачи. Свободный текст модели попадает только в слоты
+`<text>` (вопрос в `awaiting_reply`) и `<summary>` (сводка плана в `awaiting_approval`, уже обрезана
+кодом до 200 символов); переводы строк заменяются пробелами, слот режется так, чтобы строка уложилась
+в 200 символов.
+
+| Состояние | Шаблон `message` |
+|---|---|
+| `investigating` | `Investigating: task <id> is in progress` |
+| `awaiting_approval` | `Plan ready: <plan_id> <summary>` |
+| `awaiting_reply` | `Question: <text>` |
+| `executing` | `Executing plan <plan_id> (<n> actions)` или `Waiting for another plan to finish`; `<plan_id>` — план последнего исполняемого действия, `<n>` — число действий в нём |
+| `verifying` | `Verifying plan <plan_id>, round <n>`; если плана у задачи нет — `Verifying task <id>, round <n>` |
+| `done` | `Done: verify passed (<n> checks)` |
+| `failed` | `Failed: <reason>`; при таймауте в `executing` — `Failed: timeout (<executed>/<total> actions executed)`; при прерванном рестартом `executing` — `Failed: interrupted (<executed>/<total> actions executed)` |
+
+`<text>` в `awaiting_reply` собирается кодом из `Interaction` при парковке (title, иначе склеенные
+тексты вопросов `FreeText`/`Choices`; если пусто — `(no text)`) и сохраняется в файле задачи, чтобы
+`status` не зависел от `PendingInput`.
+
+Коды `<reason>` в `failed` — закрытый список: `timeout`, `plans_limit`, `replies_limit`,
+`verify_rounds`, `budget_tool_calls`, `budget_duration`, `budget_cost`, `budget_turns`,
+`host_key_mismatch`, `session_lost`, `ssh_error`, `llm_error`, `interrupted`.
+
+## SSE-поток
+
+`GET /tasks/{id}/events`, `text/event-stream`. На событие — строки:
+
+- `event: <state|tool|command|plan|verdict|usage|warning>`;
+- `data: <компактный JSON>` — всегда `ts`, `task`, `event` и поля своего вида (`usage`:
+  `input_tokens`, `output_tokens`, `cost_usd`; `command`: команда и код возврата; `warning`: код
+  предупреждения; `state`: состояние);
+- `id: <n>` — монотонный счётчик внутри задачи, растёт на единицу на событие, с него продолжается
+  переподключение.
+
+Пульс — комментарий `: ping` каждые 15 секунд. Поток закрывается, когда задача попадает в `done` или
+`failed`. После обрыва интерфейс переподключается и берёт состояние из `GET /tasks/{id}`, а не
+досочиняет его из пропущенных событий.
+
+Источники цифр расхода:
+
+- предупреждение о лимите турнов — типизированное `Budget{Resource: "turns", Limit: MaxTurns, Used}`
+  (номер турна) из `EventBudget`; токенов и стоимости в `Budget` нет;
+- токены и стоимость — `SessionState.Usage`, `UsageSink` и терминальное событие `completed`/`failed`;
+- `WarningCode` (например `WarningReplyNotWaiting`) — типизированное поле предупреждения;
+- `Text` у любого события — только для отображения; фронт опирается на `Kind` и типизированные поля
+  (`Budget`, `WarningCode`, `Failure`, `Result`, `Error`), а не на текст.
+
+## Память и мост скрипта
+
+`<state volume>/memory/notes.jsonl` — одна запись в строке:
+
+```json
+{"ts":"<RFC3339>","source":"tool"|"code","scope":"global"|"server","host":"<TARGET_SSH_HOST>","task":"7","text":"..."}
+```
+
+Два пула заметок: общие (`scope: "global"`, `host` пустой) и заметки к серверу (`scope: "server"`,
+`host` — адрес сервера из `TARGET_SSH_HOST`). `remember` пишет `scope: "server"` по умолчанию
+(`scope: "global"` — явно); `text` обрезан до `memory_note_max_bytes`. `source: code` пишет наш код:
+замечания отклонённого вердикта, отказы гейта и ошибки исполнителя — в пул сервера задачи; сбои
+конфигурации и привязки сессии — в общий пул. При старте ops-сессии на сервере `host` читаются
+новейшие заметки: сначала пул этого сервера, затем общий, всего не больше `memory_notes` записей;
+остальные остаются на диске. Повреждённый файл — старт без памяти и предупреждение в лог.
+
+`<state volume>/memory/hostkeys.jsonl` — пиннинг отпечатков ключей хоста:
+
+```json
+{"host":"target","fingerprint":"SHA256:<base64>","key_type":"ssh-ed25519","pinned_at":"<RFC3339>"}
+```
+
+Мост `target_read` (песочница `run_script`) — JSONL по унаследованному fd 3, одна операция чтения:
+
+```json
+request   {"id": int, "op": "target_read", "command": string}
+response  {"id": int, "exit_code": int, "stdout": string, "stderr": string,
+           "truncated": bool, "timed_out": bool}
+error     {"id": int, "error": string}
+```
+
+Запрос проходит тот же гейт (только класс `read`) и тот же `target.Reader`, пишется в журнал как
+`command` с актором — владельцем вызвавшей сессии (`ops` или `verify`). Запросы ограничены по размеру
+и частоте, дескриптор закрывается и процесс-группа убивается при завершении прогона. Скрипт может
+писать строки JSONL сам — это API, а не обход: ничего кроме чтения через мост не исполняется.
+Типизированная обёртка `target_read(...)` — сахар над теми же строками.
+
+## Файл переопределения правил гейта
+
+`gate_rules` (по умолчанию `<state dir>/gate-rules.json`), читается при старте:
+
+```json
+{"read":[{"argv_prefix":["systemctl","list-dependencies"]}],"mutate":[…],"forbid":[…]}
+```
+
+- Правило — объект с непустым `argv_prefix`; сравнение по префиксу argv.
+- Переопределение добавляет правила и переклассифицирует команды (встроенный `read` → `forbid` и
+  т. п.), но не может снять постоянный запретный набор: такое правило игнорируется с предупреждением в
+  лог.
+- Нечитаемый или неразобранный файл, правило без непустого `argv_prefix` останавливают запуск
+  сервиса (сообщение с путём и причиной).
+- На каждое правило встроенного набора и каждый пример/дефолтный файл переопределения из
+  репозитория есть минимум одна фикстура `{команда, ожидаемый класс}`; файл, который оператор кладёт
+  в рантайме, фикстур не требует. Правило встроенного набора без фикстуры валит тест.
+
+## Адаптеры и интерфейсы
+
+```go
+// internal/target
+type Command struct {
+	Argv  []string
+	Stdin []byte
+}
+
+type Result struct {
+	ExitCode  int
+	Stdout    []byte
+	Stderr    []byte
+	Duration  time.Duration
+	Truncated bool
+	TimedOut  bool
+}
+
+type Reader interface {
+	Read(ctx context.Context, cmd Command) (Result, error)
+}
+
+type Executor interface {
+	Exec(ctx context.Context, cmd Command) (Result, error)
+}
+
+// internal/db — фаза 2, интерфейс зафиксирован заранее
+type Adapter interface {
+	Discover(ctx context.Context, req DiscoverRequest) (DiscoverResult, error)
+	Preview(ctx context.Context, req PreviewRequest) (Preview, error)
+	Execute(ctx context.Context, act domain.Action) (domain.ExecutionResult, error)
+	Dump(ctx context.Context, req DumpRequest) (Backup, error)
+	Restore(ctx context.Context, req RestoreRequest) (domain.ExecutionResult, error)
+}
+
+// internal/memory
+type Memory interface {
+	Notes(host string, limit int) ([]Note, error) // новейшие первыми: сначала пул host, затем общий
+	Add(note Note) error
+	HostKey(host string) (string, bool, error)
+	PinHostKey(host, fingerprint string) error
+}
+
+// internal/orchestrator — единственный фасад для каналов
+type TaskService interface {
+	Create(ctx context.Context, text string) (domain.TaskID, error)
+	List(ctx context.Context) ([]domain.TaskView, error)
+	Get(ctx context.Context, id domain.TaskID) (domain.TaskView, error)
+	Approve(ctx context.Context, id domain.TaskID, note string) error
+	Reject(ctx context.Context, id domain.TaskID, reason string) error
+	Reply(ctx context.Context, id domain.TaskID, text string) error
+	Events(ctx context.Context, id domain.TaskID) (<-chan domain.TaskEvent, error)
+}
+```
+
+- `sshTarget` реализует `Reader` и `Executor`: `golang.org/x/crypto/ssh`, ключ из `TARGET_SSH_KEY`,
+  хост и пользователь из `TARGET_SSH_HOST`/`TARGET_SSH_USER`. Один SSH-сеанс на вызов, таймаут
+  соединения 10s, ошибка транспорта — ошибка вызова (не пустой успех), ретраев внутри адаптера нет,
+  несовпадение отпечатка ключа хоста фатально и не повторяется. `Read` ограничивает вывод
+  `read_output_cap` (`Truncated`), по таймауту ставит `TimedOut` и код `124`.
+- `scriptedTarget` — фейк по транскрипту (команда → результат) для тестов; запрос вне транскрипта —
+  ошибка, а не пустой успех.
+- Тул-слой получает только `Reader`; `Executor` доступен лишь `internal/executor`.
+- Журналирование команд адаптер не ведёт: это делает вызывающий слой.
+- `postgres` (фаза 2) переиспользует внутренности `safe-text2sql` и работает через SSH; `psql` в bash
+  остаётся `forbidden`.
+
+## Глоссарий
+
+- `task_id` = `id` в `status` = поле `task` в журнале = десятичная строка (`"7"`).
+- `plan_id` = `"<task>-<n>"`, `n` — 1-based счётчик принятых планов задачи (`"7-1"`).
+- `plan_hash` — `hex(sha256(json.Marshal(actions)))`; одно имя ключа в плане, решении, `TaskView` и
+  журнале (`hash` не используется).
+- «замок окна изменения» (change lock) — мьютекс в исполнителе на адрес сервера: окно от первого
+  `execute_plan_action` до конца следующей проверки идёт под ним, исследование — нет.
+- «черновик плана» (draft) — накапливаемые `start_plan`/`add_actions` действия задачи до
+  `finish_plan`; лежит в файле задачи, переживает рестарт.
+- «пул одобренных действий» (approved pool) — записи `(plan_id, index)` одобренных планов со
+  счётчиками исполнений; очищается по `plan_pool_reset_on_new_plan` или после `ok: true`.
+- «конфиг» — JSON-файл по `AGENT_CONFIG`/`--config`; окружение — только секреты и контракт ТЗ.
+- `<state volume>` — named volume `agent_state`, точка монтирования `/var/lib/agent`.
+- владелец сессий ядра — константа `duty` (`UserID`), фронт — `agent` (`FrontID`).
