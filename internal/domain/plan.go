@@ -1,0 +1,76 @@
+// plan.go: план, действия command/file_write, предпросмотр и уровни риска.
+package domain
+
+// Значения Action.Kind. sql_exec появится в фазе 2.
+const (
+	ActionKindCommand   = "command"
+	ActionKindFileWrite = "file_write"
+)
+
+// уровень риска плана, вычисленный кодом по тегам риска; модель его не передаёт.
+type Risk string
+
+const (
+	RiskLow    Risk = "low"    // только теги без записи на сервер
+	RiskMedium Risk = "medium" // есть запись: config_write, file_overwrite, new_file или package_install
+	RiskHigh   Risk = "high"   // есть service_restart или data_write
+)
+
+// входит ли значение в словарь low/medium/high.
+func (r Risk) Valid() bool {
+	return r == RiskLow || r == RiskMedium || r == RiskHigh
+}
+
+// замороженный план изменений, одобряемый человеком целиком.
+type Plan struct {
+	ID       string   `json:"id"`        // "<task>-<n>", n — 1-based счётчик принятых планов задачи
+	Task     TaskID   `json:"task"`      // задача-владелец
+	Summary  string   `json:"summary"`   // из модели, обрезана кодом до 200 символов
+	Risk     Risk     `json:"risk"`      // считается кодом по тегам риска действий
+	Actions  []Action `json:"actions"`   // порядок и index назначает код
+	PlanHash string   `json:"plan_hash"` // hex(sha256(json.Marshal(actions)))
+}
+
+// Action: одно действие плана: команда либо запись файла.
+type Action struct {
+	Index   int            `json:"index"`             // 1-based внутри плана
+	Kind    string         `json:"kind"`              // command | file_write
+	Command *CommandAction `json:"command,omitempty"` // для kind=command
+	File    *FileAction    `json:"file,omitempty"`    // для kind=file_write
+	Reason  string         `json:"reason,omitempty"`  // зачем действие; входит в plan_hash
+	Repeat  int            `json:"repeat"`            // сколько раз разрешено исполнить; входит в plan_hash
+	Preview Preview        `json:"preview,omitempty"` // считается кодом и в plan_hash не входит
+}
+
+// CommandAction: действие-команда; argv без оболочки и необязательный stdin.
+type CommandAction struct {
+	Argv  []string `json:"argv"`
+	Stdin string   `json:"stdin,omitempty"`
+}
+
+// FileAction: действие записи файла: полное новое содержимое.
+type FileAction struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+// Preview: предпросмотр действия, посчитанный кодом до одобрения плана. Модель эти поля не задаёт.
+type Preview struct {
+	Diff                string         `json:"diff"`                  // unified diff a/ b/, 3 строки контекста
+	NewFile             bool           `json:"new_file"`              // файла до записи не существовало
+	SizeBefore          int            `json:"size_before"`           // размер оригинала в байтах
+	SHA256Before        string         `json:"sha256_before"`         // hex sha256 оригинала
+	Backup              string         `json:"backup"`                // путь к бэкапу оригинала на volume состояния
+	Rollback            string         `json:"rollback"`              // как откатить действие
+	RiskTags            []string       `json:"risk_tags"`             // теги риска по словарю контракта
+	Preconditions       []Precondition `json:"preconditions"`         // проверенные предусловия
+	ModelClaimsMismatch []string       `json:"model_claims_mismatch"` // расхождения цифр модели с посчитанными кодом
+}
+
+// Precondition: проверенное предусловие действия: unit, dir, file или content_sha256.
+type Precondition struct {
+	Kind     string `json:"kind"`     // unit | dir | file | content_sha256
+	Target   string `json:"target"`   // что проверяется: имя юнита, путь и т. п.
+	Expected string `json:"expected"` // ожидаемое значение
+	OK       bool   `json:"ok"`       // предусловие выполнено на момент предпросмотра
+}

@@ -1,0 +1,125 @@
+// json_test.go: проверка точных JSON-полей и тегов контрактных структур.
+package domain
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+)
+
+func assertJSON(t *testing.T, v any, want string) {
+	t.Helper()
+	got, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("marshal %T: %v", v, err)
+	}
+	if string(got) != want {
+		t.Errorf("JSON mismatch\n got: %s\nwant: %s", got, want)
+	}
+}
+
+func TestStatusViewJSON(t *testing.T) {
+	assertJSON(t, StatusView{
+		ID:          "7",
+		State:       string(StateAwaitingApproval),
+		Message:     "Plan ready: 7-1 Fix nginx",
+		PlanID:      "7-1",
+		PlanHash:    "abc123",
+		Risk:        string(RiskHigh),
+		VerifyRound: 2,
+	}, `{"id":"7","state":"awaiting_approval","message":"Plan ready: 7-1 Fix nginx","plan_id":"7-1","plan_hash":"abc123","risk":"high","verify_round":2}`)
+
+	assertJSON(t, StatusView{
+		ID:      "7",
+		State:   string(StateInvestigating),
+		Message: "Investigating: task 7 is in progress",
+	}, `{"id":"7","state":"investigating","message":"Investigating: task 7 is in progress"}`)
+}
+
+func samplePlan() *Plan {
+	return &Plan{
+		ID:      "7-1",
+		Task:    "7",
+		Summary: "Fix nginx",
+		Risk:    RiskHigh,
+		Actions: []Action{
+			{
+				Index: 1,
+				Kind:  ActionKindCommand,
+				Command: &CommandAction{
+					Argv: []string{"systemctl", "restart", "nginx"},
+				},
+				Reason: "restart after config",
+				Repeat: 1,
+				Preview: Preview{
+					Rollback: "not automatic",
+					RiskTags: []string{"service_restart"},
+					Preconditions: []Precondition{
+						{Kind: "unit", Target: "nginx.service", Expected: "active", OK: true},
+					},
+					ModelClaimsMismatch: []string{},
+				},
+			},
+		},
+		PlanHash: "hash",
+	}
+}
+
+func TestPlanJSON(t *testing.T) {
+	assertJSON(t, samplePlan(), `{"id":"7-1","task":"7","summary":"Fix nginx","risk":"high","actions":[{"index":1,"kind":"command","command":{"argv":["systemctl","restart","nginx"]},"reason":"restart after config","repeat":1,"preview":{"diff":"","new_file":false,"size_before":0,"sha256_before":"","backup":"","rollback":"not automatic","risk_tags":["service_restart"],"preconditions":[{"kind":"unit","target":"nginx.service","expected":"active","ok":true}],"model_claims_mismatch":[]}}],"plan_hash":"hash"}`)
+}
+
+func TestActionFileWriteJSON(t *testing.T) {
+	assertJSON(t, Action{
+		Index: 2,
+		Kind:  ActionKindFileWrite,
+		File: &FileAction{
+			Path:    "/etc/nginx/nginx.conf",
+			Content: "worker_processes auto;",
+		},
+		Reason: "fix config",
+		Repeat: 1,
+	}, `{"index":2,"kind":"file_write","file":{"path":"/etc/nginx/nginx.conf","content":"worker_processes auto;"},"reason":"fix config","repeat":1,"preview":{"diff":"","new_file":false,"size_before":0,"sha256_before":"","backup":"","rollback":"","risk_tags":null,"preconditions":null,"model_claims_mismatch":null}}`)
+
+	assertJSON(t, CommandAction{
+		Argv:  []string{"cat"},
+		Stdin: "hello",
+	}, `{"argv":["cat"],"stdin":"hello"}`)
+}
+
+func TestTaskViewJSON(t *testing.T) {
+	updated := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	assertJSON(t, TaskView{
+		ID:          "7",
+		State:       string(StateDone),
+		Message:     "Done: verify passed (1 checks)",
+		UpdatedAt:   updated,
+		Plan:        samplePlan(),
+		Verdict:     &Verdict{Round: 1, OK: true, Checks: []Check{{Name: "nginx active", Expected: "active", Actual: "active", Pass: true}}, Remarks: ""},
+		VerifyRound: 1,
+		PlansCount:  2,
+	}, `{"id":"7","state":"done","message":"Done: verify passed (1 checks)","updated_at":"2026-12-10T12:00:00Z","plan":{"id":"7-1","task":"7","summary":"Fix nginx","risk":"high","actions":[{"index":1,"kind":"command","command":{"argv":["systemctl","restart","nginx"]},"reason":"restart after config","repeat":1,"preview":{"diff":"","new_file":false,"size_before":0,"sha256_before":"","backup":"","rollback":"not automatic","risk_tags":["service_restart"],"preconditions":[{"kind":"unit","target":"nginx.service","expected":"active","ok":true}],"model_claims_mismatch":[]}}],"plan_hash":"hash"},"verdict":{"round":1,"ok":true,"checks":[{"name":"nginx active","expected":"active","actual":"active","pass":true}],"remarks":""},"verify_round":1,"plans_count":2}`)
+
+	assertJSON(t, TaskView{
+		ID:        "7",
+		State:     string(StateInvestigating),
+		Message:   "Investigating: task 7 is in progress",
+		UpdatedAt: updated,
+	}, `{"id":"7","state":"investigating","message":"Investigating: task 7 is in progress","updated_at":"2026-12-10T12:00:00Z","plans_count":0}`)
+}
+
+func TestVerdictAndCheckJSON(t *testing.T) {
+	assertJSON(t, Verdict{
+		Round:   1,
+		OK:      false,
+		Checks:  []Check{{Name: "nginx active", Expected: "active", Actual: "failed", Pass: false}},
+		Remarks: "service down",
+	}, `{"round":1,"ok":false,"checks":[{"name":"nginx active","expected":"active","actual":"failed","pass":false}],"remarks":"service down"}`)
+
+	assertJSON(t, Check{
+		Name:     "nginx active",
+		Expected: "active",
+		Actual:   "active",
+		Pass:     true,
+	}, `{"name":"nginx active","expected":"active","actual":"active","pass":true}`)
+}
