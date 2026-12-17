@@ -3,7 +3,7 @@ package domain
 
 import "time"
 
-// StatusView: элемент вывода status и status <id>. Без updated_at и вердикта; поля с omitempty
+// Элемент вывода status и status <id>. Без updated_at и вердикта; поля с omitempty
 // опускаются, пока соответствующих данных у задачи нет.
 type StatusView struct {
 	ID          string `json:"id"`
@@ -15,7 +15,7 @@ type StatusView struct {
 	VerifyRound int    `json:"verify_round,omitempty"`
 }
 
-// TaskView: проекция задачи для веба и GET /tasks/{id}: полный план и вердикт плюс время
+// Проекция задачи для веба и GET /tasks/{id}: полный план и вердикт плюс время
 // последнего изменения. Журнал пишет Event, а не TaskView.
 type TaskView struct {
 	ID          string    `json:"id"`
@@ -28,7 +28,7 @@ type TaskView struct {
 	PlansCount  int       `json:"plans_count"`
 }
 
-// итог одного раунда независимой проверки; при ok: true задача закрывается done,
+// Итог одного раунда независимой проверки; при ok: true задача закрывается done,
 // при ok: false работа возвращается ops-сессии.
 type Verdict struct {
 	Round   int     `json:"round"`   // номер раунда проверки
@@ -37,7 +37,7 @@ type Verdict struct {
 	Remarks string  `json:"remarks"` // замечания проверяющего
 }
 
-// Check: одна проверка в вердикте; ожидаемое и фактическое значения и признак успеха.
+// Одна проверка в вердикте: ожидаемое и фактическое значения и признак успеха.
 type Check struct {
 	Name     string `json:"name"`
 	Expected string `json:"expected"`

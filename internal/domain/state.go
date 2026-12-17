@@ -1,7 +1,8 @@
 // state.go: состояния задачи, события переходов и таблица разрешённых переходов.
 package domain
 
-// состояние задачи в автомате жизненного цикла. Строковые значения уходят в status и TaskView без изменений.
+// Состояние задачи в автомате жизненного цикла. Строковые значения уходят в status
+// и TaskView без изменений.
 type State string
 
 const (
@@ -16,7 +17,7 @@ const (
 	InitialState = StateInvestigating
 )
 
-// относится ли значение к одному из семи состояний задачи.
+// Сообщает, относится ли значение к одному из семи состояний задачи.
 func (s State) Valid() bool {
 	switch s {
 	case StateInvestigating, StateAwaitingApproval, StateAwaitingReply,
@@ -26,12 +27,12 @@ func (s State) Valid() bool {
 	return false
 }
 
-// IsTerminal сообщает, что задача в конечном состоянии и больше не принимает решений и действий.
+// Сообщает, что задача в конечном состоянии и больше не принимает решений и действий.
 func (s State) IsTerminal() bool {
 	return s == StateDone || s == StateFailed
 }
 
-// событие, которое двигает задачу по таблице переходов: вызов control-тула модели,
+// Событие, которое двигает задачу по таблице переходов: вызов control-тула модели,
 // решение человека, исход сессии модели или проверки, либо отказ.
 type Event string
 
@@ -48,7 +49,7 @@ const (
 	EventFail           Event = "fail"                // задача завершена с кодом из FailureReason
 )
 
-// Transition: одна строка таблицы переходов: из какого состояния какое событие куда ведёт.
+// Одна строка таблицы переходов: из какого состояния какое событие куда ведёт.
 type Transition struct {
 	From  State
 	Event Event
@@ -86,8 +87,8 @@ var transitions = []Transition{
 	{From: StateVerifying, Event: EventFail, To: StateFailed},
 }
 
-// NextState возвращает состояние после события. Второе значение — false, если переход
-// запрещён, состояние или событие неизвестны, либо задача уже в done или failed.
+// Возвращает состояние после события. Второе значение false, если переход запрещён,
+// состояние или событие неизвестны, либо задача уже в done или failed.
 func NextState(from State, event Event) (State, bool) {
 	for _, t := range transitions {
 		if t.From == from && t.Event == event {
@@ -97,7 +98,7 @@ func NextState(from State, event Event) (State, bool) {
 	return "", false
 }
 
-// FailureReason: код причины, с которым задача переходит в failed. Список закрытый;
+// Код причины, с которым задача переходит в failed. Список закрытый;
 // message собирается из кода по шаблонам docs/contracts.md.
 type FailureReason string
 
@@ -117,7 +118,7 @@ const (
 	FailureInterrupted     FailureReason = "interrupted"       // исполнение прервано рестартом процесса
 )
 
-// Valid сообщает, входит ли причина в закрытый список контракта.
+// Сообщает, входит ли причина в закрытый список контракта.
 func (r FailureReason) Valid() bool {
 	switch r {
 	case FailureTimeout, FailurePlansLimit, FailureRepliesLimit, FailureVerifyRounds,

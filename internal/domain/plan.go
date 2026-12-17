@@ -7,7 +7,7 @@ const (
 	ActionKindFileWrite = "file_write"
 )
 
-// уровень риска плана, вычисленный кодом по тегам риска; модель его не передаёт.
+// Уровень риска плана, вычисленный кодом по тегам риска; модель его не передаёт.
 type Risk string
 
 const (
@@ -16,14 +16,14 @@ const (
 	RiskHigh   Risk = "high"   // есть service_restart или data_write
 )
 
-// входит ли значение в словарь low/medium/high.
+// Сообщает, входит ли значение в словарь low/medium/high.
 func (r Risk) Valid() bool {
 	return r == RiskLow || r == RiskMedium || r == RiskHigh
 }
 
-// замороженный план изменений, одобряемый человеком целиком.
+// Замороженный план изменений, одобряемый человеком целиком.
 type Plan struct {
-	ID       string   `json:"id"`        // "<task>-<n>", n — 1-based счётчик принятых планов задачи
+	ID       string   `json:"id"`        // "<task>-<n>", n: 1-based счётчик принятых планов задачи
 	Task     TaskID   `json:"task"`      // задача-владелец
 	Summary  string   `json:"summary"`   // из модели, обрезана кодом до 200 символов
 	Risk     Risk     `json:"risk"`      // считается кодом по тегам риска действий
@@ -31,7 +31,7 @@ type Plan struct {
 	PlanHash string   `json:"plan_hash"` // hex(sha256(json.Marshal(actions)))
 }
 
-// Action: одно действие плана: команда либо запись файла.
+// Одно действие плана: команда либо запись файла.
 type Action struct {
 	Index   int            `json:"index"`             // 1-based внутри плана
 	Kind    string         `json:"kind"`              // command | file_write
@@ -42,19 +42,19 @@ type Action struct {
 	Preview Preview        `json:"preview,omitempty"` // считается кодом и в plan_hash не входит
 }
 
-// CommandAction: действие-команда; argv без оболочки и необязательный stdin.
+// Действие-команда: argv без оболочки и необязательный stdin.
 type CommandAction struct {
 	Argv  []string `json:"argv"`
 	Stdin string   `json:"stdin,omitempty"`
 }
 
-// FileAction: действие записи файла: полное новое содержимое.
+// Действие записи файла: полное новое содержимое.
 type FileAction struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
 }
 
-// Preview: предпросмотр действия, посчитанный кодом до одобрения плана. Модель эти поля не задаёт.
+// Предпросмотр действия, посчитанный кодом до одобрения плана. Модель эти поля не задаёт.
 type Preview struct {
 	Diff                string         `json:"diff"`                  // unified diff a/ b/, 3 строки контекста
 	NewFile             bool           `json:"new_file"`              // файла до записи не существовало
@@ -67,7 +67,7 @@ type Preview struct {
 	ModelClaimsMismatch []string       `json:"model_claims_mismatch"` // расхождения цифр модели с посчитанными кодом
 }
 
-// Precondition: проверенное предусловие действия: unit, dir, file или content_sha256.
+// Проверенное предусловие действия: unit, dir, file или content_sha256.
 type Precondition struct {
 	Kind     string `json:"kind"`     // unit | dir | file | content_sha256
 	Target   string `json:"target"`   // что проверяется: имя юнита, путь и т. п.
