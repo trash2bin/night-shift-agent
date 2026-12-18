@@ -13,6 +13,7 @@ import (
 	"github.com/trash2bin/agentygo/store/filestore"
 	"github.com/trash2bin/agentygo/tools"
 
+	"github.com/trash2bin/night-shift-agent/internal/agents/ops"
 	"github.com/trash2bin/night-shift-agent/internal/config"
 	"github.com/trash2bin/night-shift-agent/internal/prompts"
 )
@@ -52,6 +53,21 @@ func CoreLoopConfig(cfg *config.Config) (core.LoopConfig, error) {
 		ParkingTTLMillis:   cfg.ParkingTTL.Duration().Milliseconds(),
 		WrapUpPrompt:       prompts.WrapUp(),
 	}, nil
+}
+
+// SessionBudget собирает core.Budget из настроек сессии конфига.
+func SessionBudget(cfg *config.Config) (core.Budget, error) {
+	if cfg == nil {
+		return core.Budget{}, errors.New("orchestrator: session config is required")
+	}
+	return ops.BuildBudget(ops.BudgetConfig{
+		Model:        cfg.Model,
+		Pool:         cfg.Pool,
+		MaxTurns:     cfg.SessionMaxTurns,
+		MaxToolCalls: cfg.SessionMaxToolCalls,
+		MaxDuration:  cfg.SessionMaxDuration.Duration(),
+		MaxCostUSD:   cfg.SessionMaxCostUSD,
+	})
 }
 
 // NewCoreService проверяет обязательные зависимости и собирает agent.Service ядра.

@@ -1,0 +1,256 @@
+// serve.go: сборка и запуск демона службы задач на unix-сокете.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/trash2bin/agentygo/meter"
+
+	"github.com/trash2bin/night-shift-agent/internal/agents/ops"
+	"github.com/trash2bin/night-shift-agent/internal/channel/control"
+	"github.com/trash2bin/night-shift-agent/internal/config"
+	"github.com/trash2bin/night-shift-agent/internal/domain"
+	"github.com/trash2bin/night-shift-agent/internal/executor"
+	"github.com/trash2bin/night-shift-agent/internal/gate"
+	"github.com/trash2bin/night-shift-agent/internal/journal"
+	"github.com/trash2bin/night-shift-agent/internal/llm"
+	"github.com/trash2bin/night-shift-agent/internal/memory"
+	"github.com/trash2bin/night-shift-agent/internal/orchestrator"
+	"github.com/trash2bin/night-shift-agent/internal/planner"
+	"github.com/trash2bin/night-shift-agent/internal/store"
+	"github.com/trash2bin/night-shift-agent/internal/target"
+)
+
+const shutdownTimeout = 5 * time.Second
+
+func runServe(ctx context.Context, cfgPath string, logger *slog.Logger) error {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return err
+	}
+	env, err := config.LoadEnv(os.LookupEnv)
+	if err != nil {
+		return err
+	}
+	registry, err := llm.LoadRegistry(cfg.ModelRegistry)
+	if err != nil {
+		return err
+	}
+	if err := llm.CheckModelPool(registry, cfg.Model, cfg.Pool); err != nil {
+		return err
+	}
+	budget, err := orchestrator.SessionBudget(cfg)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(cfg.StateDir, 0o755); err != nil {
+		return fmt.Errorf("state dir %s: %w", cfg.StateDir, err)
+	}
+	if err := os.MkdirAll(filepath.Dir(cfg.JournalPath), 0o755); err != nil {
+		return fmt.Errorf("journal dir: %w", err)
+	}
+	tasks, err := store.NewTaskStore(filepath.Join(cfg.StateDir, "tasks"))
+	if err != nil {
+		return err
+	}
+	engineStore, err := store.OpenFileStore(filepath.Join(cfg.StateDir, "engine"), budget)
+	if err != nil {
+		return err
+	}
+	writer, err := journal.Open(cfg.JournalPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = writer.Close() }()
+	outputs, err := journal.NewOutputs(filepath.Join(cfg.StateDir, "outputs"))
+	if err != nil {
+		return err
+	}
+	mem, err := memory.NewStore(filepath.Join(cfg.StateDir, "memory"), cfg.MemoryNoteMaxBytes, logger)
+	if err != nil {
+		return err
+	}
+	reloader, warnings, err := gate.NewReloader(cfg.GatePolicyPath(), cfg.GateRulesPath())
+	if err != nil {
+		return err
+	}
+	for _, warning := range warnings {
+		logger.Warn("gate configuration warning", "warning", warning)
+	}
+	sshTarget, err := target.NewSSHFromEnv(env, cfg.ReadOutputCap, mem, logger)
+	if err != nil {
+		return err
+	}
+	plan, err := planner.New(planner.Options{
+		Limits: planner.Limits{
+			MaxActions:   cfg.PlanMaxActions,
+			AddBatchMax:  cfg.PlanAddBatchMax,
+			AddCallsMax:  cfg.PlanAddCallsMax,
+			ActionRepeat: cfg.PlanActionRepeatMax,
+		},
+		Classifier:  reloader,
+		Reader:      sshTarget,
+		Journal:     writer,
+		Outputs:     outputs,
+		BackupsRoot: filepath.Join(cfg.StateDir, "backups"),
+	})
+	if err != nil {
+		return err
+	}
+	exec, err := executor.New(executor.Options{
+		Host:           env.TargetSSHHost,
+		Reader:         sshTarget,
+		Executor:       sshTarget,
+		Journal:        writer,
+		Outputs:        outputs,
+		Lock:           executor.NewChangeLock(),
+		CommandTimeout: cfg.CommandTimeoutMax.Duration(),
+		Logger:         logger,
+	})
+	if err != nil {
+		return err
+	}
+	sandboxRunner, err := orchestrator.NewSandboxLauncher(*cfg, logger)
+	if err != nil {
+		return err
+	}
+	router, err := llm.NewRouter(
+		registry, env.DeepSeekAPIKey, env.DeepSeekBaseURL, engineStore, meter.Noop{}, logger)
+	if err != nil {
+		return err
+	}
+	providers := ops.NewProviders()
+	coreService, err := orchestrator.NewCoreService(orchestrator.CoreOptions{
+		Config: cfg,
+		LLM:    router,
+		Tools:  providers.Factory,
+		Store:  engineStore.Store,
+		Logger: logger,
+		Meter:  meter.Noop{},
+	})
+	if err != nil {
+		return err
+	}
+	runtime, err := orchestrator.NewRuntime(orchestrator.RuntimeOptions{
+		Config:       cfg,
+		Host:         env.TargetSSHHost,
+		Agent:        coreService,
+		Providers:    providers,
+		SessionStore: engineStore,
+		Classifier:   reloader,
+		Reader:       sshTarget,
+		Planner:      plan,
+		Executor:     exec,
+		Journal:      writer,
+		Outputs:      outputs,
+		Memory:       mem,
+		Sandbox:      sandboxRunner,
+		Logger:       logger,
+	})
+	if err != nil {
+		return err
+	}
+	service, err := orchestrator.NewService(orchestrator.Options{
+		Store:      tasks,
+		Journal:    writer,
+		Agent:      runtime,
+		Starter:    runtime,
+		Resumer:    runtime,
+		Observer:   runtime,
+		Memory:     mem,
+		TargetHost: env.TargetSSHHost,
+		Limits: orchestrator.Limits{
+			PlansPerTask:           cfg.PlansPerTask,
+			Replies:                cfg.Replies,
+			VerifyRounds:           cfg.VerifyRounds,
+			TaskTimeout:            cfg.TaskTimeout.Duration(),
+			PlanPoolResetOnNewPlan: cfg.PlanPoolResetOnNewPlan,
+		},
+		Logger: logger,
+		ReleaseLock: func(_ context.Context, taskID domain.TaskID) error {
+			return exec.ReleaseLock(taskID)
+		},
+		PrepareRecovery: runtime.PrepareRecovery,
+	})
+	if err != nil {
+		return err
+	}
+	return serveControlSocket(ctx, cfg.ControlSocket, service, logger)
+}
+
+func serveControlSocket(
+	ctx context.Context,
+	socketPath string,
+	service *orchestrator.Service,
+	logger *slog.Logger,
+) error {
+	if err := prepareControlSocket(socketPath); err != nil {
+		return err
+	}
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		return fmt.Errorf("listen control socket %s: %w", socketPath, err)
+	}
+	defer func() {
+		_ = listener.Close()
+		_ = os.Remove(socketPath)
+	}()
+	if err := os.Chmod(socketPath, 0o600); err != nil {
+		return fmt.Errorf("chmod control socket %s: %w", socketPath, err)
+	}
+	server := &http.Server{Handler: control.NewHandler(service, control.Options{})}
+	serveErr := make(chan error, 1)
+	go func() {
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			select {
+			case serveErr <- err:
+			default:
+			}
+		}
+	}()
+	logger.Info("task service listening", "socket", socketPath)
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("shutdown control server: %w", err)
+		}
+		return nil
+	case err := <-serveErr:
+		return fmt.Errorf("serve control socket: %w", err)
+	}
+}
+
+func prepareControlSocket(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("control socket dir: %w", err)
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("control socket %s: %w", path, err)
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("control socket path %s exists and is not a socket", path)
+	}
+	conn, dialErr := net.DialTimeout("unix", path, 200*time.Millisecond)
+	if dialErr == nil {
+		_ = conn.Close()
+		return fmt.Errorf("control socket %s is already in use", path)
+	}
+	if err := os.Remove(path); err != nil {
+		return fmt.Errorf("remove stale control socket %s: %w", path, err)
+	}
+	return nil
+}

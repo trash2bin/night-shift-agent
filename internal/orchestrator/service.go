@@ -75,23 +75,27 @@ type Options struct {
 	Now         func() time.Time
 	After       func(d time.Duration) (<-chan time.Time, func())
 	ReleaseLock func(ctx context.Context, taskID domain.TaskID) error
+	// PrepareRecovery вызывается до восстановления задач, чтобы рантайм
+	// зарегистрировал провайдеры тулов и подписки для сохранённых сессий.
+	PrepareRecovery func(ctx context.Context, svc *Service) error
 }
 
 // Service реализует контракт TaskService и владеет акторами задач.
 type Service struct {
-	store       TaskRepository
-	journal     *journal.Writer
-	agent       SessionAgent
-	starter     Starter
-	resumer     Resumer
-	observer    ops.EventSink
-	memory      memory.Memory
-	targetHost  string
-	limits      Limits
-	logger      *slog.Logger
-	nowFn       func() time.Time
-	afterFn     func(d time.Duration) (<-chan time.Time, func())
-	releaseLock func(ctx context.Context, taskID domain.TaskID) error
+	store           TaskRepository
+	journal         *journal.Writer
+	agent           SessionAgent
+	starter         Starter
+	resumer         Resumer
+	observer        ops.EventSink
+	memory          memory.Memory
+	targetHost      string
+	limits          Limits
+	logger          *slog.Logger
+	nowFn           func() time.Time
+	afterFn         func(d time.Duration) (<-chan time.Time, func())
+	releaseLock     func(ctx context.Context, taskID domain.TaskID) error
+	prepareRecovery func(ctx context.Context, svc *Service) error
 
 	createMu sync.Mutex
 	mu       sync.Mutex
@@ -138,21 +142,22 @@ func NewService(opts Options) (*Service, error) {
 		}
 	}
 	svc := &Service{
-		store:       opts.Store,
-		journal:     opts.Journal,
-		agent:       opts.Agent,
-		starter:     opts.Starter,
-		resumer:     opts.Resumer,
-		observer:    opts.Observer,
-		memory:      opts.Memory,
-		targetHost:  opts.TargetHost,
-		limits:      opts.Limits,
-		logger:      logger,
-		nowFn:       nowFn,
-		afterFn:     afterFn,
-		releaseLock: opts.ReleaseLock,
-		actors:      make(map[domain.TaskID]*taskActor),
-		hubs:        make(map[domain.TaskID]*eventHub),
+		store:           opts.Store,
+		journal:         opts.Journal,
+		agent:           opts.Agent,
+		starter:         opts.Starter,
+		resumer:         opts.Resumer,
+		observer:        opts.Observer,
+		memory:          opts.Memory,
+		targetHost:      opts.TargetHost,
+		limits:          opts.Limits,
+		logger:          logger,
+		nowFn:           nowFn,
+		afterFn:         afterFn,
+		releaseLock:     opts.ReleaseLock,
+		prepareRecovery: opts.PrepareRecovery,
+		actors:          make(map[domain.TaskID]*taskActor),
+		hubs:            make(map[domain.TaskID]*eventHub),
 	}
 	if err := svc.recoverTasks(context.Background()); err != nil {
 		return nil, err
@@ -329,6 +334,7 @@ func (s *Service) Approve(ctx context.Context, id domain.TaskID, note string) er
 			return err
 		}
 		a.appendJournal(journal.NewApprovalEvent(next.ID, decision))
+		ops.EmitPoolReset(s.observer, s.logger, next.ID, s.limits.PlanPoolResetOnNewPlan)
 		payload, err := json.Marshal(decisionPayload{
 			Decision: domain.DecisionApprove,
 			Note:     decision.Note,

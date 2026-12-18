@@ -9,6 +9,7 @@ import (
 
 	"github.com/trash2bin/night-shift-agent/internal/channel/cli"
 	"github.com/trash2bin/night-shift-agent/internal/config"
+	"github.com/trash2bin/night-shift-agent/internal/logging"
 	"github.com/trash2bin/night-shift-agent/internal/sandbox"
 )
 
@@ -47,8 +48,14 @@ func main() {
 	case "sandbox-child":
 		os.Exit(sandbox.ChildMain(inv.Args))
 	case "serve":
-		fmt.Fprintf(os.Stderr, "agent: mode %q is not implemented yet\n", inv.Mode)
-		os.Exit(2)
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		cfgPath := config.ResolveConfigPath(inv.ConfigPath, os.LookupEnv)
+		if err := runServe(ctx, cfgPath, logging.Default()); err != nil {
+			fmt.Fprintf(os.Stderr, "agent: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 	cfgPath := config.ResolveConfigPath(inv.ConfigPath, os.LookupEnv)
 	cfg, err := config.Load(cfgPath)

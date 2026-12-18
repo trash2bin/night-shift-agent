@@ -14,6 +14,13 @@ const (
 	EventWarning = "warning"
 )
 
+// Типизированное предупреждение о лимите бюджета из события ядра.
+type BudgetEvent struct {
+	Resource string `json:"resource"`
+	Limit    int64  `json:"limit,omitempty"`
+	Used     int64  `json:"used,omitempty"`
+}
+
 // Событие задачи для SSE и watch; ID назначает служба задач монотонным счётчиком.
 type TaskEvent struct {
 	ID    int64     `json:"-"`
@@ -42,11 +49,12 @@ type TaskEvent struct {
 	Truncated       bool   `json:"truncated,omitempty"`
 	TimedOut        bool   `json:"timed_out,omitempty"`
 
-	Verdict      *Verdict `json:"verdict,omitempty"`
-	InputTokens  int64    `json:"input_tokens,omitempty"`
-	OutputTokens int64    `json:"output_tokens,omitempty"`
-	CostUSD      float64  `json:"cost_usd,omitempty"`
-	WarningCode  string   `json:"warning_code,omitempty"`
-	Turns        int      `json:"turns,omitempty"`
-	ToolCalls    int      `json:"tool_calls,omitempty"`
+	Budget       *BudgetEvent `json:"budget,omitempty"`
+	Verdict      *Verdict     `json:"verdict,omitempty"`
+	InputTokens  int64        `json:"input_tokens,omitempty"`
+	OutputTokens int64        `json:"output_tokens,omitempty"`
+	CostUSD      float64      `json:"cost_usd,omitempty"`
+	WarningCode  string       `json:"warning_code,omitempty"`
+	Turns        int          `json:"turns,omitempty"`
+	ToolCalls    int          `json:"tool_calls,omitempty"`
 }

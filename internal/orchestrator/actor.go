@@ -206,6 +206,11 @@ func (a *taskActor) failSelf(reason domain.FailureReason) error {
 
 // commit фиксирует состояние в хранилище и только потом пишет журнал и события.
 func (a *taskActor) commit(next domain.Task) error {
+	return a.commitWith(next, nil)
+}
+
+// commitWith позволяет опубликовать событие после фиксации, но до события смены состояния.
+func (a *taskActor) commitWith(next domain.Task, beforeTransition func()) error {
 	prev := a.task
 	next = a.prepareCommit(prev, next)
 	if err := a.svc.store.Save(next); err != nil {
@@ -213,6 +218,9 @@ func (a *taskActor) commit(next domain.Task) error {
 	}
 	a.task = next
 	a.applyActiveState(prev, next)
+	if beforeTransition != nil {
+		beforeTransition()
+	}
 	a.emitTransition(prev, next)
 	return nil
 }
@@ -478,13 +486,10 @@ func (a *taskActor) verdictSelf(v domain.Verdict) (domain.Task, error) {
 		if err != nil {
 			return domain.Task{}, err
 		}
-		if err := a.commit(next); err != nil {
+		if err := a.commitWith(next, func() { a.publishVerdict(next.ID, &verdictCopy) }); err != nil {
 			return domain.Task{}, err
 		}
 		a.appendJournal(journal.NewVerifyEvent(next.ID, verdictCopy))
-		a.publish(domain.TaskEvent{
-			TS: a.svc.now().UTC(), Task: next.ID, Event: domain.EventVerdict, Verdict: &verdictCopy,
-		})
 		a.appendJournal(journal.NewResultFailedEvent(next.ID, domain.FailureVerifyRounds))
 		a.svc.afterTerminal(next)
 		return cloneTask(a.task), nil
@@ -506,18 +511,21 @@ func (a *taskActor) verdictSelf(v domain.Verdict) (domain.Task, error) {
 	if err != nil {
 		return domain.Task{}, err
 	}
-	if err := a.commit(next); err != nil {
+	if err := a.commitWith(next, func() { a.publishVerdict(next.ID, &verdictCopy) }); err != nil {
 		return domain.Task{}, err
 	}
 	a.appendJournal(journal.NewVerifyEvent(next.ID, verdictCopy))
-	a.publish(domain.TaskEvent{
-		TS: a.svc.now().UTC(), Task: next.ID, Event: domain.EventVerdict, Verdict: &verdictCopy,
-	})
 	if v.OK {
 		a.appendJournal(journal.NewResultDoneEvent(next.ID))
 	}
 	a.svc.afterTerminal(next)
 	return cloneTask(a.task), nil
+}
+
+func (a *taskActor) publishVerdict(id domain.TaskID, verdict *domain.Verdict) {
+	a.publish(domain.TaskEvent{
+		TS: a.svc.now().UTC(), Task: id, Event: domain.EventVerdict, Verdict: verdict,
+	})
 }
 
 func (a *taskActor) verifyFailure(ctx context.Context, reason domain.FailureReason) (domain.Task, bool, error) {

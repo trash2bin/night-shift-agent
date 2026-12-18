@@ -569,7 +569,8 @@ type Event struct {
 - `event: <state|tool|command|plan|verdict|usage|warning>`;
 - `data: <компактный JSON>` — всегда `ts`, `task`, `event` и поля своего вида (`usage`:
   `input_tokens`, `output_tokens`, `cost_usd`; `command`: команда и код возврата; `warning`: код
-  предупреждения; `state`: состояние);
+  предупреждения `warning_code` и/или типизированное `budget` (`resource`, `limit`, `used`);
+  `state`: состояние);
 - `id: <n>` — монотонный счётчик внутри задачи, растёт на единицу на событие, с него продолжается
   переподключение.
 

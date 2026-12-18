@@ -13,6 +13,11 @@ import (
 // recoverTasks загружает задачи из хранилища в акторы и применяет политику рестарта.
 // Ошибки отдельных задач логируются, чтобы одна повреждённая задача не скрывала остальные.
 func (s *Service) recoverTasks(ctx context.Context) error {
+	if s.prepareRecovery != nil {
+		if err := s.prepareRecovery(ctx, s); err != nil {
+			return fmt.Errorf("orchestrator: prepare recovery: %w", err)
+		}
+	}
 	tasks, err := s.store.List()
 	if err != nil {
 		return fmt.Errorf("orchestrator: list tasks for recovery: %w", err)
