@@ -9,6 +9,7 @@ import (
 
 	"github.com/trash2bin/night-shift-agent/internal/channel/cli"
 	"github.com/trash2bin/night-shift-agent/internal/config"
+	"github.com/trash2bin/night-shift-agent/internal/sandbox"
 )
 
 const usageText = `usage: agent [--config <path>] <mode> [args...]
@@ -43,7 +44,9 @@ func main() {
 		return
 	}
 	switch inv.Mode {
-	case "serve", "sandbox-child":
+	case "sandbox-child":
+		os.Exit(sandbox.ChildMain(inv.Args))
+	case "serve":
 		fmt.Fprintf(os.Stderr, "agent: mode %q is not implemented yet\n", inv.Mode)
 		os.Exit(2)
 	}

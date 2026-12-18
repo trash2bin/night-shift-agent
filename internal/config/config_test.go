@@ -50,6 +50,13 @@ func TestDefaults(t *testing.T) {
 	if cfg.PlanPoolResetOnNewPlan || cfg.DisableAskUser {
 		t.Fatalf("bool defaults = %+v", cfg)
 	}
+	if cfg.Sandbox.Python != "python3" || len(cfg.Sandbox.ReadDirs) == 0 ||
+		len(cfg.Sandbox.ReadFiles) == 0 || len(cfg.Sandbox.ReadWriteFiles) == 0 ||
+		len(cfg.Sandbox.LoaderGlobs) == 0 || len(cfg.Sandbox.Env) == 0 ||
+		cfg.Sandbox.RLimitASBytes == 0 || cfg.Sandbox.RLimitFSIZEBytes == 0 ||
+		cfg.Sandbox.RLimitNOFILE == 0 || cfg.Sandbox.RLimitNPROC == 0 {
+		t.Fatalf("sandbox defaults = %+v", cfg.Sandbox)
+	}
 }
 
 func TestLoadMinimalAppliesDefaults(t *testing.T) {
@@ -100,6 +107,40 @@ func TestLoadExplicitControlSocketAndGateRules(t *testing.T) {
 	}
 	if cfg.ControlSocket != "/run/a.sock" || cfg.GateRulesPath() != "/etc/rules.json" || cfg.GatePolicyPath() != "/etc/policy.json" {
 		t.Fatalf("explicit paths = %q %q %q", cfg.ControlSocket, cfg.GateRulesPath(), cfg.GatePolicyPath())
+	}
+}
+
+func TestLoadSandboxPartialOverrideKeepsDefaults(t *testing.T) {
+	path := writeConfig(t, `{"model":"m","pool":"p","sandbox":{"rlimit_nofile":16,"read_dirs":["/usr/lib"]}}`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Sandbox.Python != "python3" || cfg.Sandbox.RLimitNOFILE != 16 ||
+		len(cfg.Sandbox.ReadDirs) != 1 || cfg.Sandbox.ReadDirs[0] != "/usr/lib" ||
+		len(cfg.Sandbox.ReadFiles) == 0 || cfg.Sandbox.Env["LANG"] == "" {
+		t.Fatalf("sandbox partial config = %+v", cfg.Sandbox)
+	}
+}
+
+func TestLoadRejectsInvalidSandbox(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		body  string
+		field string
+	}{
+		{"empty read dirs", `{"model":"m","pool":"p","sandbox":{"read_dirs":[]}}`, "sandbox.read_dirs"},
+		{"zero rlimit", `{"model":"m","pool":"p","sandbox":{"rlimit_nofile":0}}`, "sandbox.rlimit_nofile"},
+		{"secret env", `{"model":"m","pool":"p","sandbox":{"env":{"TARGET_SSH_KEY":"/x"}}}`, "sandbox.env"},
+		{"managed env", `{"model":"m","pool":"p","sandbox":{"env":{"HOME":"/x"}}}`, "sandbox.env"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfig(t, tc.body)
+			_, err := Load(path)
+			if err == nil || !strings.Contains(err.Error(), tc.field) {
+				t.Fatalf("Load error = %v, want field %q", err, tc.field)
+			}
+		})
 	}
 }
 

@@ -3,6 +3,7 @@ module github.com/trash2bin/night-shift-agent
 go 1.27.5
 
 require (
+	github.com/landlock-lsm/go-landlock v0.11.2
 	github.com/openai/openai-go/v3 v3.98.0
 	github.com/tidwall/jsonc v0.3.4
 	github.com/trash2bin/agentygo v0.1.9
@@ -27,4 +28,5 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.42.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
+	kernel.org/pub/linux/libs/security/libcap/psx v1.2.78 // indirect
 )

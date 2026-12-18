@@ -46,41 +46,57 @@ func (d Duration) MarshalJSON() ([]byte, error) {
 	return json.Marshal(time.Duration(d).String())
 }
 
+// Настройки песочницы run_script: интерпретатор, allowlist путей, окружение и rlimits.
+type SandboxConfig struct {
+	Python           string            `json:"python"`
+	WorkspaceRoot    string            `json:"workspace_root"`
+	ReadDirs         []string          `json:"read_dirs"`
+	ReadFiles        []string          `json:"read_files"`
+	ReadWriteFiles   []string          `json:"read_write_files"`
+	LoaderGlobs      []string          `json:"loader_globs"`
+	Env              map[string]string `json:"env"`
+	RLimitASBytes    uint64            `json:"rlimit_as_bytes"`
+	RLimitFSIZEBytes uint64            `json:"rlimit_fsize_bytes"`
+	RLimitNOFILE     uint64            `json:"rlimit_nofile"`
+	RLimitNPROC      uint64            `json:"rlimit_nproc"`
+}
+
 type Config struct {
-	Model                  string   `json:"model"`
-	Pool                   string   `json:"pool"`
-	ModelRegistry          string   `json:"model_registry"`
-	StateDir               string   `json:"state_dir"`
-	JournalPath            string   `json:"journal_path"`
-	ControlSocket          string   `json:"control_socket"`
-	GateRules              string   `json:"gate_rules"`
-	GatePolicy             string   `json:"gate_policy"`
-	PlansPerTask           int      `json:"plans_per_task"`
-	VerifyRounds           int      `json:"verify_rounds"`
-	PlanMaxActions         int      `json:"plan_max_actions"`
-	PlanAddBatchMax        int      `json:"plan_add_batch_max"`
-	PlanAddCallsMax        int      `json:"plan_add_calls_max"`
-	PlanActionRepeatMax    int      `json:"plan_action_repeat_max"`
-	PlanPoolResetOnNewPlan bool     `json:"plan_pool_reset_on_new_plan"`
-	DisableAskUser         bool     `json:"disable_ask_user"`
-	ScriptMaxLines         int      `json:"script_max_lines"`
-	Replies                int      `json:"replies"`
-	TaskTimeout            Duration `json:"task_timeout"`
-	ScriptOutputCap        int      `json:"script_output_cap"`
-	ReadOutputCap          int      `json:"read_output_cap"`
-	CommandTimeout         Duration `json:"command_timeout"`
-	CommandTimeoutMax      Duration `json:"command_timeout_max"`
-	MemoryNotes            int      `json:"memory_notes"`
-	MemoryNoteMaxBytes     int      `json:"memory_note_max_bytes"`
-	SessionMaxTurns        int      `json:"session_max_turns"`
-	SessionMaxToolCalls    int      `json:"session_max_tool_calls"`
-	SessionMaxDuration     Duration `json:"session_max_duration"`
-	SessionMaxCostUSD      float64  `json:"session_max_cost_usd"`
-	ParkingTTL             Duration `json:"parking_ttl"`
-	ToolParallelism        int      `json:"tool_parallelism"`
-	ToolRatePerSecond      int      `json:"tool_rate_per_second"`
-	ToolRateBurst          int      `json:"tool_rate_burst"`
-	ExtraTurns             int      `json:"extra_turns"`
+	Model                  string        `json:"model"`
+	Pool                   string        `json:"pool"`
+	ModelRegistry          string        `json:"model_registry"`
+	StateDir               string        `json:"state_dir"`
+	JournalPath            string        `json:"journal_path"`
+	ControlSocket          string        `json:"control_socket"`
+	GateRules              string        `json:"gate_rules"`
+	GatePolicy             string        `json:"gate_policy"`
+	PlansPerTask           int           `json:"plans_per_task"`
+	VerifyRounds           int           `json:"verify_rounds"`
+	PlanMaxActions         int           `json:"plan_max_actions"`
+	PlanAddBatchMax        int           `json:"plan_add_batch_max"`
+	PlanAddCallsMax        int           `json:"plan_add_calls_max"`
+	PlanActionRepeatMax    int           `json:"plan_action_repeat_max"`
+	PlanPoolResetOnNewPlan bool          `json:"plan_pool_reset_on_new_plan"`
+	DisableAskUser         bool          `json:"disable_ask_user"`
+	ScriptMaxLines         int           `json:"script_max_lines"`
+	Replies                int           `json:"replies"`
+	TaskTimeout            Duration      `json:"task_timeout"`
+	ScriptOutputCap        int           `json:"script_output_cap"`
+	ReadOutputCap          int           `json:"read_output_cap"`
+	CommandTimeout         Duration      `json:"command_timeout"`
+	CommandTimeoutMax      Duration      `json:"command_timeout_max"`
+	MemoryNotes            int           `json:"memory_notes"`
+	MemoryNoteMaxBytes     int           `json:"memory_note_max_bytes"`
+	SessionMaxTurns        int           `json:"session_max_turns"`
+	SessionMaxToolCalls    int           `json:"session_max_tool_calls"`
+	SessionMaxDuration     Duration      `json:"session_max_duration"`
+	SessionMaxCostUSD      float64       `json:"session_max_cost_usd"`
+	ParkingTTL             Duration      `json:"parking_ttl"`
+	ToolParallelism        int           `json:"tool_parallelism"`
+	ToolRatePerSecond      int           `json:"tool_rate_per_second"`
+	ToolRateBurst          int           `json:"tool_rate_burst"`
+	ExtraTurns             int           `json:"extra_turns"`
+	Sandbox                SandboxConfig `json:"sandbox"`
 }
 
 func DefaultConfig() Config {
@@ -113,6 +129,23 @@ func DefaultConfig() Config {
 		ToolRatePerSecond:   50,
 		ToolRateBurst:       10,
 		ExtraTurns:          2,
+		Sandbox: SandboxConfig{
+			Python:         "python3",
+			ReadDirs:       []string{"/usr/lib", "/usr/local/lib", "/lib", "/lib64", "/usr/lib64"},
+			ReadFiles:      []string{"/dev/urandom", "/dev/zero"},
+			ReadWriteFiles: []string{"/dev/null"},
+			LoaderGlobs:    []string{"/lib*/ld-*.so*", "/usr/lib*/ld-*.so*", "/lib/*-linux-gnu/ld-*.so*", "/usr/lib/*-linux-gnu/ld-*.so*"},
+			Env: map[string]string{
+				"PATH":                    "/usr/local/bin:/usr/bin:/bin",
+				"LANG":                    "C.UTF-8",
+				"LC_ALL":                  "C.UTF-8",
+				"PYTHONDONTWRITEBYTECODE": "1",
+			},
+			RLimitASBytes:    512 * 1024 * 1024,
+			RLimitFSIZEBytes: 16 * 1024 * 1024,
+			RLimitNOFILE:     64,
+			RLimitNPROC:      64,
+		},
 	}
 }
 
@@ -217,6 +250,9 @@ func (c *Config) Validate() error {
 	if c.ExtraTurns < 0 {
 		return errors.New(`field "extra_turns": must not be negative`)
 	}
+	if err := c.Sandbox.Validate(); err != nil {
+		return err
+	}
 
 	for _, f := range []struct {
 		name  string
@@ -230,6 +266,65 @@ func (c *Config) Validate() error {
 	} {
 		if f.value.Duration() <= 0 {
 			return fmt.Errorf("field %q: must be a positive Go duration", f.name)
+		}
+	}
+	return nil
+}
+
+func (s SandboxConfig) Validate() error {
+	if strings.TrimSpace(s.Python) == "" {
+		return errors.New(`field "sandbox.python": must not be empty`)
+	}
+	if strings.ContainsRune(s.WorkspaceRoot, 0) {
+		return errors.New(`field "sandbox.workspace_root": must not contain NUL`)
+	}
+	for _, item := range []struct {
+		name   string
+		values []string
+	}{
+		{"read_dirs", s.ReadDirs},
+		{"read_files", s.ReadFiles},
+		{"read_write_files", s.ReadWriteFiles},
+		{"loader_globs", s.LoaderGlobs},
+	} {
+		if len(item.values) == 0 {
+			return fmt.Errorf(`field "sandbox.%s": must not be empty`, item.name)
+		}
+		for _, value := range item.values {
+			if strings.TrimSpace(value) == "" {
+				return fmt.Errorf(`field "sandbox.%s": contains an empty entry`, item.name)
+			}
+		}
+	}
+	for _, item := range []struct {
+		name  string
+		value uint64
+	}{
+		{"rlimit_as_bytes", s.RLimitASBytes},
+		{"rlimit_fsize_bytes", s.RLimitFSIZEBytes},
+		{"rlimit_nofile", s.RLimitNOFILE},
+		{"rlimit_nproc", s.RLimitNPROC},
+	} {
+		if item.value == 0 {
+			return fmt.Errorf(`field "sandbox.%s": must be positive`, item.name)
+		}
+	}
+	for key, value := range s.Env {
+		if strings.TrimSpace(key) == "" || strings.ContainsAny(key, "=\x00") {
+			return fmt.Errorf(`field "sandbox.env": invalid key %q`, key)
+		}
+		upper := strings.ToUpper(key)
+		switch upper {
+		case "HOME", "TMPDIR", "TMP", "TEMP":
+			return fmt.Errorf(`field "sandbox.env": key %q is managed by the sandbox`, key)
+		}
+		for _, suffix := range []string{"_KEY", "_TOKEN", "_SECRET", "_PASSWORD"} {
+			if strings.HasSuffix(upper, suffix) {
+				return fmt.Errorf(`field "sandbox.env": secret-like key %q is forbidden`, key)
+			}
+		}
+		if strings.ContainsRune(value, 0) {
+			return fmt.Errorf(`field "sandbox.env": value for %q contains NUL`, key)
 		}
 	}
 	return nil

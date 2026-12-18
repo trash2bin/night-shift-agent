@@ -259,13 +259,14 @@ type testHarness struct {
 }
 
 type harnessOptions struct {
-	taskID   domain.TaskID
-	limits   *Limits
-	entries  []target.ScriptedEntry
-	memory   *memory.Store
-	observer EventSink
-	exec     target.Executor
-	prepTask func(*domain.Task)
+	taskID        domain.TaskID
+	limits        *Limits
+	entries       []target.ScriptedEntry
+	memory        *memory.Store
+	observer      EventSink
+	exec          target.Executor
+	prepTask      func(*domain.Task)
+	sandboxRunner sandbox.Runner
 }
 
 func defaultLimits() Limits {
@@ -368,6 +369,10 @@ func newHarnessWith(t *testing.T, opts harnessOptions) *testHarness {
 		observer = SinkFunc(events.Emit)
 	}
 	sb := &fakeSandbox{}
+	runner := sandbox.Runner(sb)
+	if opts.sandboxRunner != nil {
+		runner = opts.sandboxRunner
+	}
 	coord := &testCoordinator{repo: repo, writer: writer, taskID: taskID}
 	toolbox, err := NewToolbox(Options{
 		TaskID:      taskID,
@@ -380,7 +385,7 @@ func newHarnessWith(t *testing.T, opts harnessOptions) *testHarness {
 		Journal:     writer,
 		Outputs:     outputs,
 		Memory:      mem,
-		Sandbox:     sb,
+		Sandbox:     runner,
 		Limits:      limits,
 		Logger:      logger,
 		Observer:    observer,

@@ -58,6 +58,17 @@
 | `tool_rate_per_second` | `50` | `core.LoopConfig.ToolRatePerSecond` (дефолт ядра — 5) |
 | `tool_rate_burst` | `10` | `core.LoopConfig.ToolRateBurst` (дефолт ядра — 1) |
 | `extra_turns` | `2` | `core.LoopConfig.ExtraTurns` |
+| `sandbox.python` | `python3` | имя или путь интерпретатора `run_script`; имя разрешается через `PATH` |
+| `sandbox.workspace_root` | `""` (значит системный temp-каталог) | родитель временных каталогов прогона; каждый каталог удаляется после вызова |
+| `sandbox.read_dirs` | `["/usr/lib", "/usr/local/lib", "/lib", "/lib64", "/usr/lib64"]` | каталоги только для чтения (без execute) в allowlist Landlock |
+| `sandbox.read_files` | `["/dev/urandom", "/dev/zero"]` | файлы только для чтения |
+| `sandbox.read_write_files` | `["/dev/null"]` | файлы для чтения и записи |
+| `sandbox.loader_globs` | `["/lib*/ld-*.so*", "/usr/lib*/ld-*.so*", "/lib/*-linux-gnu/ld-*.so*", "/usr/lib/*-linux-gnu/ld-*.so*"]` | glob-шаблоны динамического загрузчика и библиотек, которым разрешено чтение и execute |
+| `sandbox.env` | `PATH`, `LANG`, `LC_ALL`, `PYTHONDONTWRITEBYTECODE` | явное окружение скрипта; секретоподобные ключи (`*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`) и `HOME`/`TMPDIR`/`TMP`/`TEMP` запрещены (последние задаются внутрь каталога прогона) |
+| `sandbox.rlimit_as_bytes` | `536870912` | `RLIMIT_AS` дочернего процесса, байт |
+| `sandbox.rlimit_fsize_bytes` | `16777216` | `RLIMIT_FSIZE`, байт |
+| `sandbox.rlimit_nofile` | `64` | `RLIMIT_NOFILE` |
+| `sandbox.rlimit_nproc` | `64` | `RLIMIT_NPROC` |
 
 Длительности в конфиге — строки положительных Go duration (`30m`, `876000h`); `-1` для них не принимается (только для целочисленных лимитов).
 
@@ -607,10 +618,13 @@ error     {"id": int, "error": string}
 ```
 
 Запрос проходит тот же гейт (только класс `read`) и тот же `target.Reader`, пишется в журнал как
-`command` с актором — владельцем вызвавшей сессии (`ops` или `verify`). Запросы ограничены по размеру
-и частоте, дескриптор закрывается и процесс-группа убивается при завершении прогона. Скрипт может
-писать строки JSONL сам — это API, а не обход: ничего кроме чтения через мост не исполняется.
-Типизированная обёртка `target_read(...)` — сахар над теми же строками.
+`command` с актором — владельцем вызвавшей сессии (`ops` или `verify`). Строка запроса — не больше
+64 KiB, всего не больше 100 запросов за прогон и не больше 20 запросов в секунду; превышение даёт
+ответ `error`, превышение размера строки закрывает мост. При завершении прогона дескриптор
+закрывается, а процесс-группа убивается. Скрипт может писать строки JSONL сам — это API, а не
+обход: ничего кроме чтения через мост не исполняется. Типизированная обёртка `target_read(command)`
+возвращает объект с полями `exit_code`, `stdout`, `stderr`, `truncated`, `timed_out`, а ответ
+`error` превращает в исключение `RuntimeError`.
 
 ## Гейт команд
 

@@ -42,6 +42,13 @@ JSONC-лайт для файлов гейта: `ToJSON` вырезает ком�
 
 Отвергнуто: самописный стриппер с тестами; `tailscale/hujson` — AST, JSON Patch и форматтер не нужны.
 
+## github.com/landlock-lsm/go-landlock
+
+Landlock LSM для песочницы `run_script`: декларативные правила путей, сети и IPC, проверка ABI
+ядра и fail-closed набор V4. Альтернативы (nsjail, bubblewrap, firejail) требуют userns, которого
+нет в контейнере с `cap_drop: ALL`; собственный seccomp BPF не даёт изоляции путей. Реализация
+лончера — re-exec бинарника с `--sandbox-child`, политика и мост fd 3 — в `internal/sandbox`.
+
 ## golang.org/x/crypto
 
 SSH-клиент для адаптера target (`golang.org/x/crypto/ssh`): приватный ключ из `TARGET_SSH_KEY`, один
