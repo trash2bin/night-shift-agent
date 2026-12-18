@@ -8,7 +8,6 @@ import (
 	"strconv"
 
 	"github.com/trash2bin/night-shift-agent/internal/domain"
-
 	"github.com/trash2bin/night-shift-agent/internal/executor"
 	"github.com/trash2bin/night-shift-agent/internal/target"
 )
@@ -30,15 +29,26 @@ func (t *Toolbox) executePlanAction(
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	task, err := t.requireActive()
+	task, err := t.coordinator.Mutate(ctx, domain.EventExecuteAction, func(cur *domain.Task) error {
+		if cur.State.IsTerminal() {
+			return fmt.Errorf("task_terminal: task is %s and accepts no more actions", cur.State)
+		}
+		t.overlayExecutions(cur)
+		return t.executor.CheckAction(cur, in.PlanID, in.Index)
+	})
 	if err != nil {
-		return executor.ExecutionResult{}, err
+		mapped := mapExecuteError(err)
+		t.noteCode("executor failed plan " + in.PlanID + " action " + strconv.Itoa(in.Index) + ": " + truncateRunes(err.Error(), 300))
+		return executor.ExecutionResult{}, mapped
 	}
-	t.overlayExecutions(&task)
 	if holder, held := t.executor.LockHolder(); held && holder != t.taskID {
 		t.observe(Event{
 			Kind: "tool", Tool: "execute_plan_action", Phase: "lock_wait",
 			Status: "waiting", PlanID: in.PlanID, Index: in.Index, Detail: "holder=" + string(holder),
+		})
+		_, _ = t.coordinator.Mutate(ctx, "", func(cur *domain.Task) error {
+			cur.Message = executor.WaitMessage
+			return nil
 		})
 	}
 	res, err := t.executor.ExecuteAction(ctx, &task, in.PlanID, in.Index)
@@ -59,7 +69,11 @@ func (t *Toolbox) executePlanAction(
 	}
 	key := executionKey(in.PlanID, in.Index)
 	t.executed[key] = max(t.executed[key], res.ExecutionsUsed)
-	if err := t.saveTask(task); err != nil {
+	if _, err := t.coordinator.Mutate(ctx, "", func(cur *domain.Task) error {
+		setExecutionsUsed(cur, in.PlanID, in.Index, res.ExecutionsUsed)
+		cur.Message = ""
+		return nil
+	}); err != nil {
 		return executor.ExecutionResult{}, fmt.Errorf("execute_plan_action failed: %w", err)
 	}
 	res.Stdout, res.Truncated = capString(res.Stdout, t.limits.ReadOutputCap, res.Truncated)
@@ -100,6 +114,14 @@ func (t *Toolbox) overlayExecutions(task *domain.Task) {
 	for i := range task.Pool {
 		key := executionKey(task.Pool[i].PlanID, task.Pool[i].Index)
 		if used := t.executed[key]; used > task.Pool[i].ExecutionsUsed {
+			task.Pool[i].ExecutionsUsed = used
+		}
+	}
+}
+
+func setExecutionsUsed(task *domain.Task, planID string, index, used int) {
+	for i := range task.Pool {
+		if task.Pool[i].PlanID == planID && task.Pool[i].Index == index && used > task.Pool[i].ExecutionsUsed {
 			task.Pool[i].ExecutionsUsed = used
 		}
 	}

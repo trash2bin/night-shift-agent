@@ -50,6 +50,11 @@ func approveTask(t *testing.T, h *testHarness, task domain.Task, reset bool) dom
 	if err := executor.ApprovePlan(&task, reset); err != nil {
 		t.Fatal(err)
 	}
+	next, ok := domain.NextState(task.State, domain.EventApprove)
+	if !ok {
+		t.Fatalf("cannot approve from state %s", task.State)
+	}
+	task.State = next
 	if err := h.repo.Save(task); err != nil {
 		t.Fatal(err)
 	}
@@ -82,8 +87,8 @@ func TestExecutePlanActionSuccessEchoAndCounters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(task.Pool) != 1 || task.Pool[0].ExecutionsUsed != 1 {
-		t.Fatalf("pool counters = %+v", task.Pool)
+	if task.State != domain.StateExecuting || len(task.Pool) != 1 || task.Pool[0].ExecutionsUsed != 1 {
+		t.Fatalf("task after execution = %+v", task)
 	}
 	events := h.journalEvents(t)
 	commandEvents := 0
@@ -218,6 +223,7 @@ func TestMultipleExecuteCallsInOneTurnRunInOrder(t *testing.T) {
 type failOnceRepo struct {
 	inner    *testRepo
 	failNext bool
+	skips    int
 	mu       sync.Mutex
 }
 
@@ -225,6 +231,11 @@ func (r *failOnceRepo) Get(id domain.TaskID) (domain.Task, error) { return r.inn
 
 func (r *failOnceRepo) Save(task domain.Task) error {
 	r.mu.Lock()
+	if r.skips > 0 {
+		r.skips--
+		r.mu.Unlock()
+		return r.inner.Save(task)
+	}
 	if r.failNext {
 		r.failNext = false
 		r.mu.Unlock()
@@ -239,8 +250,10 @@ func TestExecutePlanActionSaveFailureDoesNotAllowRepeatOverrun(t *testing.T) {
 	h := newHarness(t, entry)
 	task := preparePlan(t, h, `[{"kind":"command","command":{"argv":["touch","/tmp/x"]}}]`)
 	approveTask(t, h, task, false)
-	wrapped := &failOnceRepo{inner: h.repo, failNext: true}
-	h.toolbox.repo = wrapped
+	wrapped := &failOnceRepo{inner: h.repo, failNext: true, skips: 1}
+	h.coord.mu.Lock()
+	h.coord.repo = wrapped
+	h.coord.mu.Unlock()
 	if _, err := h.call(t, "execute_plan_action", `{"plan_id":"7-1","index":1}`); err == nil || !strings.Contains(err.Error(), "execute_plan_action failed") {
 		t.Fatalf("first execute save failure = %v", err)
 	}

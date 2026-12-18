@@ -21,7 +21,7 @@ func newTestJournal(t *testing.T) (*journal.Writer, *journal.Outputs, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { writer.Close() })
+	t.Cleanup(func() { _ = writer.Close() })
 	outputs, err := journal.NewOutputs(filepath.Join(dir, "outputs"))
 	if err != nil {
 		t.Fatal(err)

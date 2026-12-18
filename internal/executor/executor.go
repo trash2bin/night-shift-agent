@@ -118,36 +118,46 @@ type ExecutionResult struct {
 	ExecutionsLimit int        `json:"executions_limit"`
 }
 
-// Исполняет одно действие одобренного плана по (plan_id, index): проверяет одобрение,
-// хэш, пул и счётчик, берёт замок окна изменения, проверяет предусловия и пишет журнал.
-func (e *Executor) ExecuteAction(ctx context.Context, task *domain.Task, planID string, index int) (ExecutionResult, error) {
+func locateAction(task *domain.Task, planID string, index int) (*domain.ApprovedAction, error) {
 	if task == nil {
-		return ExecutionResult{}, errors.New("executor: task is required")
+		return nil, errors.New("executor: task is required")
 	}
 	if task.Plan == nil || task.Plan.ID != planID {
-		return ExecutionResult{}, fmt.Errorf("%w: plan %q is not the task's current plan", ErrNotApproved, planID)
+		return nil, fmt.Errorf("%w: plan %q is not the task's current plan", ErrNotApproved, planID)
 	}
 	plan := task.Plan
 	if task.Decision == nil || task.Decision.Decision != domain.DecisionApprove || task.Decision.PlanID != planID {
-		return ExecutionResult{}, fmt.Errorf("%w: no approve decision for plan %q", ErrNotApproved, planID)
+		return nil, fmt.Errorf("%w: no approve decision for plan %q", ErrNotApproved, planID)
 	}
 	if task.Decision.PlanHash != plan.PlanHash || domain.HashActions(plan.Actions) != plan.PlanHash {
-		return ExecutionResult{}, fmt.Errorf("%w: plan %q hash changed since approval", ErrPlanStale, planID)
+		return nil, fmt.Errorf("%w: plan %q hash changed since approval", ErrPlanStale, planID)
 	}
-	poolIdx := -1
 	for i := range task.Pool {
-		if task.Pool[i].PlanID == planID && task.Pool[i].Index == index {
-			poolIdx = i
-			break
+		entry := &task.Pool[i]
+		if entry.PlanID != planID || entry.Index != index {
+			continue
 		}
+		if entry.ExecutionsUsed >= entry.Repeat {
+			return nil, fmt.Errorf("%w: action (%s, %d) executed %d of %d times",
+				ErrActionExhausted, planID, index, entry.ExecutionsUsed, entry.Repeat)
+		}
+		return entry, nil
 	}
-	if poolIdx == -1 {
-		return ExecutionResult{}, fmt.Errorf("%w: action (%s, %d) is not in the approved pool", ErrUnknownAction, planID, index)
-	}
-	entry := &task.Pool[poolIdx]
-	if entry.ExecutionsUsed >= entry.Repeat {
-		return ExecutionResult{}, fmt.Errorf("%w: action (%s, %d) executed %d of %d times",
-			ErrActionExhausted, planID, index, entry.ExecutionsUsed, entry.Repeat)
+	return nil, fmt.Errorf("%w: action (%s, %d) is not in the approved pool", ErrUnknownAction, planID, index)
+}
+
+// CheckAction проверяет одобрение, хэш, наличие действия в пуле и счётчик без побочных эффектов.
+func (e *Executor) CheckAction(task *domain.Task, planID string, index int) error {
+	_, err := locateAction(task, planID, index)
+	return err
+}
+
+// Исполняет одно действие одобренного плана по (plan_id, index): проверяет одобрение,
+// хэш, пул и счётчик, берёт замок окна изменения, проверяет предусловия и пишет журнал.
+func (e *Executor) ExecuteAction(ctx context.Context, task *domain.Task, planID string, index int) (ExecutionResult, error) {
+	entry, err := locateAction(task, planID, index)
+	if err != nil {
+		return ExecutionResult{}, err
 	}
 	// Замок берётся до проверки предусловий: иначе вторая задача проверила бы состояние
 	// до окна изменения первой и исполнила устаревший план после освобождения замка.
@@ -274,7 +284,7 @@ func (e *Executor) executeFileWrite(
 		res := target.Result{ExitCode: 1, TimedOut: resolveRes.TimedOut}
 		res.Stderr = append(res.Stderr, resolveRes.Stderr...)
 		if len(res.Stderr) == 0 {
-			res.Stderr = []byte(fmt.Sprintf("cannot resolve path %s", filePath))
+			res.Stderr = fmt.Appendf(nil, "cannot resolve path %s", filePath)
 		}
 		if err := e.recordFileWrite(taskID, filePath, 1, res); err != nil {
 			return target.Result{}, 0, err

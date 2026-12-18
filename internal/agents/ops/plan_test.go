@@ -203,19 +203,19 @@ func TestDraftSurvivesToolboxRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened, err := NewToolbox(Options{
-		TaskID:     "7",
-		Host:       "target",
-		Planner:    h.toolbox.planner,
-		Executor:   h.toolbox.executor,
-		Repository: h.repo,
-		Classifier: h.toolbox.classifier,
-		Reader:     h.toolbox.reader,
-		Journal:    h.writer,
-		Outputs:    h.outputs,
-		Memory:     h.mem,
-		Sandbox:    h.sandbox,
-		Limits:     h.toolbox.limits,
-		Observer:   SinkFunc(func(Event) {}),
+		TaskID:      "7",
+		Host:        "target",
+		Planner:     h.toolbox.planner,
+		Executor:    h.toolbox.executor,
+		Coordinator: h.coord,
+		Classifier:  h.toolbox.classifier,
+		Reader:      h.toolbox.reader,
+		Journal:     h.writer,
+		Outputs:     h.outputs,
+		Memory:      h.mem,
+		Sandbox:     h.sandbox,
+		Limits:      h.toolbox.limits,
+		Observer:    SinkFunc(func(Event) {}),
 	})
 	if err != nil {
 		t.Fatal(err)

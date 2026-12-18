@@ -35,7 +35,7 @@ func newExecHarness(t *testing.T, entries []target.ScriptedEntry) *execHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { writer.Close() })
+	t.Cleanup(func() { _ = writer.Close() })
 	outputsDir := filepath.Join(dir, "outputs")
 	outputs, err := journal.NewOutputs(outputsDir)
 	if err != nil {

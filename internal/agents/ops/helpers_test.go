@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -101,6 +103,67 @@ func (f *fakeSandbox) requests() []sandbox.Request {
 	return append([]sandbox.Request(nil), f.reqs...)
 }
 
+// testCoordinator — тестовая реализация владельца состояния задачи поверх файлового repo.
+type testCoordinator struct {
+	mu     sync.Mutex
+	repo   planner.TaskRepository
+	writer *journal.Writer
+}
+
+func (c *testCoordinator) Snapshot(ctx context.Context) (domain.Task, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.repo.Get("7")
+}
+
+func (c *testCoordinator) Mutate(ctx context.Context, event domain.Event, fn func(*domain.Task) error) (domain.Task, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	current, err := c.repo.Get("7")
+	if err != nil {
+		return domain.Task{}, err
+	}
+	task := current
+	if err := fn(&task); err != nil {
+		return domain.Task{}, err
+	}
+	if task.State != current.State {
+		return domain.Task{}, errors.New("task mutate must not change state directly")
+	}
+	if event != "" {
+		to, ok := domain.NextState(current.State, event)
+		if !ok {
+			return domain.Task{}, fmt.Errorf("transition from %s by event %s is not allowed", current.State, event)
+		}
+		task.State = to
+	}
+	if err := c.repo.Save(task); err != nil {
+		return domain.Task{}, err
+	}
+	return task, nil
+}
+
+func (c *testCoordinator) Fail(ctx context.Context, reason domain.FailureReason) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	task, err := c.repo.Get("7")
+	if err != nil {
+		return err
+	}
+	task.State = domain.StateFailed
+	task.Failed = reason
+	task.Message = "Failed: " + string(reason)
+	task.Draft = nil
+	if err := c.repo.Save(task); err != nil {
+		return err
+	}
+	if c.writer != nil {
+		_ = c.writer.Append(journal.NewTaskEvent(task.ID, task.State))
+		_ = c.writer.Append(journal.NewResultFailedEvent(task.ID, reason))
+	}
+	return nil
+}
+
 type eventCapture struct {
 	mu     sync.Mutex
 	events []Event
@@ -130,6 +193,7 @@ type testHarness struct {
 	mem         *memory.Store
 	sandbox     *fakeSandbox
 	toolbox     *Toolbox
+	coord       *testCoordinator
 	events      *eventCapture
 	logBuf      *bytes.Buffer
 }
@@ -239,21 +303,22 @@ func newHarnessWith(t *testing.T, opts harnessOptions) *testHarness {
 		observer = SinkFunc(events.Emit)
 	}
 	sb := &fakeSandbox{}
+	coord := &testCoordinator{repo: repo, writer: writer}
 	toolbox, err := NewToolbox(Options{
-		TaskID:     taskID,
-		Host:       "target",
-		Planner:    plannerInst,
-		Executor:   exec,
-		Repository: repo,
-		Classifier: classifier,
-		Reader:     scripted,
-		Journal:    writer,
-		Outputs:    outputs,
-		Memory:     mem,
-		Sandbox:    sb,
-		Limits:     limits,
-		Logger:     logger,
-		Observer:   observer,
+		TaskID:      taskID,
+		Host:        "target",
+		Planner:     plannerInst,
+		Executor:    exec,
+		Coordinator: coord,
+		Classifier:  classifier,
+		Reader:      scripted,
+		Journal:     writer,
+		Outputs:     outputs,
+		Memory:      mem,
+		Sandbox:     sb,
+		Limits:      limits,
+		Logger:      logger,
+		Observer:    observer,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -261,7 +326,7 @@ func newHarnessWith(t *testing.T, opts harnessOptions) *testHarness {
 	return &testHarness{
 		dir: dir, repo: repo, journalPath: journalPath, outputs: outputs, writer: writer,
 		scripted: scripted, executor: exec, lock: lock, mem: mem, sandbox: sb,
-		toolbox: toolbox, events: events, logBuf: logBuf,
+		toolbox: toolbox, coord: coord, events: events, logBuf: logBuf,
 	}
 }
 

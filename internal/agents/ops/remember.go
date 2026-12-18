@@ -20,7 +20,7 @@ type RememberOutput struct {
 	Stored bool `json:"stored"`
 }
 
-func (t *Toolbox) remember(_ context.Context, _ string, in RememberInput) (out RememberOutput, err error) {
+func (t *Toolbox) remember(ctx context.Context, _ string, in RememberInput) (out RememberOutput, err error) {
 	scope := in.Scope
 	if scope == "" {
 		scope = memory.ScopeServer
@@ -28,7 +28,7 @@ func (t *Toolbox) remember(_ context.Context, _ string, in RememberInput) (out R
 	finish := t.startTool("remember", "scope="+scope+" chars="+strconv.Itoa(len(in.Note)))
 	defer func() { finish(err) }()
 
-	if _, err := t.requireActive(); err != nil {
+	if _, err := t.requireActive(ctx); err != nil {
 		return RememberOutput{}, err
 	}
 	note := memory.Note{

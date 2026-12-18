@@ -12,7 +12,6 @@ import (
 	"github.com/trash2bin/agentygo/tools"
 
 	"github.com/trash2bin/night-shift-agent/internal/domain"
-	"github.com/trash2bin/night-shift-agent/internal/journal"
 	"github.com/trash2bin/night-shift-agent/internal/planner"
 )
 
@@ -65,27 +64,25 @@ type DecisionPayload struct {
 	PlanHash string `json:"plan_hash"`
 }
 
-func (t *Toolbox) startPlan(_ context.Context, _ string, in StartPlanInput) (out StartPlanOutput, err error) {
+func (t *Toolbox) startPlan(ctx context.Context, _ string, in StartPlanInput) (out StartPlanOutput, err error) {
 	finish := t.startTool("start_plan", truncateRunes(in.Title, argsSummaryMaxRunes))
 	defer func() { finish(err) }()
 
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	task, err := t.requireActive()
+	_, err = t.mutateActive(ctx, "", func(task *domain.Task) error {
+		if task.Draft != nil {
+			return errors.New("draft_open: a plan draft is already open")
+		}
+		draft := t.planner.StartDraft(in.Title)
+		task.Draft = &draft
+		return nil
+	})
 	if err != nil {
-		return StartPlanOutput{}, err
-	}
-	if task.Draft != nil {
-		return StartPlanOutput{}, errors.New("draft_open: a plan draft is already open")
-	}
-	draft := t.planner.StartDraft(in.Title)
-	if _, err := planner.SaveDraft(t.repo, task, draft); err != nil {
 		return StartPlanOutput{}, err
 	}
 	return StartPlanOutput{Actions: 0}, nil
 }
 
-func (t *Toolbox) addActions(_ context.Context, _ string, in AddActionsInput) (out planner.AddResult, err error) {
+func (t *Toolbox) addActions(ctx context.Context, _ string, in AddActionsInput) (out planner.AddResult, err error) {
 	finish := t.startTool("add_actions", "actions="+strconv.Itoa(len(in.Actions)))
 	defer func() { finish(err) }()
 
@@ -93,44 +90,28 @@ func (t *Toolbox) addActions(_ context.Context, _ string, in AddActionsInput) (o
 	if err != nil {
 		return planner.AddResult{}, err
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	task, err := t.requireActive()
+	var result planner.AddResult
+	var ruleErr *planner.RuleError
+	_, err = t.mutateActive(ctx, "", func(task *domain.Task) error {
+		added, addErr := t.planner.AddActions(task.Draft, raw)
+		if addErr != nil {
+			ruleErr, _ = errors.AsType[*planner.RuleError](addErr)
+			return addErr
+		}
+		result = added
+		return nil
+	})
 	if err != nil {
-		return planner.AddResult{}, err
-	}
-	result, err := t.planner.AddActions(task.Draft, raw)
-	if err != nil {
-		if ruleErr, ok := errors.AsType[*planner.RuleError](err); ok {
+		if ruleErr != nil {
 			t.noteCode("gate refused plan action: " + truncateRunes(ruleErr.Error(), 300))
 		}
-		return planner.AddResult{}, err
-	}
-	if _, err := planner.SaveDraft(t.repo, task, *task.Draft); err != nil {
 		return planner.AddResult{}, err
 	}
 	return result, nil
 }
 
-func (t *Toolbox) failTask(task domain.Task, reason domain.FailureReason) error {
-	next, ok := domain.NextState(task.State, domain.EventFail)
-	if !ok {
-		return fmt.Errorf("task %s cannot fail from state %s", task.ID, task.State)
-	}
-	task.State = next
-	task.Failed = reason
-	task.Message = "Failed: " + string(reason)
-	task.Draft = nil
-	if err := t.saveTask(task); err != nil {
-		return err
-	}
-	if err := t.recorder.Append(journal.NewTaskEvent(task.ID, next)); err != nil {
-		t.logger.Warn("journal task failure transition", "task", string(task.ID), "error", err)
-	}
-	if err := t.recorder.Append(journal.NewResultFailedEvent(task.ID, reason)); err != nil {
-		t.logger.Warn("journal failed result", "task", string(task.ID), "error", err)
-	}
-	return nil
+func (t *Toolbox) failTask(ctx context.Context, reason domain.FailureReason) error {
+	return t.coordinator.Fail(ctx, reason)
 }
 
 func (t *Toolbox) finishPlan(ctx context.Context, _ string, in FinishPlanInput) (out struct{}, err error) {
@@ -143,7 +124,7 @@ func (t *Toolbox) finishPlan(ctx context.Context, _ string, in FinishPlanInput) 
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	task, err := t.requireActive()
+	task, err := t.requireActive(ctx)
 	if err != nil {
 		return struct{}{}, err
 	}
@@ -152,16 +133,32 @@ func (t *Toolbox) finishPlan(ctx context.Context, _ string, in FinishPlanInput) 
 		return struct{}{}, planErr
 	}
 	if t.limits.PlansPerTask != -1 && task.PlansCount >= t.limits.PlansPerTask {
-		if err := t.failTask(task, domain.FailurePlansLimit); err != nil {
+		if err := t.failTask(ctx, domain.FailurePlansLimit); err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, fmt.Errorf("plans_limit: task already has the maximum number of accepted plans (%d)", t.limits.PlansPerTask)
+		return struct{}{}, fmt.Errorf("plans_limit: task already has the maximum number of accepted plans (%d)",
+			t.limits.PlansPerTask)
 	}
 	plan, err := t.planner.Finish(ctx, task.Draft, task.ID, task.PlansCount+1, raw)
 	if err != nil {
 		return struct{}{}, err
 	}
-	if _, err := planner.SavePlan(t.repo, task, plan); err != nil {
+	_, err = t.mutateActive(ctx, domain.EventFinishPlan, func(cur *domain.Task) error {
+		if cur.Draft == nil || len(cur.Draft.Actions) == 0 {
+			return errors.New("no_open_draft: plan draft is not open")
+		}
+		if cur.PlansCount != task.PlansCount {
+			return errors.New("plan_stale: task changed while finishing plan")
+		}
+		planCopy := plan
+		planCopy.Actions = append([]domain.Action(nil), plan.Actions...)
+		cur.Plan = &planCopy
+		cur.PlansCount++
+		cur.Draft = nil
+		cur.Decision = nil
+		return nil
+	})
+	if err != nil {
 		return struct{}{}, err
 	}
 	payload, err := json.Marshal(plan)

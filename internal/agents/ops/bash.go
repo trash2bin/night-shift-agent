@@ -30,7 +30,7 @@ func (t *Toolbox) bash(ctx context.Context, _ string, in BashInput) (out BashOut
 	finish := t.startTool("bash", truncateRunes(in.Command, argsSummaryMaxRunes))
 	defer func() { finish(err) }()
 
-	if _, err := t.requireActive(); err != nil {
+	if _, err := t.requireActive(ctx); err != nil {
 		return BashOutput{}, err
 	}
 	timeout, err := t.resolveTimeout(in.TimeoutMS)
@@ -72,7 +72,7 @@ func (t *Toolbox) targetRead(ctx context.Context, command string) (sandbox.ReadR
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if _, err := t.requireActive(); err != nil {
+	if _, err := t.requireActive(ctx); err != nil {
 		return sandbox.ReadResult{}, err
 	}
 	result := t.classifier.Classify(command)

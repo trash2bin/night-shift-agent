@@ -50,40 +50,40 @@ type Limits struct {
 
 // зависимости набора тулов одной задачи.
 type Options struct {
-	TaskID     domain.TaskID
-	Host       string
-	Planner    *planner.Planner
-	Executor   *executor.Executor
-	Repository planner.TaskRepository
-	Classifier Classifier
-	Reader     target.Reader
-	Journal    *journal.Writer
-	Outputs    *journal.Outputs
-	Memory     memory.Memory
-	Sandbox    sandbox.Runner
-	Limits     Limits
-	Logger     *slog.Logger
-	Observer   EventSink
+	TaskID      domain.TaskID
+	Host        string
+	Planner     *planner.Planner
+	Executor    *executor.Executor
+	Coordinator TaskCoordinator
+	Classifier  Classifier
+	Reader      target.Reader
+	Journal     *journal.Writer
+	Outputs     *journal.Outputs
+	Memory      memory.Memory
+	Sandbox     sandbox.Runner
+	Limits      Limits
+	Logger      *slog.Logger
+	Observer    EventSink
 }
 
 // набор тулов и общие зависимости одной ops-сессии задачи.
 type Toolbox struct {
-	taskID     domain.TaskID
-	host       string
-	planner    *planner.Planner
-	executor   *executor.Executor
-	repo       planner.TaskRepository
-	classifier Classifier
-	reader     target.Reader
-	recorder   *journal.Recorder
-	memory     memory.Memory
-	sandbox    sandbox.Runner
-	limits     Limits
-	logger     *slog.Logger
-	logSink    *LogSink
-	observer   EventSink
-	mu         sync.Mutex
-	executed   map[string]int
+	taskID      domain.TaskID
+	host        string
+	planner     *planner.Planner
+	executor    *executor.Executor
+	coordinator TaskCoordinator
+	classifier  Classifier
+	reader      target.Reader
+	recorder    *journal.Recorder
+	memory      memory.Memory
+	sandbox     sandbox.Runner
+	limits      Limits
+	logger      *slog.Logger
+	logSink     *LogSink
+	observer    EventSink
+	mu          sync.Mutex
+	executed    map[string]int
 }
 
 // NewToolbox проверяет зависимости и собирает набор тулов.
@@ -97,8 +97,8 @@ func NewToolbox(opts Options) (*Toolbox, error) {
 		return nil, errors.New("ops toolbox: planner is required")
 	case opts.Executor == nil:
 		return nil, errors.New("ops toolbox: executor is required")
-	case opts.Repository == nil:
-		return nil, errors.New("ops toolbox: task repository is required")
+	case opts.Coordinator == nil:
+		return nil, errors.New("ops toolbox: task coordinator is required")
 	case opts.Classifier == nil:
 		return nil, errors.New("ops toolbox: classifier is required")
 	case opts.Reader == nil:
@@ -122,21 +122,21 @@ func NewToolbox(opts Options) (*Toolbox, error) {
 		logger = slog.Default()
 	}
 	return &Toolbox{
-		taskID:     opts.TaskID,
-		host:       opts.Host,
-		planner:    opts.Planner,
-		executor:   opts.Executor,
-		repo:       opts.Repository,
-		classifier: opts.Classifier,
-		reader:     opts.Reader,
-		recorder:   recorder,
-		memory:     opts.Memory,
-		sandbox:    opts.Sandbox,
-		limits:     opts.Limits,
-		logger:     logger,
-		logSink:    NewLogSink(logger),
-		observer:   opts.Observer,
-		executed:   make(map[string]int),
+		taskID:      opts.TaskID,
+		host:        opts.Host,
+		planner:     opts.Planner,
+		executor:    opts.Executor,
+		coordinator: opts.Coordinator,
+		classifier:  opts.Classifier,
+		reader:      opts.Reader,
+		recorder:    recorder,
+		memory:      opts.Memory,
+		sandbox:     opts.Sandbox,
+		limits:      opts.Limits,
+		logger:      logger,
+		logSink:     NewLogSink(logger),
+		observer:    opts.Observer,
+		executed:    make(map[string]int),
 	}, nil
 }
 
@@ -168,8 +168,8 @@ func validateLimits(lim Limits) error {
 	return nil
 }
 
-func (t *Toolbox) requireActive() (domain.Task, error) {
-	task, err := t.loadTask()
+func (t *Toolbox) requireActive(ctx context.Context) (domain.Task, error) {
+	task, err := t.coordinator.Snapshot(ctx)
 	if err != nil {
 		return domain.Task{}, err
 	}
@@ -177,6 +177,15 @@ func (t *Toolbox) requireActive() (domain.Task, error) {
 		return domain.Task{}, fmt.Errorf("task_terminal: task is %s and accepts no more actions", task.State)
 	}
 	return task, nil
+}
+
+func (t *Toolbox) mutateActive(ctx context.Context, event domain.Event, fn func(*domain.Task) error) (domain.Task, error) {
+	return t.coordinator.Mutate(ctx, event, func(task *domain.Task) error {
+		if task.State.IsTerminal() {
+			return fmt.Errorf("task_terminal: task is %s and accepts no more actions", task.State)
+		}
+		return fn(task)
+	})
 }
 
 func (t *Toolbox) noteCode(text string) {
@@ -193,21 +202,6 @@ func (t *Toolbox) noteCode(text string) {
 	if err := t.memory.Add(note); err != nil {
 		t.logger.Warn("write code memory note failed", "task", string(t.taskID), "error", err)
 	}
-}
-
-func (t *Toolbox) loadTask() (domain.Task, error) {
-	task, err := t.repo.Get(t.taskID)
-	if err != nil {
-		return domain.Task{}, fmt.Errorf("ops toolbox: load task %s: %w", t.taskID, err)
-	}
-	return task, nil
-}
-
-func (t *Toolbox) saveTask(task domain.Task) error {
-	if err := t.repo.Save(task); err != nil {
-		return fmt.Errorf("ops toolbox: save task %s: %w", t.taskID, err)
-	}
-	return nil
 }
 
 func (t *Toolbox) observe(ev Event) {

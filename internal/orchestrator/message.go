@@ -1,0 +1,112 @@
+// message.go: сборка message человека по шаблонам состояний из docs/contracts.md.
+package orchestrator
+
+import (
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/trash2bin/night-shift-agent/internal/domain"
+)
+
+const (
+	maxMessageRunes = 200
+	noQuestionText  = "(no text)"
+)
+
+// BuildMessage собирает одну строку message для состояния задачи: не длиннее 200 рун,
+// без переводов строк, стабильную при одних данных.
+func BuildMessage(task domain.Task) string {
+	switch task.State {
+	case domain.StateInvestigating:
+		return fitSlot("Investigating: task ", string(task.ID), " is in progress", "")
+	case domain.StateAwaitingApproval:
+		planID, summary := "", ""
+		if task.Plan != nil {
+			planID = task.Plan.ID
+			summary = task.Plan.Summary
+		}
+		return fitSlot("Plan ready: ", planID+" "+strings.TrimSpace(summary), "", "")
+	case domain.StateAwaitingReply:
+		text := strings.TrimSpace(task.AwaitText)
+		if text == "" {
+			text = noQuestionText
+		}
+		return fitSlot("Question: ", text, "", "")
+	case domain.StateExecuting:
+		if task.Plan == nil {
+			return fitSlot("Executing plan ", "", "", " (0 actions)")
+		}
+		actions := len(task.Plan.Actions)
+		return fitSlot("Executing plan ", task.Plan.ID, " ("+strconv.Itoa(actions)+" actions)", "")
+	case domain.StateVerifying:
+		round := task.VerifyRound
+		if round < 1 {
+			round = 1
+		}
+		roundText := "round " + strconv.Itoa(round)
+		if task.Plan == nil {
+			return fitSlot("Verifying task ", string(task.ID)+", "+roundText, "", "")
+		}
+		return fitSlot("Verifying plan ", task.Plan.ID+", "+roundText, "", "")
+	case domain.StateDone:
+		checks := 0
+		if task.Verdict != nil {
+			checks = len(task.Verdict.Checks)
+		}
+		return fitSlot("Done: verify passed (", strconv.Itoa(checks), " checks)", "")
+	case domain.StateFailed:
+		reason := string(task.Failed)
+		if reason == "" {
+			reason = "unknown"
+		}
+		base := "Failed: " + reason
+		if task.FailedFrom == domain.StateExecuting &&
+			(task.Failed == domain.FailureTimeout || task.Failed == domain.FailureInterrupted) {
+			executed, total := executedActions(task)
+			base += " (" + strconv.Itoa(executed) + "/" + strconv.Itoa(total) + " actions executed)"
+		}
+		return fitSlot(base, "", "", "")
+	default:
+		return "Investigating: task " + string(task.ID) + " is in progress"
+	}
+}
+
+func executedActions(task domain.Task) (int, int) {
+	if task.Plan == nil {
+		return 0, 0
+	}
+	total := len(task.Plan.Actions)
+	executed := 0
+	seen := make(map[int]bool)
+	for _, entry := range task.Pool {
+		if entry.PlanID != task.Plan.ID || entry.ExecutionsUsed <= 0 || seen[entry.Index] {
+			continue
+		}
+		seen[entry.Index] = true
+		executed++
+	}
+	return executed, total
+}
+
+func fitSlot(prefix, slot, middle, suffix string) string {
+	slot = strings.TrimSpace(oneLine(slot))
+	text := prefix + slot + middle + suffix
+	if utf8.RuneCountInString(text) <= maxMessageRunes {
+		return text
+	}
+	fixed := prefix + middle + suffix
+	allowed := maxMessageRunes - utf8.RuneCountInString(fixed)
+	if allowed < 0 {
+		allowed = 0
+	}
+	runes := []rune(slot)
+	if len(runes) > allowed {
+		runes = runes[:allowed]
+	}
+	return prefix + string(runes) + middle + suffix
+}
+
+func oneLine(s string) string {
+	return strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s)
+}

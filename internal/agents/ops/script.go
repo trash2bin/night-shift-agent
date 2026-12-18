@@ -31,7 +31,7 @@ func (t *Toolbox) runScript(ctx context.Context, _ string, in RunScriptInput) (o
 	finish := t.startTool("run_script", "lines="+strconv.Itoa(scriptLineCount(in.Script)))
 	defer func() { finish(err) }()
 
-	if _, err := t.requireActive(); err != nil {
+	if _, err := t.requireActive(ctx); err != nil {
 		return RunScriptOutput{}, err
 	}
 	lines := scriptLineCount(in.Script)
