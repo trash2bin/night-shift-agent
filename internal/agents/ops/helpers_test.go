@@ -108,20 +108,28 @@ type testCoordinator struct {
 	mu           sync.Mutex
 	repo         planner.TaskRepository
 	writer       *journal.Writer
+	taskID       domain.TaskID
 	activeCtx    context.Context
 	activeCancel context.CancelFunc
+}
+
+func (c *testCoordinator) id() domain.TaskID {
+	if c.taskID == "" {
+		return "7"
+	}
+	return c.taskID
 }
 
 func (c *testCoordinator) Snapshot(ctx context.Context) (domain.Task, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.repo.Get("7")
+	return c.repo.Get(c.id())
 }
 
 func (c *testCoordinator) Mutate(ctx context.Context, event domain.Event, fn func(*domain.Task) error) (domain.Task, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	current, err := c.repo.Get("7")
+	current, err := c.repo.Get(c.id())
 	if err != nil {
 		return domain.Task{}, err
 	}
@@ -148,7 +156,7 @@ func (c *testCoordinator) Mutate(ctx context.Context, event domain.Event, fn fun
 
 func (c *testCoordinator) ExecutionContext(ctx context.Context) (context.Context, func()) {
 	c.mu.Lock()
-	task, err := c.repo.Get("7")
+	task, err := c.repo.Get(c.id())
 	if err == nil && task.State.Active() {
 		if c.activeCtx == nil {
 			c.activeCtx, c.activeCancel = context.WithCancel(context.Background())
@@ -180,7 +188,7 @@ func (c *testCoordinator) syncActiveLocked(state domain.State) {
 func (c *testCoordinator) Fail(ctx context.Context, reason domain.FailureReason) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	task, err := c.repo.Get("7")
+	task, err := c.repo.Get(c.id())
 	if err != nil {
 		return err
 	}
@@ -343,7 +351,7 @@ func newHarnessWith(t *testing.T, opts harnessOptions) *testHarness {
 		observer = SinkFunc(events.Emit)
 	}
 	sb := &fakeSandbox{}
-	coord := &testCoordinator{repo: repo, writer: writer}
+	coord := &testCoordinator{repo: repo, writer: writer, taskID: taskID}
 	toolbox, err := NewToolbox(Options{
 		TaskID:      taskID,
 		Host:        "target",

@@ -122,7 +122,7 @@ func NewService(opts Options) (*Service, error) {
 			return timer.C, func() { timer.Stop() }
 		}
 	}
-	return &Service{
+	svc := &Service{
 		store:       opts.Store,
 		journal:     opts.Journal,
 		agent:       opts.Agent,
@@ -134,7 +134,11 @@ func NewService(opts Options) (*Service, error) {
 		releaseLock: opts.ReleaseLock,
 		actors:      make(map[domain.TaskID]*taskActor),
 		hubs:        make(map[domain.TaskID]*eventHub),
-	}, nil
+	}
+	if err := svc.recoverTasks(context.Background()); err != nil {
+		return nil, err
+	}
+	return svc, nil
 }
 
 func (s *Service) now() time.Time {

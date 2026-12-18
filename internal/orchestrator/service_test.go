@@ -22,12 +22,17 @@ import (
 )
 
 type fakeAgent struct {
-	mu       sync.Mutex
-	calls    []core.Reply
-	users    []string
-	attaches int
-	state    core.SessionState
-	replyFn  func(core.Reply) error
+	mu          sync.Mutex
+	calls       []core.Reply
+	users       []string
+	attaches    int
+	attachIDs   []string
+	attachUsers []string
+	attachFn    func(sessionID, userID string) (core.Session, error)
+	stopIDs     []string
+	stopUsers   []string
+	state       core.SessionState
+	replyFn     func(core.Reply) error
 }
 
 func (f *fakeAgent) Reply(ctx context.Context, sessionID, userID string, reply core.Reply) error {
@@ -45,7 +50,13 @@ func (f *fakeAgent) Reply(ctx context.Context, sessionID, userID string, reply c
 func (f *fakeAgent) Attach(ctx context.Context, sessionID, userID string) (core.Session, error) {
 	f.mu.Lock()
 	f.attaches++
+	f.attachIDs = append(f.attachIDs, sessionID)
+	f.attachUsers = append(f.attachUsers, userID)
+	fn := f.attachFn
 	f.mu.Unlock()
+	if fn != nil {
+		return fn(sessionID, userID)
+	}
 	return core.Session{}, nil
 }
 
@@ -55,12 +66,30 @@ func (f *fakeAgent) State(ctx context.Context, sessionID, userID string) (core.S
 	return f.state, nil
 }
 
-func (f *fakeAgent) Stop(ctx context.Context, sessionID, userID string) error { return nil }
+func (f *fakeAgent) Stop(ctx context.Context, sessionID, userID string) error {
+	f.mu.Lock()
+	f.stopIDs = append(f.stopIDs, sessionID)
+	f.stopUsers = append(f.stopUsers, userID)
+	f.mu.Unlock()
+	return nil
+}
 
 func (f *fakeAgent) replies() []core.Reply {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]core.Reply(nil), f.calls...)
+}
+
+func (f *fakeAgent) attachCalls() ([]string, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.attachIDs...), append([]string(nil), f.attachUsers...)
+}
+
+func (f *fakeAgent) stopCalls() ([]string, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.stopIDs...), append([]string(nil), f.stopUsers...)
 }
 
 type serviceHarness struct {

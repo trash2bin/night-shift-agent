@@ -7,12 +7,15 @@ import (
 	"unicode/utf8"
 
 	"github.com/trash2bin/night-shift-agent/internal/domain"
+	"github.com/trash2bin/night-shift-agent/internal/executor"
 )
 
 const (
 	maxMessageRunes = 200
 	noQuestionText  = "(no text)"
 )
+
+var messageNewlines = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
 
 // BuildMessage собирает одну строку message для состояния задачи: не длиннее 200 рун,
 // без переводов строк, стабильную при одних данных.
@@ -34,8 +37,11 @@ func BuildMessage(task domain.Task) string {
 		}
 		return fitSlot("Question: ", text, "", "")
 	case domain.StateExecuting:
+		if task.Message == executor.WaitMessage {
+			return executor.WaitMessage
+		}
 		if task.Plan == nil {
-			return fitSlot("Executing plan ", "", "", " (0 actions)")
+			return fitSlot("Executing plan", "", "", " (0 actions)")
 		}
 		actions := len(task.Plan.Actions)
 		return fitSlot("Executing plan ", task.Plan.ID, " ("+strconv.Itoa(actions)+" actions)", "")
@@ -90,23 +96,15 @@ func executedActions(task domain.Task) (int, int) {
 }
 
 func fitSlot(prefix, slot, middle, suffix string) string {
-	slot = strings.TrimSpace(oneLine(slot))
-	text := prefix + slot + middle + suffix
-	if utf8.RuneCountInString(text) <= maxMessageRunes {
-		return text
-	}
+	slot = strings.TrimSpace(messageNewlines.Replace(slot))
 	fixed := prefix + middle + suffix
 	allowed := maxMessageRunes - utf8.RuneCountInString(fixed)
-	if allowed < 0 {
-		allowed = 0
+	if allowed <= 0 {
+		return fixed
 	}
 	runes := []rune(slot)
 	if len(runes) > allowed {
-		runes = runes[:allowed]
+		slot = strings.TrimSpace(string(runes[:allowed]))
 	}
-	return prefix + string(runes) + middle + suffix
-}
-
-func oneLine(s string) string {
-	return strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s)
+	return prefix + slot + middle + suffix
 }
