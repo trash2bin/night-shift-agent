@@ -39,7 +39,7 @@ type Action struct {
 	File    *FileAction    `json:"file,omitempty"`    // для kind=file_write
 	Reason  string         `json:"reason,omitempty"`  // зачем действие; входит в plan_hash
 	Repeat  int            `json:"repeat"`            // сколько раз разрешено исполнить; входит в plan_hash
-	Preview Preview        `json:"preview,omitempty"` // считается кодом и в plan_hash не входит
+	Preview Preview        `json:"preview"`           // считается кодом и в plan_hash не входит
 }
 
 // Действие-команда: argv без оболочки и необязательный stdin.

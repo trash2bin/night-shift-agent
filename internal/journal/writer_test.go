@@ -72,16 +72,14 @@ func TestWriterParallelAppend(t *testing.T) {
 	const n = 64
 	var wg sync.WaitGroup
 	errs := make(chan error, n)
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
+	for i := range n {
+		wg.Go(func() {
 			ev := NewCommandEvent("7", ActorOps, "echo "+string(rune('a'+i%26)), i, "", "")
 			ev.Ts = fixedTs()
 			if err := w.Append(ev); err != nil {
 				errs <- err
 			}
-		}(i)
+		})
 	}
 	wg.Wait()
 	close(errs)

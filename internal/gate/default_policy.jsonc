@@ -1,0 +1,1025 @@
+// Встроенная политика гейта: таблицы и лимиты, которые не выводятся из AST.
+// Формат: JSONC-лайт (комментарии //, /* */ и trailing comma); схема в docs/contracts.md.
+{
+  // Разрешённые схемы и локальные хосты для URL-аргументов read-правил.
+  "urls": {
+    "allowed_schemes": [
+      "http",
+      "https"
+    ],
+    "local_hosts": [
+      "localhost"
+    ]
+  },
+  // Системные корни, устройства и защищённые файлы.
+  "paths": {
+    // Запись в /dev/null не считается файловой; остальные /dev/* считаются устройствами.
+    "safe_devices": [
+      "/dev/null"
+    ],
+    "safe_device_prefixes": [],
+    "device_prefixes": [
+      "/dev/"
+    ],
+    // Сетевые редиректы bash (/dev/tcp, /dev/udp) всегда запрещены.
+    "network_device_prefixes": [
+      "/dev/tcp/",
+      "/dev/udp/"
+    ],
+    // Системные корни для проверки опасных целей удаления и прав.
+    "system_roots": [
+      "/",
+      "/bin",
+      "/boot",
+      "/dev",
+      "/etc",
+      "/home",
+      "/lib",
+      "/lib32",
+      "/lib64",
+      "/libx32",
+      "/opt",
+      "/proc",
+      "/root",
+      "/run",
+      "/sbin",
+      "/srv",
+      "/sys",
+      "/usr",
+      "/var"
+    ],
+    // Исключения из system_roots.
+    "system_root_exceptions": [
+      "/var/tmp"
+    ],
+    // Защищённые файлы: имя правила и условия exact/prefixes/suffixes.
+    "protected_files": [
+      {
+        "rule": "forbidden-write-sudoers",
+        "exact": [
+          "/etc/sudoers"
+        ],
+        "prefixes": [
+          "/etc/sudoers.d"
+        ]
+      },
+      {
+        "rule": "forbidden-write-authorized-keys",
+        "suffixes": [
+          "/.ssh/authorized_keys",
+          "~/.ssh/authorized_keys",
+          ".ssh/authorized_keys"
+        ]
+      },
+      {
+        "rule": "forbidden-write-shadow",
+        "exact": [
+          "/etc/shadow"
+        ]
+      },
+      {
+        "rule": "forbidden-write-sshd-config",
+        "exact": [
+          "/etc/ssh/sshd_config"
+        ],
+        "prefixes": [
+          "/etc/ssh/sshd_config.d"
+        ]
+      },
+      {
+        "rule": "forbidden-write-passwd",
+        "exact": [
+          "/etc/passwd"
+        ]
+      },
+      {
+        "rule": "forbidden-write-group",
+        "exact": [
+          "/etc/group"
+        ]
+      },
+      {
+        "rule": "forbidden-write-gshadow",
+        "exact": [
+          "/etc/gshadow"
+        ]
+      },
+      {
+        "rule": "forbidden-write-ld-so-preload",
+        "exact": [
+          "/etc/ld.so.preload"
+        ]
+      },
+      {
+        "rule": "forbidden-write-ssh-host-key",
+        "exact": [
+          "/etc/ssh/ssh_host_rsa_key",
+          "/etc/ssh/ssh_host_ecdsa_key",
+          "/etc/ssh/ssh_host_ed25519_key",
+          "/etc/ssh/ssh_host_dsa_key"
+        ]
+      }
+    ]
+  },
+  // Переменные окружения, которые нельзя передавать обёртками.
+  "env": {
+    "unsafe_vars": [
+      "PATH",
+      "LD_PRELOAD",
+      "LD_LIBRARY_PATH",
+      "LD_AUDIT",
+      "BASH_ENV",
+      "ENV",
+      "IFS",
+      "SHELLOPTS",
+      "BASHOPTS",
+      "PS4",
+      "PROMPT_COMMAND",
+      "CDPATH",
+      "GLOBIGNORE",
+      "NODE_OPTIONS",
+      "NODE_PATH",
+      "PYTHONPATH",
+      "PYTHONSTARTUP",
+      "PYTHONHOME",
+      "PERL5OPT",
+      "PERL5LIB",
+      "PERLLIB",
+      "RUBYOPT",
+      "RUBYLIB",
+      "PHP_INI_SCAN_DIR",
+      "PHPRC",
+      "LUA_PATH",
+      "LUA_CPATH",
+      "LESSOPEN",
+      "LESSCLOSE",
+      "PAGER",
+      "MANPAGER",
+      "GREP_OPTIONS",
+      "TAR_OPTIONS",
+      "POSIXLY_CORRECT"
+    ],
+    // Безопасные переменные и префиксы; остальные присваивания дают mutate.
+    "safe_vars": [
+      "LANG",
+      "LANGUAGE",
+      "TZ",
+      "COLUMNS",
+      "LINES",
+      "TERM",
+      "NO_COLOR"
+    ],
+    "safe_prefixes": [
+      "LC_"
+    ]
+  },
+  // Команды, читающие stdin, и их флаги.
+  "stdin": {
+    "stdin_paths": [
+      "-",
+      "/dev/stdin",
+      "/dev/fd/0",
+      "/proc/self/fd/0"
+    ],
+    // files0_flag читает список файлов из stdin при значении "-";
+    // pattern означает, что первый позиционный аргумент это шаблон, а не файл.
+    "readers": [
+      {
+        "command": "cat"
+      },
+      {
+        "command": "head"
+      },
+      {
+        "command": "tail"
+      },
+      {
+        "command": "wc",
+        "files0_flag": "--files0-from"
+      },
+      {
+        "command": "du",
+        "files0_flag": "--files0-from"
+      },
+      {
+        "command": "file"
+      },
+      {
+        "command": "grep",
+        "pattern": true,
+        "pattern_flags": [
+          "-e",
+          "--regexp",
+          "-f",
+          "--file"
+        ]
+      }
+    ]
+  },
+  // Команды, интерпретаторы и флаги, которые нельзя доказательно разобрать.
+  "unprovable": {
+    // Команда → имя правила недоказуемости.
+    "commands": {
+      "eval": "unprovable-eval",
+      "source": "unprovable-source",
+      ".": "unprovable-source",
+      "xargs": "unprovable-xargs",
+      "parallel": "unprovable-parallel",
+      "trap": "unprovable-trap",
+      "alias": "unprovable-alias",
+      "unalias": "unprovable-alias",
+      "enable": "unprovable-enable",
+      "bind": "unprovable-bind",
+      "su": "unprovable-su",
+      "pkexec": "unprovable-su",
+      "doas": "unprovable-su",
+      "runuser": "unprovable-su",
+      "sudoedit": "unprovable-editor",
+      "unshare": "unprovable-namespace",
+      "nsenter": "unprovable-namespace",
+      "chroot": "unprovable-namespace",
+      "setpriv": "unprovable-namespace",
+      "systemd-run": "unprovable-launcher",
+      "at": "unprovable-launcher",
+      "batch": "unprovable-launcher",
+      "script": "unprovable-launcher"
+    },
+    "hash_command": "hash",
+    "find_command": "find",
+    "ip_command": "ip",
+    "nginx_command": "nginx",
+    "flock_command": "flock",
+    "openssl_command": "openssl",
+    "shells": [
+      "bash",
+      "sh",
+      "dash",
+      "zsh",
+      "ksh",
+      "ash",
+      "mksh"
+    ],
+    "interpreters": [
+      "python",
+      "node",
+      "nodejs",
+      "perl",
+      "ruby",
+      "php",
+      "lua"
+    ],
+    "interpreter_prefixes": [
+      "python2",
+      "python3"
+    ],
+    "script_extensions": [
+      ".sh",
+      ".bash",
+      ".py",
+      ".pl",
+      ".rb",
+      ".js",
+      ".lua"
+    ],
+    "find_flags": [
+      "-exec",
+      "-execdir",
+      "-ok",
+      "-okdir",
+      "-delete"
+    ],
+    // Примитивы find, пишущие в файл; путь назначения проверяется как запись.
+    "find_write_flags": [
+      "-fprint",
+      "-fprint0",
+      "-fls",
+      "-fprintf"
+    ],
+    "ip_batch_flags": [
+      "-batch",
+      "--batch",
+      "-b"
+    ],
+    "ip_netns_exec": [
+      "netns",
+      "exec"
+    ],
+    "nginx_config_flags": [
+      "-c",
+      "-g",
+      "-e"
+    ],
+    "flock_flags": [
+      "-c",
+      "--command"
+    ],
+    "openssl_module_flags": [
+      "-engine",
+      "-provider",
+      "-provider-path",
+      "-config"
+    ],
+    "hash_path_flags": [
+      "-p",
+      "--path"
+    ]
+  },
+  // Интерактивные команды, редакторы, пейджеры и мультиплексоры.
+  "interactive": {
+    // flag_triggers — запрет по флагу, always — безусловно,
+    // forbid_without_flags — запрет, если нет ни одного из flags.
+    "flag_triggers": [
+      {
+        "command": "tail",
+        "rule": "forbidden-tail-follow",
+        "flags": [
+          "-f",
+          "-F",
+          "--follow"
+        ]
+      },
+      {
+        "command": "journalctl",
+        "rule": "forbidden-journal-follow",
+        "flags": [
+          "-f",
+          "--follow"
+        ]
+      },
+      {
+        "command": "crontab",
+        "rule": "forbidden-crontab-edit",
+        "flags": [
+          "-e"
+        ]
+      }
+    ],
+    "always": [
+      {
+        "command": "watch",
+        "rule": "forbidden-watch"
+      },
+      {
+        "command": "less",
+        "rule": "forbidden-pager"
+      },
+      {
+        "command": "more",
+        "rule": "forbidden-pager"
+      },
+      {
+        "command": "most",
+        "rule": "forbidden-pager"
+      },
+      {
+        "command": "man",
+        "rule": "forbidden-pager"
+      },
+      {
+        "command": "info",
+        "rule": "forbidden-pager"
+      },
+      {
+        "command": "htop",
+        "rule": "forbidden-pager"
+      },
+      {
+        "command": "vi",
+        "rule": "forbidden-editor"
+      },
+      {
+        "command": "vim",
+        "rule": "forbidden-editor"
+      },
+      {
+        "command": "nano",
+        "rule": "forbidden-editor"
+      },
+      {
+        "command": "emacs",
+        "rule": "forbidden-editor"
+      },
+      {
+        "command": "pico",
+        "rule": "forbidden-editor"
+      },
+      {
+        "command": "ed",
+        "rule": "forbidden-editor"
+      },
+      {
+        "command": "tmux",
+        "rule": "forbidden-multiplexer"
+      },
+      {
+        "command": "screen",
+        "rule": "forbidden-multiplexer"
+      }
+    ],
+    "forbid_without_flags": [
+      {
+        "command": "top",
+        "rule": "forbidden-top",
+        "flags": [
+          "-b"
+        ]
+      }
+    ]
+  },
+  // Группы запрещённых команд и исходящих сетевых вызовов.
+  "commands": {
+    // named: правило и точные имена или префиксы команд.
+    "named": [
+      {
+        "rule": "forbidden-user-management",
+        "names": [
+          "useradd",
+          "adduser",
+          "usermod",
+          "userdel",
+          "deluser",
+          "groupadd",
+          "groupmod",
+          "groupdel",
+          "gpasswd",
+          "passwd",
+          "chpasswd",
+          "chage",
+          "visudo",
+          "vipw",
+          "vigw",
+          "newusers",
+          "addgroup",
+          "delgroup"
+        ]
+      },
+      {
+        "rule": "forbidden-database",
+        "names": [
+          "psql",
+          "dropdb",
+          "createdb",
+          "createuser",
+          "dropuser",
+          "mysql",
+          "mysqladmin",
+          "mariadb",
+          "mariadb-dump",
+          "mysqldump",
+          "sqlite3",
+          "redis-cli",
+          "mongo",
+          "mongosh",
+          "clickhouse-client",
+          "cockroach",
+          "sqlcmd",
+          "pg_dump",
+          "pg_dumpall",
+          "pg_restore"
+        ]
+      },
+      {
+        "rule": "forbidden-remote-access",
+        "names": [
+          "ssh",
+          "scp",
+          "sftp",
+          "mosh",
+          "sshpass",
+          "telnet",
+          "ftp",
+          "nc",
+          "ncat",
+          "netcat",
+          "socat",
+          "wget",
+          "rsync",
+          "sshfs"
+        ]
+      },
+      {
+        "rule": "forbidden-disk",
+        "names": [
+          "mkswap",
+          "wipefs",
+          "fdisk",
+          "sfdisk",
+          "gdisk",
+          "sgdisk",
+          "parted",
+          "blkdiscard",
+          "cryptsetup"
+        ]
+      },
+      {
+        "rule": "forbidden-dd",
+        "names": [
+          "dd"
+        ]
+      },
+      {
+        "rule": "forbidden-mkfs",
+        "names": [
+          "mkfs",
+          "mke2fs"
+        ],
+        "prefixes": [
+          "mkfs."
+        ]
+      },
+      {
+        "rule": "forbidden-power",
+        "names": [
+          "reboot",
+          "shutdown",
+          "poweroff",
+          "halt"
+        ]
+      }
+    ],
+    "curl_egress": {
+      "command": "curl",
+      "rule": "forbidden-curl-egress",
+      "flags": [
+        "-x",
+        "--proxy",
+        "--preproxy",
+        "--connect-to",
+        "--resolve",
+        "-L",
+        "--location",
+        "--location-trusted",
+        "--socks4",
+        "--socks4a",
+        "--socks5",
+        "--socks5-hostname"
+      ]
+    }
+  },
+  // Признаки SSH-юнитов для запрета их остановки.
+  "ssh": {
+    "rule": "forbidden-stop-sshd",
+    "systemctl_command": "systemctl",
+    "service_command": "service",
+    "kill_commands": [
+      "pkill",
+      "killall"
+    ],
+    "kill_all_commands": [
+      "killall5"
+    ],
+    "systemctl_value_flags": [
+      "-t",
+      "--type",
+      "--state",
+      "-p",
+      "--property",
+      "-n",
+      "--lines",
+      "-o",
+      "--output",
+      "-H",
+      "--host",
+      "-M",
+      "--machine",
+      "--root",
+      "--signal",
+      "-s",
+      "--kill-whom",
+      "--kill-value",
+      "--what",
+      "--job-mode",
+      "--reboot-argument",
+      "--timestamp",
+      "--image",
+      "--machines"
+    ],
+    "systemctl_actions": [
+      "stop",
+      "disable",
+      "mask",
+      "kill"
+    ],
+    "service_actions": [
+      "stop",
+      "disable"
+    ],
+    "units": [
+      "ssh",
+      "sshd"
+    ],
+    "unit_prefixes": [
+      "ssh.",
+      "sshd.",
+      "ssh@",
+      "sshd@",
+      "openssh-server"
+    ],
+    "kill_contains": [
+      "sshd"
+    ],
+    "help_action": "help",
+    "help_rule": "forbidden-pager"
+  },
+  // Команды и флаги сброса/изменения файрвола.
+  "firewall": {
+    "rule": "forbidden-firewall",
+    "iptables_commands": [
+      "iptables",
+      "ip6tables"
+    ],
+    "iptables_flags": [
+      "-F",
+      "--flush",
+      "-X",
+      "--delete-chain",
+      "-P",
+      "--policy"
+    ],
+    "restore_commands": [
+      "iptables-restore",
+      "ip6tables-restore"
+    ],
+    "nft_command": "nft",
+    "nft_words": [
+      "flush",
+      "delete"
+    ],
+    "ufw_command": "ufw",
+    "ufw_actions": [
+      "disable",
+      "reset"
+    ]
+  },
+  // Команды записи и их опасные флаги.
+  "writes": {
+    "rm_command": "rm",
+    "rm_forbidden_flags": [
+      "--no-preserve-root"
+    ],
+    "tee_command": "tee",
+    // copy_like: цель — последний аргумент или все при check_all=true;
+    // target_dir_flags задают каталог назначения, directory_flags — создание каталога.
+    "copy_like": [
+      {
+        "command": "cp",
+        "check_all": false,
+        "target_dir_flags": [
+          "-t",
+          "--target-directory"
+        ],
+        "value_flags": [
+          "-S",
+          "--suffix",
+          "--backup"
+        ]
+      },
+      {
+        "command": "mv",
+        "check_all": true,
+        "target_dir_flags": [
+          "-t",
+          "--target-directory"
+        ],
+        "value_flags": [
+          "-S",
+          "--suffix",
+          "--backup"
+        ]
+      },
+      {
+        "command": "install",
+        "check_all": false,
+        "target_dir_flags": [
+          "-t",
+          "--target-directory"
+        ],
+        "value_flags": [
+          "-S",
+          "--suffix",
+          "--backup",
+          "-m",
+          "--mode",
+          "-o",
+          "--owner",
+          "-g",
+          "--group"
+        ],
+        "directory_flags": [
+          "-d",
+          "--directory"
+        ]
+      },
+      {
+        "command": "ln",
+        "check_all": false,
+        "target_dir_flags": [
+          "-t",
+          "--target-directory"
+        ],
+        "value_flags": [
+          "-S",
+          "--suffix",
+          "--backup"
+        ]
+      }
+    ],
+    "simple_writers": [
+      {
+        "command": "truncate",
+        "value_flags": [
+          "-s",
+          "--size",
+          "-r",
+          "--reference"
+        ]
+      },
+      {
+        "command": "shred",
+        "value_flags": [
+          "-n",
+          "--iterations",
+          "-s",
+          "--size",
+          "--random-source"
+        ]
+      },
+      {
+        "command": "touch",
+        "value_flags": [
+          "-d",
+          "--date",
+          "-r",
+          "--reference",
+          "-t"
+        ]
+      },
+      {
+        "command": "mkdir",
+        "value_flags": [
+          "-m",
+          "--mode"
+        ]
+      },
+      {
+        "command": "unlink",
+        "value_flags": []
+      },
+      {
+        "command": "patch",
+        "value_flags": [
+          "-i",
+          "--input",
+          "-o",
+          "--output",
+          "-p",
+          "--strip",
+          "-d",
+          "--directory",
+          "-b",
+          "--backup",
+          "-r",
+          "--reject-file",
+          "-B",
+          "--prefix",
+          "-Y",
+          "--basename-prefix",
+          "-z",
+          "--suffix",
+          "-F",
+          "--fuzz",
+          "-V",
+          "--version-control"
+        ]
+      }
+    ],
+    // sed: in_place_flags делают команду пишущей, script_flags задают скрипт вместо файла.
+    "sed": {
+      "command": "sed",
+      "in_place_flags": [
+        "-i",
+        "--in-place"
+      ],
+      "value_flags": [
+        "-e",
+        "--expression",
+        "-f",
+        "--file",
+        "-l",
+        "--line-length"
+      ],
+      "script_flags": [
+        "-e",
+        "--expression",
+        "-f",
+        "--file"
+      ]
+    },
+    // permissions: recursive_flags включают проверку системных путей.
+    "permissions": {
+      "commands": [
+        "chmod",
+        "chown",
+        "chgrp"
+      ],
+      "value_flags": [
+        "--reference"
+      ],
+      "recursive_flags": [
+        "-R",
+        "--recursive"
+      ]
+    }
+  },
+  // Обёртки, их флаги, действия и предел рекурсии.
+  "wrappers": {
+    // max_depth — предел рекурсивного снятия обёрток.
+    "max_depth": 8,
+    "sudo": {
+      "command": "sudo",
+      "value_flags": [
+        "-u",
+        "--user",
+        "-g",
+        "--group",
+        "-h",
+        "--host",
+        "-p",
+        "--prompt",
+        "-C",
+        "--close-from",
+        "-U",
+        "--other-user",
+        "-r",
+        "--role",
+        "-t",
+        "--type",
+        "-D",
+        "--chdir",
+        "-R",
+        "--chroot",
+        "-T",
+        "--command-timeout"
+      ],
+      // Необязательное значение: флаг не съедает следующий аргумент.
+      "optional_value_flags": [
+        "--preserve-env"
+      ],
+      "bool_flags": [
+        "-n",
+        "--non-interactive",
+        "-E",
+        "-H",
+        "--set-home",
+        "-S",
+        "--stdin",
+        "-A",
+        "--askpass",
+        "-P",
+        "--preserve-groups",
+        "-k",
+        "--reset-timestamp",
+        "-K",
+        "--remove-timestamp",
+        "-l",
+        "--list",
+        "-v",
+        "--validate",
+        "-V",
+        "--version",
+        "--help"
+      ],
+      // Действия обёртки: interactive, edit, background, split, lookup, mutate.
+      "actions": [
+        {
+          "action": "interactive",
+          "flags": [
+            "-i",
+            "-s",
+            "--login",
+            "--shell"
+          ]
+        },
+        {
+          "action": "edit",
+          "flags": [
+            "-e",
+            "--edit"
+          ]
+        },
+        {
+          "action": "background",
+          "flags": [
+            "-b",
+            "--background"
+          ]
+        }
+      ]
+    },
+    "env": {
+      "command": "env",
+      "value_flags": [
+        "-u",
+        "--unset",
+        "-C",
+        "--chdir",
+        "--argv0"
+      ],
+      "bool_flags": [
+        "-i",
+        "--ignore-environment",
+        "-0",
+        "--null",
+        "-v",
+        "--debug",
+        "--help",
+        "--version"
+      ],
+      "actions": [
+        {
+          "action": "split",
+          "flags": [
+            "-S",
+            "--split-string"
+          ]
+        }
+      ]
+    },
+    "nice": {
+      "command": "nice",
+      "value_flags": [
+        "-n",
+        "--adjustment"
+      ],
+      "bool_flags": [
+        "--help",
+        "--version"
+      ],
+      "actions": [],
+      // Устаревшая форма -N без -n.
+      "legacy_adjustment": true
+    },
+    "timeout": {
+      "command": "timeout",
+      "value_flags": [
+        "-s",
+        "--signal",
+        "-k",
+        "--kill-after"
+      ],
+      "bool_flags": [
+        "--preserve-status",
+        "--foreground",
+        "-v",
+        "--verbose",
+        "--help",
+        "--version"
+      ],
+      "actions": []
+    },
+    "command": {
+      "command": "command",
+      "value_flags": [],
+      "bool_flags": [
+        "-p"
+      ],
+      "actions": [
+        {
+          "action": "lookup",
+          "flags": [
+            "-v",
+            "-V"
+          ]
+        }
+      ]
+    },
+    "exec": {
+      "command": "exec",
+      "value_flags": [
+        "-a"
+      ],
+      "bool_flags": [],
+      "actions": [
+        {
+          "action": "mutate",
+          "flags": [
+            "-c",
+            "-l"
+          ]
+        }
+      ]
+    },
+    "builtin": {
+      "command": "builtin",
+      "value_flags": [],
+      "bool_flags": [],
+      "actions": []
+    },
+    "busybox": {
+      "command": "busybox",
+      "value_flags": [],
+      "bool_flags": [],
+      "actions": []
+    }
+  }
+}

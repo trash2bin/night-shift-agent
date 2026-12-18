@@ -123,17 +123,15 @@ func TestOutputsConcurrentSave(t *testing.T) {
 	const n = 16
 	seqs := make(chan int, n)
 	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range n {
+		wg.Go(func() {
 			out, err := outputs.Save(domain.TaskID("9"), []byte("x"), nil)
 			if err != nil {
 				t.Errorf("save: %v", err)
 				return
 			}
 			seqs <- out.Seq
-		}()
+		})
 	}
 	wg.Wait()
 	close(seqs)

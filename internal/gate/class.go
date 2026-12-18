@@ -1,0 +1,55 @@
+// class.go: классы команд и итог классификации.
+package gate
+
+// Класс команды; порядок read < mutate < forbidden задаёт максимум по дереву.
+type Class string
+
+const (
+	Read      Class = "read"
+	Mutate    Class = "mutate"
+	Forbidden Class = "forbidden"
+)
+
+func (c Class) rank() int {
+	switch c {
+	case Read:
+		return 0
+	case Mutate:
+		return 1
+	case Forbidden:
+		return 2
+	}
+	return 1
+}
+
+// Итог классификации: класс и имя сработавшего правила.
+type Result struct {
+	Class Class
+	Rule  string
+}
+
+// Классифицирует команду встроенным набором правил.
+func Classify(command string) Result {
+	return defaultEngine.Classify(command)
+}
+
+// Классифицирует команду правилами движка; ошибка разбора даёт forbidden.
+func (e *Engine) Classify(command string) Result {
+	return e.classifyCommand(command, callContext{})
+}
+
+func (e *Engine) classifyCommand(command string, ctx callContext) Result {
+	file, err := parseFile(command)
+	if err != nil {
+		return Result{Class: Forbidden, Rule: "syntax"}
+	}
+	w := walker{engine: e}
+	w.stmts(file.Stmts, ctx)
+	if !w.seen {
+		return Result{Class: Mutate, Rule: "empty"}
+	}
+	if w.result.Rule == "" {
+		return Result{Class: Read, Rule: "read"}
+	}
+	return w.result
+}

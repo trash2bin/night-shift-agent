@@ -24,7 +24,7 @@ func TestImportRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	violations, err := scanImports(root, modulePath)
+	violations, err := scanImports(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestImportRulesDetectViolation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	violations, err := scanImports(root, modulePath)
+	violations, err := scanImports(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestImportRulesDetectViolation(t *testing.T) {
 	}
 }
 
-func scanImports(root, mod string) ([]violation, error) {
+func scanImports(root string) ([]violation, error) {
 	var violations []violation
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -108,11 +108,10 @@ func moduleOf(dir string) (string, error) {
 	if dir == "internal/agents/ops" || dir == "internal/agents/verify" || dir == "internal/agents/watcher" {
 		return "agents/*", nil
 	}
-	if strings.HasPrefix(dir, "internal/channel/") {
+	if _, ok := strings.CutPrefix(dir, "internal/channel/"); ok {
 		return "channel/*", nil
 	}
-	if strings.HasPrefix(dir, "internal/") {
-		name := strings.TrimPrefix(dir, "internal/")
+	if name, ok := strings.CutPrefix(dir, "internal/"); ok {
 		if strings.Contains(name, "/") {
 			return "", &unknownModuleError{dir: dir}
 		}
@@ -147,7 +146,7 @@ func importAllowed(mod, imp string) bool {
 		return kind == "internal" && name == "domain"
 	case "gate":
 		return (kind == "internal" && name == "domain") ||
-			(kind == "external" && imp == "mvdan.cc/sh/v3/syntax")
+			(kind == "external" && (imp == "mvdan.cc/sh/v3/syntax" || imp == "github.com/tidwall/jsonc"))
 	case "target", "db":
 		if kind == "internal" {
 			return name == "domain" || name == "config"
@@ -158,7 +157,8 @@ func importAllowed(mod, imp string) bool {
 		if kind == "internal" {
 			return name == "domain"
 		}
-		return kind == "external" && strings.HasPrefix(imp, "github.com/trash2bin/agentygo/store")
+		return kind == "external" && (imp == "github.com/trash2bin/agentygo/core" ||
+			strings.HasPrefix(imp, "github.com/trash2bin/agentygo/store"))
 	case "planner", "executor":
 		if kind != "internal" {
 			return false
@@ -202,14 +202,13 @@ func importAllowed(mod, imp string) bool {
 }
 
 func classify(imp string) (kind, name string) {
-	if strings.HasPrefix(imp, modulePath+"/") {
-		rel := strings.TrimPrefix(imp, modulePath+"/")
-		if strings.HasPrefix(rel, "internal/") {
-			return "internal", strings.TrimPrefix(rel, "internal/")
+	if rel, ok := strings.CutPrefix(imp, modulePath+"/"); ok {
+		if name, ok := strings.CutPrefix(rel, "internal/"); ok {
+			return "internal", name
 		}
 		return "module", rel
 	}
-	first := strings.SplitN(imp, "/", 2)[0]
+	first, _, _ := strings.Cut(imp, "/")
 	if !strings.Contains(first, ".") {
 		return "stdlib", imp
 	}

@@ -54,6 +54,7 @@ type Config struct {
 	JournalPath            string   `json:"journal_path"`
 	ControlSocket          string   `json:"control_socket"`
 	GateRules              string   `json:"gate_rules"`
+	GatePolicy             string   `json:"gate_policy"`
 	PlansPerTask           int      `json:"plans_per_task"`
 	VerifyRounds           int      `json:"verify_rounds"`
 	PlanMaxActions         int      `json:"plan_max_actions"`
@@ -119,7 +120,14 @@ func (c Config) GateRulesPath() string {
 	if c.GateRules != "" {
 		return c.GateRules
 	}
-	return filepath.Join(c.StateDir, "gate-rules.json")
+	return filepath.Join(c.StateDir, "gate-rules.jsonc")
+}
+
+func (c Config) GatePolicyPath() string {
+	if c.GatePolicy != "" {
+		return c.GatePolicy
+	}
+	return filepath.Join(c.StateDir, "gate-policy.jsonc")
 }
 
 func Load(path string) (*Config, error) {
@@ -249,7 +257,7 @@ func fieldError(data []byte) (string, error) {
 func applyField(v reflect.Value, key string, raw json.RawMessage) error {
 	t := v.Type()
 	for i := 0; i < t.NumField(); i++ {
-		tag := strings.Split(t.Field(i).Tag.Get("json"), ",")[0]
+		tag, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
 		if tag != key {
 			continue
 		}
@@ -335,8 +343,7 @@ func ParseArgs(args []string) (Invocation, error) {
 			i += 2
 			continue
 		}
-		if strings.HasPrefix(arg, "--config=") {
-			path := strings.TrimPrefix(arg, "--config=")
+		if path, ok := strings.CutPrefix(arg, "--config="); ok {
 			if path == "" {
 				return Invocation{}, errors.New("flag --config requires a path")
 			}

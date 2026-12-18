@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,19 +84,22 @@ func TestLoadUnlimitedAndDerivedPaths(t *testing.T) {
 	if cfg.ControlSocket != "/tmp/state/control.sock" {
 		t.Fatalf("derived control_socket = %q", cfg.ControlSocket)
 	}
-	if cfg.GateRulesPath() != "/tmp/state/gate-rules.json" {
+	if cfg.GateRulesPath() != "/tmp/state/gate-rules.jsonc" {
 		t.Fatalf("gate rules path = %q", cfg.GateRulesPath())
+	}
+	if cfg.GatePolicyPath() != "/tmp/state/gate-policy.jsonc" {
+		t.Fatalf("gate policy path = %q", cfg.GatePolicyPath())
 	}
 }
 
 func TestLoadExplicitControlSocketAndGateRules(t *testing.T) {
-	path := writeConfig(t, `{"model":"m","pool":"p","state_dir":"/tmp/state","control_socket":"/run/a.sock","gate_rules":"/etc/rules.json"}`)
+	path := writeConfig(t, `{"model":"m","pool":"p","state_dir":"/tmp/state","control_socket":"/run/a.sock","gate_rules":"/etc/rules.json","gate_policy":"/etc/policy.json"}`)
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.ControlSocket != "/run/a.sock" || cfg.GateRulesPath() != "/etc/rules.json" {
-		t.Fatalf("explicit paths = %q %q", cfg.ControlSocket, cfg.GateRulesPath())
+	if cfg.ControlSocket != "/run/a.sock" || cfg.GateRulesPath() != "/etc/rules.json" || cfg.GatePolicyPath() != "/etc/policy.json" {
+		t.Fatalf("explicit paths = %q %q %q", cfg.ControlSocket, cfg.GateRulesPath(), cfg.GatePolicyPath())
 	}
 }
 
@@ -243,9 +247,7 @@ func TestLoadEnvMissingRequiredAndBadKeyPath(t *testing.T) {
 		}
 	}
 	values := map[string]string{}
-	for k, v := range base {
-		values[k] = v
-	}
+	maps.Copy(values, base)
 	values["TARGET_SSH_KEY"] = filepath.Join(t.TempDir(), "nope")
 	_, err := LoadEnv(func(k string) (string, bool) { v, ok := values[k]; return v, ok })
 	if err == nil || !strings.Contains(err.Error(), "TARGET_SSH_KEY") {

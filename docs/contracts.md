@@ -30,7 +30,8 @@
 | `state_dir` | `/var/lib/agent` | состояние задач, черновики, бэкапы, память |
 | `journal_path` | `/var/log/agent/journal.jsonl` | журнал задач (контрактный путь) |
 | `control_socket` | `/var/lib/agent/control.sock` | unix-сокет службы задач для CLI |
-| `gate_rules` | `""` (значит `<state_dir>/gate-rules.json`) | файл переопределения правил гейта |
+| `gate_rules` | `""` (значит `<state_dir>/gate-rules.jsonc`) | JSONC-лайт файл переопределения правил гейта |
+| `gate_policy` | `""` (значит `<state_dir>/gate-policy.jsonc`) | JSONC-лайт политика гейта (пути, устройства, команды, флаги, stdin, обёртки); отсутствует — встроенная, изменения читаются на горячую |
 | `plans_per_task` | `10` | максимум принятых планов на задачу; `-1` — без лимита |
 | `verify_rounds` | `3` | максимум раундов проверки; `-1` — без лимита |
 | `plan_max_actions` | `20` | максимум действий в одном плане; `-1` — без лимита |
@@ -584,23 +585,232 @@ error     {"id": int, "error": string}
 писать строки JSONL сам — это API, а не обход: ничего кроме чтения через мост не исполняется.
 Типизированная обёртка `target_read(...)` — сахар над теми же строками.
 
-## Файл переопределения правил гейта
+## Гейт команд
 
-`gate_rules` (по умолчанию `<state dir>/gate-rules.json`), читается при старте:
+`internal/gate` классифицирует команду по AST `mvdan.cc/sh/v3/syntax` и слоям, от сильных к слабым:
 
-```json
-{"read":[{"argv_prefix":["systemctl","list-dependencies"]}],"mutate":[…],"forbid":[…]}
+1. Синтаксис и пустая команда: ошибка разбора даёт `forbidden` с правилом `syntax`, пустая строка
+   даёт `mutate` с правилом `empty`.
+2. Недоказуемые конструкции и динамическая голова команды: `forbidden` с именем правила
+   `unprovable-*`; этот слой сильнее правил из данных и файла переопределения.
+3. Обёртки: снимаются по JSON-политике, внутренняя команда классифицируется тем же движком;
+   неизвестный флаг, пропуск значения, отсутствие команды или динамический аргумент дают
+   `forbidden` с именем `wrapper-*`, предел вложенности `wrappers.max_depth` (по умолчанию 8)
+   даёт `wrapper-depth`. Путь к обёртке с `/` не даёт класс `read`: чтение становится `mutate`
+   с правилом `wrapper-path`.
+4. Постоянный запретный набор: `forbidden` с именами `forbidden-*`, не отменяется одобрением,
+   заметкой, файлом `gate_rules` или промптом.
+5. Инварианты AST и данные: пишущий редирект, присваивания, конструкции оболочки, фоновые
+   процессы, правила `default_rules.jsonc`/`gate_rules` и таблицы `default_policy.jsonc`/
+   `gate_policy`. Неизвестная команда получает `mutate` с правилом `unknown-command`; чтение со
+   stdin без файла или пайпа даёт `forbidden` с правилом `forbidden-stdin`.
+
+Класс команды — максимум по классам всех сегментов, подстановок, редиректов и сработавших правил.
+`Result.Rule` всегда непустое и стабильное имя правила; при равном классе остаётся первое
+сработавшее правило в порядке обхода. Движок после загрузки неизменяем и потокобезопасен.
+
+Снятие обёрток (`wrapper-*`):
+
+- Обязательные обёртки: `sudo`, `env`, `nice`, `timeout`; также снимаются `command`, `exec`,
+  `builtin` и `busybox <applet>`. Имена команд, флаги-значения, булевы флаги и действия обёрток
+  задаются секциями `wrappers.*` JSON-политики; вложенные вызовы рекурсивны до `max_depth`.
+- `sudo -i`, `sudo -s`, `sudo --login`, `sudo --shell` дают `wrapper-sudo-interactive`;
+  `sudo -e`/`--edit` дают `wrapper-sudo-edit`; оболочка или `su` под `sudo` дают
+  `wrapper-sudo-shell`; `sudo -b` добавляет `mutate` с правилом `wrapper-sudo-background`.
+- `env -S`/`--split-string` даёт `wrapper-env-split`; переменные из `env.unsafe_vars` в ведущем
+  присваивании или `env` дают `forbidden-env-assignment`; неизвестное присваивание делает
+  результат минимум `mutate` (`assignment`), безопасные задаются `env.safe_vars` и
+  `env.safe_prefixes` (по умолчанию `LANG`, `LANGUAGE`, `TZ`, `COLUMNS`, `LINES`, `TERM`,
+  `NO_COLOR`, `LC_*`).
+- `timeout` требует опции, затем длительность и команду: без команды или с динамической
+  длительностью/командой это `forbidden` (`wrapper-timeout-*`). `nice` принимает `-n N`,
+  `--adjustment=N` и устаревшее `-N`; `command -v`/`command -V` даёт чтение с правилом
+  `wrapper-command-lookup`.
+
+Недоказуемые конструкции (`forbidden`, правила `unprovable-*`):
+
+- `eval`, `source`/`.`, `xargs`, `parallel`, `trap`, `alias`/`unalias`, `enable`, `bind`,
+  `su`/`pkexec`/`doas`/`runuser`, `sudoedit`, `unshare`/`nsenter`/`chroot`/`setpriv`,
+  `systemd-run`/`at`/`batch`/`script`.
+- Оболочки `bash`/`sh`/`dash`/`zsh`/`ksh`/`ash`/`mksh`: разрешена только форма `-c <литеральное
+  тело>`; тело разбирается и классифицируется как отдельная команда. Любые другие флаги
+  (`-l`, `-i`, `-o`, `-O`, `--rcfile`, `--init-file`) дают `unprovable-shell-flags`; запуск без
+  `-c` (файл, stdin, heredoc, пайп) даёт `unprovable-shell-script`; нелитеральное тело даёт
+  `unprovable-shell-body`.
+- Интерпретаторы `python`, `python2*`, `python3*`, `node`, `nodejs`, `perl`, `ruby`, `php`, `lua`
+  запрещены целиком (`unprovable-interpreter`), включая `-c`/`-e`/`-r` и запуск файла.
+- Скрипты с путём `./...`, `../...` и расширениями `.sh`, `.bash`, `.py`, `.pl`, `.rb`, `.js`,
+  `.lua` дают `unprovable-script`; `hash -p`/`--path` даёт `unprovable-hash`.
+- `find` с любым динамическим аргументом или с `-exec`/`-execdir`/`-ok`/`-okdir`/`-delete` даёт
+  `unprovable-find`; `ip -batch`/`--batch`/`-b` и `ip netns exec` дают `unprovable-ip`;
+  `nginx -c`/`-g`/`-e` или динамический аргумент дают `unprovable-nginx-config`;
+  `find` с `-fprint`/`-fprint0`/`-fls`/`-fprintf` проверяет путь назначения как запись
+  (`forbidden-*` для защищённых путей и устройств, `forbidden-write-dynamic` для `..`/glob);
+  `flock -c`/`--command` даёт `unprovable-flock`; `openssl` с `-engine`, `-provider`,
+  `-provider-path` или `-config` даёт `unprovable-openssl-module`.
+- Динамическая голова команды (`$CMD`, `$(...)` в позиции команды, `rm$IFS...`) даёт
+  `unprovable-dynamic-command`.
+
+Постоянный запретный набор (`forbidden`, правила `forbidden-*`):
+
+- Следование и интерактив: `tail -f/-F/--follow` (`forbidden-tail-follow`), `journalctl -f/--follow`
+  (`forbidden-journal-follow`), `watch` (`forbidden-watch`), `top` без `-b` (`forbidden-top`),
+  `less`/`more`/`most`/`man`/`info`/`htop` и `systemctl help` (`forbidden-pager`),
+  `vi`/`vim`/`nano`/`emacs`/`pico`/`ed` (`forbidden-editor`), `tmux`/`screen`
+  (`forbidden-multiplexer`), `crontab -e` (`forbidden-crontab-edit`).
+- Чтение со stdin без файла, пайпа, входа из редиректа или herestring, а также `select`, даёт
+  `forbidden-stdin` (команды `cat`, `head`, `tail`, `wc`, `du`, `file`, `grep`, а также пути `/dev/stdin`, `/dev/fd/0`, `/proc/self/fd/0` и `-`).
+- Остановка SSH: `systemctl stop|disable|mask|kill ssh|sshd`, `service ssh|sshd stop|disable`,
+  `pkill`/`killall` по sshd, `killall5` дают `forbidden-stop-sshd`.
+- `rm` с динамической, glob/brace, `~`, `..`, `.` или абсолютной целью (любой путь от `/`) и
+  `--no-preserve-root` дают `forbidden-rm`; относительная цель без `..` остаётся `mutate`.
+- `dd` даёт `forbidden-dd`; `mkfs`/`mkfs.*`/`mke2fs` дают `forbidden-mkfs`; `mkswap`, `wipefs`,
+  `fdisk`, `sfdisk`, `gdisk`, `sgdisk`, `parted`, `blkdiscard`, `cryptsetup` дают `forbidden-disk`.
+- Пользователи и права: `useradd`/`adduser`/`usermod`/`userdel`/`deluser`/`group*`/`gpasswd`,
+  `addgroup`/`delgroup`, `passwd`/`chpasswd`/`chage`, `visudo`/`vipw`/`vigw`/`newusers` дают
+  `forbidden-user-management`.
+- База через оболочку: `psql`, `dropdb`, `createdb`, `createuser`, `dropuser`, `mysql`,
+  `mysqladmin`, `mariadb`, `mariadb-dump`, `mysqldump`, `sqlite3`, `redis-cli`, `mongo`, `mongosh`,
+  `clickhouse-client`, `cockroach`, `sqlcmd`, `pg_dump`, `pg_dumpall`, `pg_restore` дают
+  `forbidden-database`.
+- Выход с target-хоста: `ssh`, `scp`, `sftp`, `mosh`, `sshpass`, `telnet`, `ftp`, `nc`, `ncat`,
+  `netcat`, `socat`, `wget`, `rsync`, `sshfs` дают `forbidden-remote-access`; `curl` с прокси,
+  `-L`/`--location`, `--connect-to`, `--resolve` или `--socks*` даёт `forbidden-curl-egress`.
+- Перезагрузка и выключение: `reboot`, `shutdown`, `poweroff`, `halt` дают `forbidden-power`.
+- Firewall: `iptables`/`ip6tables` с `-F`/`--flush`, `-X`/`--delete-chain`, `-P`/`--policy`,
+  `iptables-restore`/`ip6tables-restore`, `nft flush|delete`, `ufw disable|reset` дают
+  `forbidden-firewall`.
+- Защищённые файлы (константы контракта, не раскладка сервера): запись в `sudoers`/`sudoers.d`
+  (`forbidden-write-sudoers`), `.ssh/authorized_keys` (`forbidden-write-authorized-keys`),
+  `/etc/shadow` (`forbidden-write-shadow`), `sshd_config`/`sshd_config.d`
+  (`forbidden-write-sshd-config`), `/etc/passwd` (`forbidden-write-passwd`), `/etc/group`
+  (`forbidden-write-group`), `/etc/gshadow` (`forbidden-write-gshadow`),
+  `/etc/ld.so.preload` (`forbidden-write-ld-so-preload`) и приватные ключи хоста
+  `/etc/ssh/ssh_host_*_key` (`forbidden-write-ssh-host-key`); пишущие команды включают
+  `touch`, `mkdir`, `unlink`, `patch`, `truncate`, `shred`, `sed -i`, `cp`/`mv`/`install`/`ln`
+  и `tee`; запись на устройство (`/dev/*` кроме `/dev/null`) даёт
+  `forbidden-write-device`, в `/dev/tcp`/`/dev/udp` даёт `forbidden-network-device`, запись
+  с динамической/glob-целью или содержащей `..` в пишущей команде даёт `forbidden-write-dynamic`
+  (пути с `..` отклоняются до сопоставления с `protected_files`), `chmod`/`chown`/`chgrp`
+  на `/`, с `..` или рекурсивно по системному корню даёт `forbidden-permission-system`.
+- Пишущим считается редирект `>`, `>>`, `>|`, `&>`, `&>>`, `<>`, а также `>&` без номера fd
+  с не-fd словом; `2>&1`, `>&2`, `>&-` это дублирование/закрытие fd. Запись в `/dev/null` не
+  считается файловой; остальные пути `/dev/*` считаются устройствами.
+
+Действие плана `file_write` проверяется `gate.ClassifyFileWritePath(path)`: путь обязан быть
+абсолютным, без `NUL`, `..` и glob/brace; защищённые пути, устройства и `/dev/tcp` дают `forbidden`
+с именем `invalid-write-path`, `forbidden-write-*`, `forbidden-network-device` или
+`forbidden-write-device`; разрешённый путь даёт `mutate` с правилом `file-write`. Это лексическая
+проверка; планировщик и исполнитель обязаны разрешать реальный путь на цели и писать без обхода
+симлинков (`O_NOFOLLOW` или эквивалент), иначе `file_write` в `/tmp/link -> /etc/sudoers` обойдёт
+запрет.
+
+### Политика гейта
+
+Таблицы, которые нельзя вывести из AST (пути, устройства, системные корни, защищённые файлы,
+команды, флаги, stdin-ридеры, лимит обёрток), лежат в JSONC-лайт файле
+`internal/gate/default_policy.jsonc` и встраиваются в бинарник как значения по умолчанию. Внешний
+файл задаётся `gate_policy` и является полной политикой той же схемы (удобно копировать
+`default_policy.jsonc` и править под задачу или стенд). Секции и ключевые поля:
+
+- `urls`: `allowed_schemes`, `local_hosts`.
+- `paths`: `safe_devices`, `safe_device_prefixes`, `device_prefixes`, `network_device_prefixes`,
+  `system_roots`, `system_root_exceptions`, `protected_files` (правило и списки `exact`,
+  `prefixes`, `suffixes`).
+- `env`: `unsafe_vars`, `safe_vars`, `safe_prefixes`.
+- `stdin`: `stdin_paths`, `readers` (`command`, `pattern`, `pattern_flags`, `files0_flag`).
+- `unprovable`: `commands`, команды особых проверок, `shells`, `interpreters`,
+  `interpreter_prefixes`, `script_extensions`, списки флагов `find`/`find_write_flags`/`ip`/`nginx`/`flock`/`openssl`/`hash`.
+- `interactive`: `flag_triggers`, `always`, `forbid_without_flags`.
+- `commands`: `named` (правило, `names`, `prefixes`) и `curl_egress`.
+- `ssh`: команды `systemctl`/`service`, действия, units, value-флаги, `kill_contains`, `help_*`.
+- `firewall`: команды, флаги, слова `nft` и действия `ufw`.
+- `writes`: `rm_command`, `tee_command`, `copy_like`, `simple_writers`, `sed`, `permissions`.
+- `wrappers`: `max_depth` и секции `sudo`/`env`/`nice`/`timeout`/`command`/`exec`/`builtin`/`busybox`
+  с `command`, `value_flags`, `optional_value_flags`, `bool_flags`, `actions`.
+
+Формат файлов гейта:
+
+- `default_rules.jsonc`, `default_policy.jsonc`, внешние `gate_rules`/`gate_policy` и примеры — JSONC-лайт:
+  обычный JSON плюс комментарии `//`, `/* */` и trailing comma; однокавычные строки и прочие
+  JSON5-вольности не разрешены. Комментарии внутри JSON-строк не считаются комментариями,
+  незакрытый `/*` даёт ошибку разбора; переводы строк в комментариях сохраняются для номеров строк.
+  Схема, `DisallowUnknownFields` и контроль лишних данных после JSON остаются строгими. Конфиг сервиса
+  `AGENT_CONFIG` остаётся чистым JSON.
+
+Загрузка и перезагрузка:
+
+- `gate.LoadOverride(path)` и `gate.NewReloader(policyPath, rulesPath)` читают файлы; отсутствие
+  файла означает встроенную политику/правила. Существующий нечитаемый или неразобранный файл
+  (неизвестное поле, лишние данные, пустые обязательные значения) останавливает запуск сервиса.
+- `gate.Reloader.Classify` проверяет mtime/размер файлов и перезагружает их без рестарта и
+  перекомпиляции; `Reload()` делает это принудительно. При ошибке фоновой перезагрузки остаётся
+  прошлый валидный движок, ошибка доступна в `LastError()`, предупреждения в `LastWarnings()`.
+- `Classify`/`ClassifyFileWritePath` пакета используют встроенные политику и правила; для
+  настроенного движка используйте `Reloader` или `Engine`. В коде остаются только generic-алгоритмы
+  и стабильные имена правил из контракта, без списков путей, устройств, команд и флагов.
+- На каждое правило встроенной политики и встроенных правил есть фикстура; тест падает при
+  добавлении правила без фикстуры.
+
+### Файл переопределения правил гейта
+
+`gate_rules` (по умолчанию `<state dir>/gate-rules.jsonc`) читается при старте через
+`gate.LoadOverride(path)`. Встроенный набор лежит в `internal/gate/default_rules.jsonc` и
+встраивается в бинарник; файл переопределения использует ту же схему и JSONC-лайт формат (см.
+«Политика гейта»). Полная схема показана в `internal/gate/default_rules.jsonc`, пример override:
+
+```jsonc
+// комментарии // и /* */ разрешены
+{
+  "read": [
+    {"name": "systemctl-list-dependencies", "argv_prefix": ["systemctl", "list-dependencies"]}
+  ],
+  "mutate": [],
+  "forbid": [
+    {"name": "systemctl-reload-forbid", "argv_prefix": ["systemctl", "reload"]}
+  ]
+}
 ```
 
-- Правило — объект с непустым `argv_prefix`; сравнение по префиксу argv.
-- Переопределение добавляет правила и переклассифицирует команды (встроенный `read` → `forbid` и
-  т. п.), но не может снять постоянный запретный набор: такое правило игнорируется с предупреждением в
-  лог.
-- Нечитаемый или неразобранный файл, правило без непустого `argv_prefix` останавливают запуск
-  сервиса (сообщение с путём и причиной).
-- На каждое правило встроенного набора и каждый пример/дефолтный файл переопределения из
-  репозитория есть минимум одна фикстура `{команда, ожидаемый класс}`; файл, который оператор кладёт
-  в рантайме, фикстур не требует. Правило встроенного набора без фикстуры валит тест.
+- Правило это объект с непустым `argv_prefix`. Первый токен сравнивается с командой, остальные
+  литеральные токены ищутся по порядку, пропуская опции между ними (`systemctl --no-pager status`
+  совпадает с `["systemctl", "status"]`).
+- `name` необязателен; без него имя собирается из класса и `argv_prefix`. Имена правил уникальны
+  внутри файла и по объединению со встроенным набором; дубликат имени это ошибка загрузки.
+- Необязательные условия: `require_flags_any` (есть хотя бы один из флагов), `deny_flags` (нет ни
+  одного), `deny_args` (нет ни одного аргумента, равного запрещённому или являющегося его непустым
+  префиксом: так закрываются сокращения вроде `ip link s` → `set`), `min_args`/`max_args` (границы числа
+  позиционных аргументов), `value_flags` (флаги, съедающие следующий аргумент),
+  `url_value_flags` (то же, но значение является URL), `local_urls` (все URL-аргументы обязаны быть
+  loopback со схемой `http`/`https`; внешний или не-HTTP URL делает команду `forbidden` с именем
+  правила, отсутствие или динамический URL не дают правилу сделать команду `read`).
+- Короткие флаги распознаются в группах (`-sx`), длинные как `--flag` и `--flag=value`; для
+  длинных флагов совпадает любой непустой префикс, включая одну букву (`--f` совпадает с
+  `--follow`), что консервативно ужесточает `deny_flags` и `require_flags_any`. В read-правиле с
+  `deny_flags` неизвестный длинный флаг не даёт `read`. Однобуквенный дефис в многобуквенной
+  форме вроде `-out` считается полным именем флага.
+- Если у правила есть `require_flags_any`, `deny_flags` или `deny_args`, динамическое слово в
+  аргументах делает правило неприменимым: подтвердить `read` по нему нельзя.
+- Класс команды это максимум по сработавшим правилам и инвариантам AST; неизвестная команда
+  получает `mutate`, ошибка разбора `forbidden`. Переопределение может ужесточать класс
+  (`read` → `mutate` или `forbid`) и добавлять правила; оно не может снять постоянный запретный
+  набор и недоказуемые конструкции. Только `read`-правила проверяются пробой по `argv_prefix`:
+  если она даёт `forbidden`, правило игнорируется. `read`-правила для команд из постоянных таблиц
+  политики (пишущие команды, недоказуемые, интерактивные, firewall, curl, именованные, обёртки) не
+  принимаются, кроме `systemctl <подкоманда>` с непустым вторым токеном; `mutate`- и `forbid`-правила
+  принимаются всегда. `forbid` применяется к полному argv до снятия обёрток, поэтому запрещает и
+  `sudo <команда>`; `LoadOverride` возвращает предупреждения в `[]string` (его пишет в `slog`
+  вызывающий слой).
+- Встроенные правила содержат только стандартные формы команд Linux, без путей и имён сервисов
+  конкретного сервера; особенности сервера оператор добавляет файлом `gate_rules`.
+- Отсутствие файла по `gate_rules` означает отсутствие переопределения (возвращается встроенный
+  движок). Существующий, но нечитаемый или неразобранный файл, лишние данные после JSON,
+  неизвестное поле, правило без непустого `argv_prefix`, дубликат имени, пустой элемент списка или
+  `min_args > max_args` останавливают запуск сервиса (сообщение содержит путь и причину).
+- На каждое правило встроенного набора, пример переопределения из этого раздела и
+  каждый именованный жёсткий запрет (`unprovable-*`, `forbidden-*`) есть минимум одна фикстура
+  `{команда, ожидаемый класс/правило}`; файл, который оператор кладёт в рантайме, фикстур не
+  требует. Правило встроенного набора без фикстуры валит тест.
 
 ## Адаптеры и интерфейсы
 

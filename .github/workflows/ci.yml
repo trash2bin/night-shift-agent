@@ -14,5 +14,15 @@ jobs:
           go-version-file: go.mod
       - name: Install staticcheck
         run: go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+      - name: Install gopls
+        run: go install golang.org/x/tools/gopls@v0.24.0
       - name: Run check
         run: ./scripts/check.sh
+      - name: Run gopls
+        run: |
+          files=$(find . -name '*.go' -not -path './.git/*')
+          out=$(gopls check -severity=hint $files)
+          if [ -n "$out" ]; then
+            echo "$out"
+            exit 1
+          fi

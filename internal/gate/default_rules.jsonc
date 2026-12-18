@@ -1,0 +1,840 @@
+// Встроенный allowlist read-правил гейта.
+// Формат: JSONC-лайт (комментарии //, /* */ и trailing comma); схема в docs/contracts.md.
+{
+  // read: только явно перечисленные формы получают класс read.
+  "read": [
+    {
+      "name": "read-ls",
+      "argv_prefix": [
+        "ls"
+      ]
+    },
+    {
+      "name": "read-cat",
+      "argv_prefix": [
+        "cat"
+      ]
+    },
+    {
+      "name": "read-head",
+      "argv_prefix": [
+        "head"
+      ],
+      "value_flags": [
+        "-n",
+        "--lines",
+        "-c",
+        "--bytes"
+      ]
+    },
+    {
+      "name": "read-tail",
+      "argv_prefix": [
+        "tail"
+      ],
+      "deny_flags": [
+        "-f",
+        "-F",
+        "--follow"
+      ],
+      "value_flags": [
+        "-n",
+        "--lines",
+        "-c",
+        "--bytes",
+        "-s",
+        "--sleep-interval",
+        "--pid",
+        "--max-unchanged-stats"
+      ]
+    },
+    {
+      "name": "read-stat",
+      "argv_prefix": [
+        "stat"
+      ],
+      "min_args": 1
+    },
+    {
+      "name": "read-wc",
+      "argv_prefix": [
+        "wc"
+      ],
+      "value_flags": [
+        "--files0-from"
+      ]
+    },
+    {
+      "name": "read-du",
+      "argv_prefix": [
+        "du"
+      ]
+    },
+    {
+      "name": "read-df",
+      "argv_prefix": [
+        "df"
+      ]
+    },
+    {
+      "name": "read-readlink",
+      "argv_prefix": [
+        "readlink"
+      ],
+      "min_args": 1
+    },
+    {
+      "name": "read-realpath",
+      "argv_prefix": [
+        "realpath"
+      ],
+      "min_args": 1
+    },
+    {
+      "name": "read-file",
+      "argv_prefix": [
+        "file"
+      ],
+      "min_args": 1
+    },
+    {
+      "name": "read-grep",
+      "argv_prefix": [
+        "grep"
+      ],
+      "value_flags": [
+        "-e",
+        "--regexp",
+        "-f",
+        "--file",
+        "-A",
+        "--after-context",
+        "-B",
+        "--before-context",
+        "-C",
+        "--context",
+        "-m",
+        "--max-count",
+        "--include",
+        "--exclude",
+        "--exclude-dir",
+        "--label",
+        "--color",
+        "--colour",
+        "-d",
+        "--directories",
+        "-D",
+        "--devices",
+        "--binary-files",
+        "--group-separator"
+      ]
+    },
+    // find: без исполнения и записи (-exec, -delete, -fprint*).
+    {
+      "name": "read-find",
+      "argv_prefix": [
+        "find"
+      ],
+      "deny_args": [
+        "-exec",
+        "-execdir",
+        "-delete",
+        "-ok",
+        "-okdir",
+        "-fprint",
+        "-fprint0",
+        "-fls",
+        "-fprintf"
+      ]
+    },
+    {
+      "name": "read-ps",
+      "argv_prefix": [
+        "ps"
+      ]
+    },
+    {
+      "name": "read-pgrep",
+      "argv_prefix": [
+        "pgrep"
+      ]
+    },
+    {
+      "name": "read-pidof",
+      "argv_prefix": [
+        "pidof"
+      ]
+    },
+    {
+      "name": "read-ss",
+      "argv_prefix": [
+        "ss"
+      ],
+      "deny_flags": [
+        "-K",
+        "--kill"
+      ]
+    },
+    {
+      "name": "read-netstat",
+      "argv_prefix": [
+        "netstat"
+      ]
+    },
+    {
+      "name": "read-uname",
+      "argv_prefix": [
+        "uname"
+      ]
+    },
+    {
+      "name": "read-lsb-release",
+      "argv_prefix": [
+        "lsb_release"
+      ]
+    },
+    {
+      "name": "read-systemd-analyze",
+      "argv_prefix": [
+        "systemd-analyze"
+      ],
+      "deny_args": [
+        "set-log-level",
+        "set-time",
+        "set-property",
+        "soft-reboot",
+        "reboot",
+        "poweroff",
+        "halt",
+        "suspend",
+        "hibernate",
+        "kill",
+        "set-default"
+      ]
+    },
+    {
+      "name": "read-journalctl",
+      "argv_prefix": [
+        "journalctl"
+      ],
+      "deny_flags": [
+        "-f",
+        "--follow",
+        "--cursor-file",
+        "--vacuum-size",
+        "--vacuum-time",
+        "--vacuum-files",
+        "--rotate",
+        "--flush",
+        "--sync",
+        "--relinquish-var",
+        "--smart-relinquish-var",
+        "--setup-keys",
+        "--update-catalog"
+      ]
+    },
+    // systemctl: только запросы состояния и списков, без help и мутаций.
+    {
+      "name": "read-systemctl-status",
+      "argv_prefix": [
+        "systemctl",
+        "status"
+      ]
+    },
+    {
+      "name": "read-systemctl-show",
+      "argv_prefix": [
+        "systemctl",
+        "show"
+      ]
+    },
+    {
+      "name": "read-systemctl-cat",
+      "argv_prefix": [
+        "systemctl",
+        "cat"
+      ]
+    },
+    {
+      "name": "read-systemctl-is-active",
+      "argv_prefix": [
+        "systemctl",
+        "is-active"
+      ]
+    },
+    {
+      "name": "read-systemctl-is-enabled",
+      "argv_prefix": [
+        "systemctl",
+        "is-enabled"
+      ]
+    },
+    {
+      "name": "read-systemctl-is-failed",
+      "argv_prefix": [
+        "systemctl",
+        "is-failed"
+      ]
+    },
+    {
+      "name": "read-systemctl-is-system-running",
+      "argv_prefix": [
+        "systemctl",
+        "is-system-running"
+      ]
+    },
+    {
+      "name": "read-systemctl-list-units",
+      "argv_prefix": [
+        "systemctl",
+        "list-units"
+      ]
+    },
+    {
+      "name": "read-systemctl-list-unit-files",
+      "argv_prefix": [
+        "systemctl",
+        "list-unit-files"
+      ]
+    },
+    {
+      "name": "read-systemctl-list-timers",
+      "argv_prefix": [
+        "systemctl",
+        "list-timers"
+      ]
+    },
+    {
+      "name": "read-systemctl-list-sockets",
+      "argv_prefix": [
+        "systemctl",
+        "list-sockets"
+      ]
+    },
+    {
+      "name": "read-systemctl-list-jobs",
+      "argv_prefix": [
+        "systemctl",
+        "list-jobs"
+      ]
+    },
+    {
+      "name": "read-systemctl-show-environment",
+      "argv_prefix": [
+        "systemctl",
+        "show-environment"
+      ]
+    },
+    {
+      "name": "read-systemctl-get-default",
+      "argv_prefix": [
+        "systemctl",
+        "get-default"
+      ]
+    },
+    // nginx: только проверка -t/-T, без -s/-c/-g/-e.
+    {
+      "name": "read-nginx-test",
+      "argv_prefix": [
+        "nginx"
+      ],
+      "require_flags_any": [
+        "-t",
+        "-T"
+      ],
+      "deny_flags": [
+        "-s",
+        "-c",
+        "-g",
+        "-e"
+      ],
+      "value_flags": [
+        "-s",
+        "-c",
+        "-g",
+        "-p",
+        "-e"
+      ]
+    },
+    // curl: только локальные http/https URL; запись, редиректы,
+    // прокси и подмена адреса запрещены.
+    {
+      "name": "read-curl-local",
+      "argv_prefix": [
+        "curl"
+      ],
+      "deny_flags": [
+        "-o",
+        "--output",
+        "-O",
+        "--remote-name",
+        "--remote-name-all",
+        "-c",
+        "--cookie-jar",
+        "-D",
+        "--dump-header",
+        "-T",
+        "--upload-file",
+        "-K",
+        "--config",
+        "-d",
+        "--data",
+        "--data-ascii",
+        "--data-raw",
+        "--data-binary",
+        "--data-urlencode",
+        "--json",
+        "-F",
+        "--form",
+        "--form-string",
+        "-X",
+        "--request",
+        "-L",
+        "--location",
+        "--location-trusted",
+        "-x",
+        "--proxy",
+        "--preproxy",
+        "--connect-to",
+        "--resolve",
+        "--socks4",
+        "--socks4a",
+        "--socks5",
+        "--socks5-hostname",
+        "--trace",
+        "--trace-ascii",
+        "--trace-time",
+        "--trace-config",
+        "--libcurl",
+        "--hsts",
+        "--alt-svc",
+        "--etag-save",
+        "--stderr",
+        "--output-dir",
+        "--remote-header-name"
+      ],
+      "value_flags": [
+        "-H",
+        "--header",
+        "-u",
+        "--user",
+        "-A",
+        "--user-agent",
+        "-e",
+        "--referer",
+        "-b",
+        "--cookie",
+        "-x",
+        "--proxy",
+        "--preproxy",
+        "-m",
+        "--max-time",
+        "--connect-timeout",
+        "--resolve",
+        "--connect-to",
+        "--cacert",
+        "--cert",
+        "--key",
+        "-o",
+        "--output",
+        "-c",
+        "--cookie-jar",
+        "-D",
+        "--dump-header",
+        "-T",
+        "--upload-file",
+        "-K",
+        "--config",
+        "-d",
+        "--data",
+        "--data-ascii",
+        "--data-raw",
+        "--data-binary",
+        "--data-urlencode",
+        "--json",
+        "-F",
+        "--form",
+        "--form-string",
+        "-X",
+        "--request",
+        "--trace",
+        "--trace-ascii",
+        "--trace-config",
+        "--libcurl",
+        "--hsts",
+        "--alt-svc",
+        "--etag-save",
+        "--stderr",
+        "--output-dir",
+        "--max-redirs",
+        "--retry",
+        "--retry-delay",
+        "--retry-max-time",
+        "--write-out",
+        "--url"
+      ],
+      "url_value_flags": [
+        "--url"
+      ],
+      "local_urls": true
+    },
+    // openssl: только перечисленные read-подкоманды, без записи и модулей.
+    {
+      "name": "read-openssl-x509",
+      "argv_prefix": [
+        "openssl",
+        "x509"
+      ],
+      "deny_flags": [
+        "-out",
+        "-keyout",
+        "-sess_out",
+        "-writerand",
+        "-engine",
+        "-provider",
+        "-provider-path",
+        "-config",
+        "-passout",
+        "-CAcreateserial",
+        "-CAserial"
+      ]
+    },
+    {
+      "name": "read-openssl-version",
+      "argv_prefix": [
+        "openssl",
+        "version"
+      ],
+      "deny_flags": [
+        "-out",
+        "-keyout",
+        "-sess_out",
+        "-writerand",
+        "-engine",
+        "-provider",
+        "-provider-path",
+        "-config",
+        "-passout",
+        "-CAcreateserial",
+        "-CAserial"
+      ]
+    },
+    {
+      "name": "read-openssl-ciphers",
+      "argv_prefix": [
+        "openssl",
+        "ciphers"
+      ],
+      "deny_flags": [
+        "-out",
+        "-keyout",
+        "-sess_out",
+        "-writerand",
+        "-engine",
+        "-provider",
+        "-provider-path",
+        "-config",
+        "-passout",
+        "-CAcreateserial",
+        "-CAserial"
+      ]
+    },
+    {
+      "name": "read-openssl-s-client",
+      "argv_prefix": [
+        "openssl",
+        "s_client"
+      ],
+      "deny_flags": [
+        "-out",
+        "-keyout",
+        "-sess_out",
+        "-writerand",
+        "-engine",
+        "-provider",
+        "-provider-path",
+        "-config",
+        "-passout",
+        "-CAcreateserial",
+        "-CAserial",
+        "-quiet",
+        "-ign_eof",
+        "-crlf"
+      ],
+      "value_flags": [
+        "-servername",
+        "-CAfile",
+        "-CApath",
+        "-cert",
+        "-key",
+        "-certform",
+        "-keyform",
+        "-pass",
+        "-cipher",
+        "-ciphersuites",
+        "-curves",
+        "-groups",
+        "-sigalgs"
+      ],
+      "url_value_flags": [
+        "-connect"
+      ],
+      "local_urls": true
+    },
+    {
+      "name": "read-openssl-verify",
+      "argv_prefix": [
+        "openssl",
+        "verify"
+      ],
+      "deny_flags": [
+        "-out",
+        "-keyout",
+        "-sess_out",
+        "-writerand",
+        "-engine",
+        "-provider",
+        "-provider-path",
+        "-config",
+        "-passout",
+        "-CAcreateserial",
+        "-CAserial"
+      ]
+    },
+    {
+      "name": "read-openssl-crl",
+      "argv_prefix": [
+        "openssl",
+        "crl"
+      ],
+      "deny_flags": [
+        "-out",
+        "-keyout",
+        "-sess_out",
+        "-writerand",
+        "-engine",
+        "-provider",
+        "-provider-path",
+        "-config",
+        "-passout",
+        "-CAcreateserial",
+        "-CAserial"
+      ]
+    },
+    // ip: только просмотр; мутирующие подкоманды запрещены в deny_args.
+    {
+      "name": "read-ip-a",
+      "argv_prefix": [
+        "ip",
+        "a"
+      ],
+      "deny_flags": [
+        "-batch",
+        "--batch",
+        "-b",
+        "-force"
+      ],
+      "deny_args": [
+        "add",
+        "del",
+        "delete",
+        "set",
+        "change",
+        "replace",
+        "flush",
+        "append",
+        "prepend",
+        "exec"
+      ]
+    },
+    {
+      "name": "read-ip-addr",
+      "argv_prefix": [
+        "ip",
+        "addr"
+      ],
+      "deny_flags": [
+        "-batch",
+        "--batch",
+        "-b",
+        "-force"
+      ],
+      "deny_args": [
+        "add",
+        "del",
+        "delete",
+        "set",
+        "change",
+        "replace",
+        "flush",
+        "append",
+        "prepend",
+        "exec"
+      ]
+    },
+    {
+      "name": "read-ip-address",
+      "argv_prefix": [
+        "ip",
+        "address"
+      ],
+      "deny_flags": [
+        "-batch",
+        "--batch",
+        "-b",
+        "-force"
+      ],
+      "deny_args": [
+        "add",
+        "del",
+        "delete",
+        "set",
+        "change",
+        "replace",
+        "flush",
+        "append",
+        "prepend",
+        "exec"
+      ]
+    },
+    {
+      "name": "read-ip-r",
+      "argv_prefix": [
+        "ip",
+        "r"
+      ],
+      "deny_flags": [
+        "-batch",
+        "--batch",
+        "-b",
+        "-force"
+      ],
+      "deny_args": [
+        "add",
+        "del",
+        "delete",
+        "set",
+        "change",
+        "replace",
+        "flush",
+        "append",
+        "prepend",
+        "exec"
+      ]
+    },
+    {
+      "name": "read-ip-route",
+      "argv_prefix": [
+        "ip",
+        "route"
+      ],
+      "deny_flags": [
+        "-batch",
+        "--batch",
+        "-b",
+        "-force"
+      ],
+      "deny_args": [
+        "add",
+        "del",
+        "delete",
+        "set",
+        "change",
+        "replace",
+        "flush",
+        "append",
+        "prepend",
+        "exec"
+      ]
+    },
+    {
+      "name": "read-ip-link",
+      "argv_prefix": [
+        "ip",
+        "link"
+      ],
+      "deny_flags": [
+        "-batch",
+        "--batch",
+        "-b",
+        "-force"
+      ],
+      "deny_args": [
+        "add",
+        "del",
+        "delete",
+        "set",
+        "change",
+        "replace",
+        "flush",
+        "append",
+        "prepend",
+        "exec"
+      ]
+    },
+    {
+      "name": "read-ip-neigh",
+      "argv_prefix": [
+        "ip",
+        "neigh"
+      ],
+      "deny_flags": [
+        "-batch",
+        "--batch",
+        "-b",
+        "-force"
+      ],
+      "deny_args": [
+        "add",
+        "del",
+        "delete",
+        "set",
+        "change",
+        "replace",
+        "flush",
+        "append",
+        "prepend",
+        "exec"
+      ]
+    },
+    {
+      "name": "read-crontab-list",
+      "argv_prefix": [
+        "crontab"
+      ],
+      "require_flags_any": [
+        "-l"
+      ],
+      "deny_flags": [
+        "-e",
+        "-r",
+        "-i"
+      ]
+    },
+    {
+      "name": "read-hostnamectl-bare",
+      "argv_prefix": [
+        "hostnamectl"
+      ],
+      "max_args": 0
+    },
+    {
+      "name": "read-hostnamectl-status",
+      "argv_prefix": [
+        "hostnamectl",
+        "status"
+      ]
+    },
+    {
+      "name": "read-hostnamectl-show",
+      "argv_prefix": [
+        "hostnamectl",
+        "show"
+      ]
+    }
+  ],
+  // Встроенные mutate и forbid пусты: неизвестная команда и так mutate,
+  // а запреты задаёт политика.
+  "mutate": [],
+  "forbid": []
+}

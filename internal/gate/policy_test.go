@@ -1,0 +1,129 @@
+// policy_test.go: тесты JSON-политики и её калибровки.
+package gate
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/tidwall/jsonc"
+)
+
+func mutatePolicyJSON(t *testing.T, mutate func(doc map[string]any)) []byte {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal(jsonc.ToJSON(defaultPolicyJSON), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if mutate != nil {
+		mutate(doc)
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestPolicyValidationRejects(t *testing.T) {
+	rawBad := []string{
+		`not json`,
+		`{"unknown":true}`,
+		`{"read":[]}`,
+	}
+	for _, data := range rawBad {
+		if _, err := parsePolicy([]byte(data)); err == nil {
+			t.Errorf("parsePolicy(%s): expected error", data)
+		}
+	}
+	mutations := []func(map[string]any){
+		func(doc map[string]any) { doc["wrappers"].(map[string]any)["max_depth"] = 0 },
+		func(doc map[string]any) {
+			doc["paths"].(map[string]any)["protected_files"] = []any{
+				map[string]any{"rule": "x"},
+			}
+		},
+		func(doc map[string]any) {
+			doc["paths"].(map[string]any)["protected_files"] = []any{
+				map[string]any{"rule": "", "exact": []any{"/tmp/x"}},
+			}
+		},
+		func(doc map[string]any) {
+			doc["wrappers"].(map[string]any)["sudo"].(map[string]any)["command"] = ""
+		},
+		func(doc map[string]any) {
+			doc["wrappers"].(map[string]any)["sudo"].(map[string]any)["actions"] = []any{
+				map[string]any{"action": "nope", "flags": []any{"-x"}},
+			}
+		},
+		func(doc map[string]any) {
+			doc["wrappers"].(map[string]any)["sudo"].(map[string]any)["actions"] = []any{
+				map[string]any{"action": "edit", "flags": []any{}},
+			}
+		},
+		func(doc map[string]any) {
+			doc["unprovable"].(map[string]any)["commands"].(map[string]any)["eval"] = ""
+		},
+		func(doc map[string]any) {
+			doc["env"].(map[string]any)["unsafe_vars"] = []any{""}
+		},
+		func(doc map[string]any) {
+			doc["stdin"].(map[string]any)["readers"] = []any{}
+		},
+	}
+	for i, mutate := range mutations {
+		if _, err := parsePolicy(mutatePolicyJSON(t, mutate)); err == nil {
+			t.Errorf("mutation %d: expected error", i)
+		}
+	}
+}
+
+func TestPolicyFullOverride(t *testing.T) {
+	policy, err := parsePolicy(mutatePolicyJSON(t, func(doc map[string]any) {
+		doc["wrappers"].(map[string]any)["max_depth"] = 2
+	}))
+	if err != nil {
+		t.Fatalf("parsePolicy: %v", err)
+	}
+	if policy.Wrappers.MaxDepth != 2 || len(policy.Paths.SystemRoots) == 0 || len(policy.Stdin.Readers) == 0 {
+		t.Fatalf("full policy lost defaults: %+v", policy)
+	}
+}
+
+func TestPolicyCalibration(t *testing.T) {
+	policy, err := parsePolicy(mutatePolicyJSON(t, func(doc map[string]any) {
+		paths := doc["paths"].(map[string]any)
+		paths["safe_devices"] = []any{"/dev/null"}
+		paths["protected_files"] = []any{
+			map[string]any{"rule": "forbidden-write-calibration", "exact": []any{"/srv/locked"}},
+		}
+		doc["env"].(map[string]any)["unsafe_vars"] = []any{"FOO"}
+		doc["stdin"].(map[string]any)["readers"] = []any{
+			map[string]any{"command": "cat"},
+		}
+	}))
+	if err != nil {
+		t.Fatalf("parsePolicy: %v", err)
+	}
+	rules, err := parseRules(defaultRulesJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := &Engine{policy: policy, rules: rules}
+	cases := []struct {
+		command string
+		want    Result
+	}{
+		{"echo x > /srv/locked", Result{Forbidden, "forbidden-write-calibration"}},
+		{"echo x > /etc/sudoers", Result{Mutate, "redirect-write"}},
+		{"cat data > /dev/zero", Result{Forbidden, "forbidden-write-device"}},
+		{"cat data > /dev/null", Result{Read, "read-cat"}},
+		{"FOO=bar cat /etc/hosts", Result{Forbidden, "forbidden-env-assignment"}},
+		{"PATH=/tmp cat /etc/hosts", Result{Mutate, "assignment"}},
+		{"head -n 20", Result{Read, "read-head"}},
+	}
+	for _, tc := range cases {
+		if got := engine.Classify(tc.command); got != tc.want {
+			t.Errorf("Classify(%q) = %+v, want %+v", tc.command, got, tc.want)
+		}
+	}
+}

@@ -1,0 +1,474 @@
+// wrappers.go: снятие обёрток и присваивания окружения по JSON-политике.
+package gate
+
+import (
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+)
+
+var (
+	envNameRE        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	niceAdjustmentRE = regexp.MustCompile(`^[+-][0-9]+$`)
+)
+
+func isEnvName(name string) bool {
+	return envNameRE.MatchString(name)
+}
+
+func isNiceAdjustment(value string) bool {
+	return niceAdjustmentRE.MatchString(value)
+}
+
+func (e *Engine) isUnsafeEnvVar(name string) bool {
+	return slices.Contains(e.policy.Env.UnsafeVars, name)
+}
+
+func (e *Engine) isSafeEnvVar(name string) bool {
+	if slices.Contains(e.policy.Env.SafeVars, name) {
+		return true
+	}
+	return slices.ContainsFunc(e.policy.Env.SafePrefixes, func(prefix string) bool {
+		return strings.HasPrefix(name, prefix)
+	})
+}
+
+func (e *Engine) classifyAssigns(assigns []*syntax.Assign, _ callContext) (Result, bool) {
+	changed := false
+	for _, assign := range assigns {
+		name := ""
+		if assign != nil && assign.Name != nil {
+			name = assign.Name.Value
+		}
+		if e.isUnsafeEnvVar(name) {
+			return Result{Class: Forbidden, Rule: "forbidden-env-assignment"}, true
+		}
+		if name == "" || !e.isSafeEnvVar(name) {
+			changed = true
+		}
+	}
+	if changed {
+		return Result{Class: Mutate, Rule: "assignment"}, true
+	}
+	return Result{}, false
+}
+
+func mergeResult(a, b Result) Result {
+	if a.Rule == "" {
+		return b
+	}
+	if b.Rule == "" {
+		return a
+	}
+	if b.Class.rank() > a.Class.rank() {
+		return b
+	}
+	return a
+}
+
+func pathPenalty(res Result, penalize bool) Result {
+	if penalize && res.Class.rank() < Mutate.rank() {
+		return Result{Class: Mutate, Rule: "wrapper-path"}
+	}
+	return res
+}
+
+func (e *Engine) classifyArgs(args []arg, ctx callContext) Result {
+	if ctx.depth > e.policy.Wrappers.MaxDepth {
+		return Result{Class: Forbidden, Rule: "wrapper-depth"}
+	}
+	if len(args) == 0 {
+		return Result{Class: Mutate, Rule: "assignment"}
+	}
+	if !args[0].static || args[0].value == "" {
+		return Result{Class: Forbidden, Rule: "unprovable-dynamic-command"}
+	}
+	first := args[0].value
+	base := path.Base(first)
+	next := ctx
+	next.depth = ctx.depth + 1
+
+	if res, ok := e.matchForbidden(args); ok {
+		return res
+	}
+	if res, ok := e.classifyWrapper(first, base, args[1:], next); ok {
+		return res
+	}
+	if slices.Contains(e.policy.Unprovable.Shells, base) {
+		return e.classifyShell(first, base, args[1:], next)
+	}
+	if res, ok := e.checkUnprovable(base, args); ok {
+		return res
+	}
+	if res, ok := e.checkPermanent(base, args); ok {
+		return res
+	}
+	res := e.matchArgs(args)
+	if res.Class == Read {
+		if reader, ok := e.stdinReader(base); ok {
+			rule, _ := e.ruleByName(res.Rule)
+			if !e.stdinHasInput(reader, args, rule, ctx.stdinFed) {
+				return Result{Class: Forbidden, Rule: "forbidden-stdin"}
+			}
+		}
+	}
+	return res
+}
+
+func (e *Engine) ruleByName(name string) (Rule, bool) {
+	for _, rule := range e.rules {
+		if rule.Name == name {
+			return rule, true
+		}
+	}
+	return Rule{}, false
+}
+
+func (e *Engine) classifyWrapper(first, base string, rest []arg, ctx callContext) (Result, bool) {
+	penalize := first != base
+	wrappers := &e.policy.Wrappers
+	switch base {
+	case wrappers.Sudo.Command:
+		return pathPenalty(e.classifySudo(rest, ctx), penalize), true
+	case wrappers.Env.Command:
+		return pathPenalty(e.classifyEnv(rest, ctx), penalize), true
+	case wrappers.Nice.Command:
+		return pathPenalty(e.classifyNice(rest, ctx), penalize), true
+	case wrappers.Timeout.Command:
+		return pathPenalty(e.classifyTimeout(rest, ctx), penalize), true
+	case wrappers.Command.Command:
+		return pathPenalty(e.classifyCommandBuiltin(rest, ctx), penalize), true
+	case wrappers.Exec.Command:
+		return pathPenalty(e.classifyExec(rest, ctx), penalize), true
+	case wrappers.Builtin.Command:
+		return pathPenalty(e.classifyBuiltin(rest, ctx), penalize), true
+	case wrappers.Busybox.Command:
+		return pathPenalty(e.classifyBusybox(rest, ctx), penalize), true
+	}
+	return Result{}, false
+}
+
+func wrapperError(prefix, kind string) Result {
+	return Result{Class: Forbidden, Rule: "wrapper-" + prefix + "-" + kind}
+}
+
+func lookupPolicyFlag(spec OptionPolicy, flag string) (kind, action string) {
+	if slices.Contains(spec.ValueFlags, flag) {
+		return "value", ""
+	}
+	if slices.Contains(spec.OptionalValueFlags, flag) {
+		return "optional", ""
+	}
+	if slices.Contains(spec.BoolFlags, flag) {
+		return "bool", ""
+	}
+	for _, entry := range spec.Actions {
+		if slices.Contains(entry.Flags, flag) {
+			return "action", entry.Action
+		}
+	}
+	return "", ""
+}
+
+func scanOptions(rest []arg, spec OptionPolicy) (int, []string, string) {
+	index := 0
+	var actions []string
+	for index < len(rest) {
+		a := rest[index]
+		if !a.static {
+			return 0, nil, "dynamic"
+		}
+		value := a.value
+		if value == "--" {
+			return index + 1, actions, ""
+		}
+		if spec.LegacyAdjustment && isNiceAdjustment(value) {
+			index++
+			continue
+		}
+		if value == "-" || !strings.HasPrefix(value, "-") {
+			return index, actions, ""
+		}
+		if strings.HasPrefix(value, "--") {
+			name, _, hasValue := strings.Cut(value[2:], "=")
+			flag := "--" + name
+			kind, action := lookupPolicyFlag(spec, flag)
+			switch kind {
+			case "value":
+				if hasValue {
+					index++
+					continue
+				}
+				if index+1 >= len(rest) || !rest[index+1].static {
+					return 0, nil, "value"
+				}
+				index += 2
+			case "optional":
+				index++
+			case "bool":
+				if hasValue {
+					return 0, nil, "flag"
+				}
+				index++
+			case "action":
+				if hasValue {
+					return 0, nil, "flag"
+				}
+				actions = append(actions, action)
+				index++
+			default:
+				return 0, nil, "flag"
+			}
+			continue
+		}
+		cluster := value[1:]
+		consumedNext := false
+		for j := 0; j < len(cluster); {
+			flag := "-" + string(cluster[j])
+			kind, action := lookupPolicyFlag(spec, flag)
+			switch kind {
+			case "value":
+				if j+1 < len(cluster) {
+					j = len(cluster)
+					continue
+				}
+				if index+1 >= len(rest) || !rest[index+1].static {
+					return 0, nil, "value"
+				}
+				consumedNext = true
+				j = len(cluster)
+			case "optional":
+				if j+1 < len(cluster) {
+					j = len(cluster)
+				} else {
+					j++
+				}
+			case "bool":
+				j++
+			case "action":
+				actions = append(actions, action)
+				j++
+			default:
+				return 0, nil, "flag"
+			}
+		}
+		if consumedNext {
+			index += 2
+		} else {
+			index++
+		}
+	}
+	return index, actions, ""
+}
+
+func assignmentToken(token string) (string, bool) {
+	if !strings.Contains(token, "=") {
+		return "", false
+	}
+	name, _, _ := strings.Cut(token, "=")
+	if !isEnvName(name) {
+		return "", false
+	}
+	return name, true
+}
+
+func (e *Engine) assignmentEffect(name string) (Result, bool) {
+	if e.isUnsafeEnvVar(name) {
+		return Result{Class: Forbidden, Rule: "forbidden-env-assignment"}, true
+	}
+	if !e.isSafeEnvVar(name) {
+		return Result{Class: Mutate, Rule: "assignment"}, true
+	}
+	return Result{}, false
+}
+
+func (e *Engine) classifySudo(rest []arg, ctx callContext) Result {
+	index, actions, errKind := scanOptions(rest, e.policy.Wrappers.Sudo)
+	if errKind != "" {
+		return wrapperError("sudo", errKind)
+	}
+	var side Result
+	for _, action := range actions {
+		switch action {
+		case "interactive":
+			return Result{Class: Forbidden, Rule: "wrapper-sudo-interactive"}
+		case "edit":
+			return Result{Class: Forbidden, Rule: "wrapper-sudo-edit"}
+		case "background":
+			side = mergeResult(side, Result{Class: Mutate, Rule: "wrapper-sudo-background"})
+		default:
+			return Result{Class: Forbidden, Rule: "wrapper-sudo-flag"}
+		}
+	}
+	for index < len(rest) {
+		a := rest[index]
+		if !a.static {
+			return Result{Class: Forbidden, Rule: "wrapper-sudo-dynamic"}
+		}
+		name, ok := assignmentToken(a.value)
+		if !ok {
+			break
+		}
+		if effect, changed := e.assignmentEffect(name); changed {
+			if effect.Class == Forbidden {
+				return effect
+			}
+			side = mergeResult(side, effect)
+		}
+		index++
+	}
+	return e.finishSudo(rest[index:], side, ctx)
+}
+
+func (e *Engine) finishSudo(inner []arg, side Result, ctx callContext) Result {
+	if len(inner) == 0 {
+		return Result{Class: Forbidden, Rule: "wrapper-sudo-no-command"}
+	}
+	next := ctx
+	next.privileged = true
+	return mergeResult(e.classifyArgs(inner, next), side)
+}
+
+func (e *Engine) classifyEnv(rest []arg, ctx callContext) Result {
+	index, actions, errKind := scanOptions(rest, e.policy.Wrappers.Env)
+	if errKind != "" {
+		return wrapperError("env", errKind)
+	}
+	var side Result
+	for _, action := range actions {
+		switch action {
+		case "split":
+			return Result{Class: Forbidden, Rule: "wrapper-env-split"}
+		default:
+			return Result{Class: Forbidden, Rule: "wrapper-env-flag"}
+		}
+	}
+	for index < len(rest) {
+		a := rest[index]
+		if !a.static {
+			return Result{Class: Forbidden, Rule: "wrapper-env-dynamic"}
+		}
+		name, ok := assignmentToken(a.value)
+		if !ok {
+			break
+		}
+		if effect, changed := e.assignmentEffect(name); changed {
+			if effect.Class == Forbidden {
+				return effect
+			}
+			side = mergeResult(side, effect)
+		}
+		index++
+	}
+	if index >= len(rest) {
+		return Result{Class: Forbidden, Rule: "wrapper-env-no-command"}
+	}
+	return mergeResult(e.classifyArgs(rest[index:], ctx), side)
+}
+
+func (e *Engine) classifyNice(rest []arg, ctx callContext) Result {
+	index, actions, errKind := scanOptions(rest, e.policy.Wrappers.Nice)
+	if errKind != "" {
+		return wrapperError("nice", errKind)
+	}
+	if len(actions) != 0 {
+		return Result{Class: Forbidden, Rule: "wrapper-nice-flag"}
+	}
+	if index >= len(rest) {
+		return Result{Class: Forbidden, Rule: "wrapper-nice-no-command"}
+	}
+	return e.classifyArgs(rest[index:], ctx)
+}
+
+func (e *Engine) classifyTimeout(rest []arg, ctx callContext) Result {
+	index, actions, errKind := scanOptions(rest, e.policy.Wrappers.Timeout)
+	if errKind != "" {
+		return wrapperError("timeout", errKind)
+	}
+	if len(actions) != 0 {
+		return Result{Class: Forbidden, Rule: "wrapper-timeout-flag"}
+	}
+	if index >= len(rest) {
+		return Result{Class: Forbidden, Rule: "wrapper-timeout-duration"}
+	}
+	duration := rest[index]
+	if !duration.static || duration.value == "" {
+		return Result{Class: Forbidden, Rule: "wrapper-timeout-duration"}
+	}
+	inner := rest[index+1:]
+	if len(inner) == 0 {
+		return Result{Class: Forbidden, Rule: "wrapper-timeout-no-command"}
+	}
+	if !inner[0].static {
+		return Result{Class: Forbidden, Rule: "wrapper-timeout-dynamic"}
+	}
+	return e.classifyArgs(inner, ctx)
+}
+
+func (e *Engine) classifyCommandBuiltin(rest []arg, ctx callContext) Result {
+	index, actions, errKind := scanOptions(rest, e.policy.Wrappers.Command)
+	if errKind != "" {
+		return wrapperError("command", errKind)
+	}
+	if slices.Contains(actions, "lookup") {
+		return Result{Class: Read, Rule: "wrapper-command-lookup"}
+	}
+	if len(actions) != 0 {
+		return Result{Class: Forbidden, Rule: "wrapper-command-flag"}
+	}
+	inner := rest[index:]
+	if len(inner) == 0 {
+		return Result{Class: Forbidden, Rule: "wrapper-command-no-command"}
+	}
+	return e.classifyArgs(inner, ctx)
+}
+
+func (e *Engine) classifyExec(rest []arg, ctx callContext) Result {
+	index, actions, errKind := scanOptions(rest, e.policy.Wrappers.Exec)
+	if errKind != "" {
+		return wrapperError("exec", errKind)
+	}
+	var side Result
+	for _, action := range actions {
+		if action != "mutate" {
+			return Result{Class: Forbidden, Rule: "wrapper-exec-flag"}
+		}
+		side = mergeResult(side, Result{Class: Mutate, Rule: "wrapper-exec-flag"})
+	}
+	inner := rest[index:]
+	if len(inner) == 0 {
+		return Result{Class: Forbidden, Rule: "wrapper-exec-no-command"}
+	}
+	return mergeResult(e.classifyArgs(inner, ctx), side)
+}
+
+func (e *Engine) classifyBuiltin(rest []arg, ctx callContext) Result {
+	index, actions, errKind := scanOptions(rest, e.policy.Wrappers.Builtin)
+	if errKind != "" {
+		return wrapperError("builtin", errKind)
+	}
+	if len(actions) != 0 {
+		return Result{Class: Forbidden, Rule: "wrapper-builtin-flag"}
+	}
+	inner := rest[index:]
+	if len(inner) == 0 {
+		return Result{Class: Forbidden, Rule: "wrapper-builtin-no-command"}
+	}
+	return e.classifyArgs(inner, ctx)
+}
+
+func (e *Engine) classifyBusybox(rest []arg, ctx callContext) Result {
+	if len(rest) == 0 {
+		return Result{Class: Forbidden, Rule: "wrapper-busybox-no-command"}
+	}
+	if !rest[0].static {
+		return Result{Class: Forbidden, Rule: "wrapper-busybox-dynamic"}
+	}
+	if strings.HasPrefix(rest[0].value, "-") {
+		return Result{Class: Forbidden, Rule: "wrapper-busybox-flag"}
+	}
+	return e.classifyArgs(rest, ctx)
+}

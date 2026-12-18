@@ -307,14 +307,12 @@ func TestConcurrentAddNotes(t *testing.T) {
 	}
 	const n = 16
 	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
+	for range n {
+		wg.Go(func() {
 			if err := st.Add(Note{Source: SourceTool, Scope: ScopeGlobal, Text: "note"}); err != nil {
 				t.Errorf("add: %v", err)
 			}
-		}(i)
+		})
 	}
 	wg.Wait()
 	notes, err := st.Notes("", 100)

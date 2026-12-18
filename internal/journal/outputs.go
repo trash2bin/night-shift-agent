@@ -65,7 +65,7 @@ func (o *Outputs) Save(task domain.TaskID, stdout, stderr []byte) (Output, error
 
 	name := strconv.Itoa(seq) + ".out"
 	path := filepath.Join(taskDir, name)
-	if err := writeAtomic(taskDir, name, path, content); err != nil {
+	if err := writeAtomic(taskDir, path, content); err != nil {
 		return Output{}, err
 	}
 	return Output{
@@ -98,7 +98,7 @@ func nextSeq(dir string) (int, error) {
 	return maxSeq + 1, nil
 }
 
-func writeAtomic(dir, name, path string, content []byte) error {
+func writeAtomic(dir, path string, content []byte) error {
 	tmp, err := os.CreateTemp(dir, ".out-*")
 	if err != nil {
 		return fmt.Errorf("outputs file %s: %w", path, err)
