@@ -105,9 +105,11 @@ func (f *fakeSandbox) requests() []sandbox.Request {
 
 // testCoordinator — тестовая реализация владельца состояния задачи поверх файлового repo.
 type testCoordinator struct {
-	mu     sync.Mutex
-	repo   planner.TaskRepository
-	writer *journal.Writer
+	mu           sync.Mutex
+	repo         planner.TaskRepository
+	writer       *journal.Writer
+	activeCtx    context.Context
+	activeCancel context.CancelFunc
 }
 
 func (c *testCoordinator) Snapshot(ctx context.Context) (domain.Task, error) {
@@ -140,7 +142,39 @@ func (c *testCoordinator) Mutate(ctx context.Context, event domain.Event, fn fun
 	if err := c.repo.Save(task); err != nil {
 		return domain.Task{}, err
 	}
+	c.syncActiveLocked(task.State)
 	return task, nil
+}
+
+func (c *testCoordinator) ExecutionContext(ctx context.Context) (context.Context, func()) {
+	c.mu.Lock()
+	task, err := c.repo.Get("7")
+	if err == nil && task.State.Active() {
+		if c.activeCtx == nil {
+			c.activeCtx, c.activeCancel = context.WithCancel(context.Background())
+		}
+		active := c.activeCtx
+		c.mu.Unlock()
+		return active, func() {}
+	}
+	c.mu.Unlock()
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	return canceled, func() {}
+}
+
+func (c *testCoordinator) syncActiveLocked(state domain.State) {
+	if state.Active() {
+		if c.activeCtx == nil {
+			c.activeCtx, c.activeCancel = context.WithCancel(context.Background())
+		}
+		return
+	}
+	if c.activeCancel != nil {
+		c.activeCancel()
+		c.activeCancel = nil
+	}
+	c.activeCtx = nil
 }
 
 func (c *testCoordinator) Fail(ctx context.Context, reason domain.FailureReason) error {
@@ -161,6 +195,7 @@ func (c *testCoordinator) Fail(ctx context.Context, reason domain.FailureReason)
 		_ = c.writer.Append(journal.NewTaskEvent(task.ID, task.State))
 		_ = c.writer.Append(journal.NewResultFailedEvent(task.ID, reason))
 	}
+	c.syncActiveLocked(task.State)
 	return nil
 }
 
@@ -204,6 +239,7 @@ type harnessOptions struct {
 	entries  []target.ScriptedEntry
 	memory   *memory.Store
 	observer EventSink
+	exec     target.Executor
 	prepTask func(*domain.Task)
 }
 
@@ -284,10 +320,14 @@ func newHarnessWith(t *testing.T, opts harnessOptions) *testHarness {
 		t.Fatal(err)
 	}
 	lock := executor.NewChangeLock()
+	execTarget := opts.exec
+	if execTarget == nil {
+		execTarget = scripted
+	}
 	exec, err := executor.New(executor.Options{
 		Host:           "target",
 		Reader:         scripted,
-		Executor:       scripted,
+		Executor:       execTarget,
 		Journal:        writer,
 		Outputs:        outputs,
 		Lock:           lock,

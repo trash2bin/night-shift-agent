@@ -32,6 +32,15 @@ func (s State) IsTerminal() bool {
 	return s == StateDone || s == StateFailed
 }
 
+// Сообщает, что состояние входит в активное время задачи: task_timeout идёт только здесь.
+func (s State) Active() bool {
+	switch s {
+	case StateInvestigating, StateExecuting, StateVerifying:
+		return true
+	}
+	return false
+}
+
 // Событие, которое двигает задачу по таблице переходов: вызов control-тула модели,
 // решение человека, исход сессии модели или проверки, либо отказ.
 type Event string

@@ -70,6 +70,7 @@ type serviceHarness struct {
 	journal     *journal.Writer
 	journalPath string
 	limits      Limits
+	timersRef   *fakeTimers
 }
 
 func newServiceHarness(t *testing.T, mutate func(*Options)) *serviceHarness {

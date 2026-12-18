@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/trash2bin/agentygo/core"
 
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/executor"
 	"github.com/trash2bin/night-shift-agent/internal/journal"
+	"github.com/trash2bin/night-shift-agent/internal/target"
 )
 
 type actorCall struct {
@@ -26,25 +28,56 @@ type taskActor struct {
 	task   domain.Task
 	calls  chan actorCall
 	closed chan struct{}
+
+	activeCtx    context.Context
+	activeCancel context.CancelFunc
+	timerC       <-chan time.Time
+	timerStop    func()
 }
 
 func newTaskActor(svc *Service, task domain.Task) *taskActor {
-	return &taskActor{
+	actor := &taskActor{
 		svc:    svc,
 		id:     task.ID,
 		task:   cloneTask(task),
 		calls:  make(chan actorCall),
 		closed: make(chan struct{}),
 	}
+	if actor.task.State.Active() {
+		// Простой между последней записью и рестартом не входит в активное время.
+		if !actor.task.ActiveSince.IsZero() {
+			end := actor.task.UpdatedAt
+			if end.IsZero() || end.Before(actor.task.ActiveSince) {
+				end = actor.task.ActiveSince
+			}
+			if elapsed := end.Sub(actor.task.ActiveSince); elapsed > 0 {
+				actor.task.ActiveMS += elapsed.Milliseconds()
+			}
+		}
+		actor.task.ActiveSince = svc.now().UTC()
+		actor.startActiveContext()
+	}
+	return actor
 }
 
 func (a *taskActor) run() {
+	a.syncTimer()
+	defer a.stopTimer()
 	for {
 		select {
 		case <-a.closed:
 			return
 		case call := <-a.calls:
-			call.resp <- call.fn(a)
+			err := call.fn(a)
+			a.syncTimer()
+			call.resp <- err
+		case <-a.timerC:
+			a.timerC = nil
+			a.timerStop = nil
+			if err := a.timeout(); err != nil {
+				a.svc.logger.Warn("task timeout handling failed", "task", string(a.id), "error", err)
+			}
+			a.syncTimer()
 		}
 	}
 }
@@ -67,6 +100,29 @@ func (a *taskActor) call(ctx context.Context, fn func(*taskActor) error) error {
 		return err
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+// ExecutionContext возвращает контекст действия, который отменяется при выходе задачи
+// из активного состояния (таймаут, failed, done). Для неактивной задачи он уже отменён.
+func (a *taskActor) ExecutionContext(ctx context.Context) (context.Context, func()) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var active context.Context
+	if err := a.call(ctx, func(a *taskActor) error {
+		active = a.activeCtx
+		return nil
+	}); err != nil || active == nil {
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		return canceled, func() {}
+	}
+	execCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(active, cancel)
+	return execCtx, func() {
+		stop()
+		cancel()
 	}
 }
 
@@ -124,13 +180,17 @@ func (a *taskActor) Fail(ctx context.Context, reason domain.FailureReason) error
 	})
 }
 
+func markFailed(next *domain.Task, reason domain.FailureReason) {
+	next.FailedFrom = next.State
+	next.Failed = reason
+	next.Draft = nil
+	next.AwaitText = ""
+	next.Message = ""
+}
+
 func (a *taskActor) failSelf(reason domain.FailureReason) error {
 	next, err := applyTransition(a.task, domain.EventFail, func(next *domain.Task) error {
-		next.FailedFrom = next.State
-		next.Failed = reason
-		next.Draft = nil
-		next.AwaitText = ""
-		next.Message = ""
+		markFailed(next, reason)
 		return nil
 	})
 	if err != nil {
@@ -147,16 +207,106 @@ func (a *taskActor) failSelf(reason domain.FailureReason) error {
 // commit фиксирует состояние в хранилище и только потом пишет журнал и события.
 func (a *taskActor) commit(next domain.Task) error {
 	prev := a.task
-	next.UpdatedAt = a.svc.now().UTC()
-	if next.State != prev.State || strings.TrimSpace(next.Message) == "" {
-		next.Message = BuildMessage(next)
-	}
+	next = a.prepareCommit(prev, next)
 	if err := a.svc.store.Save(next); err != nil {
 		return err
 	}
 	a.task = next
+	a.applyActiveState(prev, next)
 	a.emitTransition(prev, next)
 	return nil
+}
+
+// prepareCommit начисляет активное время, ставит UpdatedAt и пересобирает message.
+func (a *taskActor) prepareCommit(prev, next domain.Task) domain.Task {
+	now := a.svc.now().UTC()
+	next.UpdatedAt = now
+	switch {
+	case prev.State.Active() && next.State.Active():
+		if next.ActiveSince.IsZero() {
+			next.ActiveSince = now
+		}
+	case prev.State.Active():
+		if !prev.ActiveSince.IsZero() {
+			if elapsed := now.Sub(prev.ActiveSince); elapsed > 0 {
+				next.ActiveMS = prev.ActiveMS + elapsed.Milliseconds()
+			}
+		}
+		next.ActiveSince = time.Time{}
+	case next.State.Active():
+		next.ActiveSince = now
+	default:
+		next.ActiveSince = time.Time{}
+	}
+	if next.State != prev.State || strings.TrimSpace(next.Message) == "" {
+		next.Message = BuildMessage(next)
+	}
+	return next
+}
+
+func (a *taskActor) applyActiveState(prev, next domain.Task) {
+	if prev.State.Active() && !next.State.Active() {
+		a.stopActiveContext()
+	}
+	if next.State.Active() && a.activeCtx == nil {
+		a.startActiveContext()
+	}
+}
+
+func (a *taskActor) startActiveContext() {
+	if a.activeCtx != nil {
+		return
+	}
+	a.activeCtx, a.activeCancel = context.WithCancel(context.Background())
+}
+
+func (a *taskActor) stopActiveContext() {
+	if a.activeCancel != nil {
+		a.activeCancel()
+		a.activeCancel = nil
+	}
+	a.activeCtx = nil
+}
+
+func (a *taskActor) stopTimer() {
+	if a.timerStop != nil {
+		a.timerStop()
+		a.timerStop = nil
+	}
+	a.timerC = nil
+}
+
+func (a *taskActor) syncTimer() {
+	a.stopTimer()
+	if !a.task.State.Active() {
+		return
+	}
+	remaining := remainingActive(a.task, a.svc.now().UTC(), a.svc.limits.TaskTimeout)
+	if remaining < 0 {
+		remaining = 0
+	}
+	a.timerC, a.timerStop = a.svc.afterFn(remaining)
+}
+
+func (a *taskActor) timeout() error {
+	if !a.task.State.Active() {
+		return nil
+	}
+	remaining := remainingActive(a.task, a.svc.now().UTC(), a.svc.limits.TaskTimeout)
+	if remaining > 0 {
+		return nil
+	}
+	return a.failSelf(domain.FailureTimeout)
+}
+
+func remainingActive(task domain.Task, now time.Time, limit time.Duration) time.Duration {
+	elapsed := time.Duration(task.ActiveMS) * time.Millisecond
+	if !task.ActiveSince.IsZero() {
+		if current := now.Sub(task.ActiveSince); current > 0 {
+			elapsed += current
+		}
+	}
+	return limit - elapsed
 }
 
 func (a *taskActor) emitTransition(prev, next domain.Task) {
@@ -213,8 +363,55 @@ func (a *taskActor) question(interaction core.Interaction) error {
 
 func (a *taskActor) modelAnswered() error {
 	return a.call(context.Background(), func(a *taskActor) error {
-		next, err := applyTransition(a.task, domain.EventModelAnswered, func(next *domain.Task) error {
-			next.AwaitText = ""
+		return a.modelAnsweredSelf()
+	})
+}
+
+func (a *taskActor) modelAnsweredSelf() error {
+	next, err := applyTransition(a.task, domain.EventModelAnswered, func(next *domain.Task) error {
+		next.AwaitText = ""
+		next.Message = ""
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return a.commit(next)
+}
+
+func (a *taskActor) applyOpsResult(ctx context.Context, result core.SessionResult) error {
+	return a.call(ctx, func(a *taskActor) error {
+		if a.task.State.IsTerminal() {
+			return nil
+		}
+		switch {
+		case result.Status == core.StatusSucceeded:
+			return a.modelAnsweredSelf()
+		case result.Status == core.StatusFailed && result.Reason == core.StopReasonBudget:
+			return a.failSelf(budgetFailureReason(result.BudgetResource))
+		case result.Status == core.StatusFailed && result.Reason == core.StopReasonLLMError:
+			return a.failSelf(domain.FailureLLMError)
+		default:
+			// cancelled/superseded/expired: сессия больше не продолжается, задача потеряна.
+			return a.failSelf(domain.FailureSessionLost)
+		}
+	})
+}
+
+func (a *taskActor) verifyStarted(ctx context.Context) error {
+	return a.call(ctx, func(a *taskActor) error {
+		if a.task.State != domain.StateVerifying {
+			return fmt.Errorf("task %s is not verifying (state %s)", a.id, a.task.State)
+		}
+		limit := a.svc.limits.VerifyRounds
+		if limit != -1 && a.task.VerifyRound >= limit {
+			if err := a.failSelf(domain.FailureVerifyRounds); err != nil {
+				return err
+			}
+			return fmt.Errorf("verify_rounds: task already has the maximum number of verify rounds (%d)", limit)
+		}
+		next, err := applyTransition(a.task, "", func(next *domain.Task) error {
+			next.VerifyRound++
 			next.Message = ""
 			return nil
 		})
@@ -225,21 +422,77 @@ func (a *taskActor) modelAnswered() error {
 	})
 }
 
+func budgetFailureReason(resource core.BudgetResource) domain.FailureReason {
+	switch resource {
+	case core.ResourceTurns:
+		return domain.FailureBudgetTurns
+	case core.ResourceToolCalls:
+		return domain.FailureBudgetToolCalls
+	case core.ResourceCost:
+		return domain.FailureBudgetCost
+	case core.ResourceDuration:
+		return domain.FailureBudgetDuration
+	default:
+		return domain.FailureSessionLost
+	}
+}
+
+func failureReasonFromError(err error) (domain.FailureReason, bool) {
+	if exhausted, ok := errors.AsType[*core.BudgetExhausted](err); ok {
+		return budgetFailureReason(exhausted.Resource), true
+	}
+	if errors.Is(err, target.ErrHostKeyMismatch) {
+		return domain.FailureHostKeyMismatch, true
+	}
+	return "", false
+}
+
 func (a *taskActor) verdict(v domain.Verdict) (domain.Task, error) {
 	var out domain.Task
 	err := a.call(context.Background(), func(a *taskActor) error {
 		if a.task.State != domain.StateVerifying {
 			return fmt.Errorf("task %s is not verifying (state %s)", a.id, a.task.State)
 		}
+		round := a.task.VerifyRound
+		if v.Round > round {
+			round = v.Round
+		}
 		verdictCopy := v
+		verdictCopy.Round = round
 		verdictCopy.Checks = append([]domain.Check(nil), v.Checks...)
+
+		limit := a.svc.limits.VerifyRounds
+		exhausted := !v.OK && limit != -1 && round >= limit
+		if exhausted {
+			next, applyErr := applyTransition(a.task, domain.EventFail, func(next *domain.Task) error {
+				next.Verdict = &verdictCopy
+				next.VerifyRound = round
+				markFailed(next, domain.FailureVerifyRounds)
+				return nil
+			})
+			if applyErr != nil {
+				return applyErr
+			}
+			if err := a.commit(next); err != nil {
+				return err
+			}
+			a.appendJournal(journal.NewVerifyEvent(next.ID, verdictCopy))
+			a.publish(domain.TaskEvent{
+				TS: a.svc.now().UTC(), Task: next.ID, Event: domain.EventVerdict, Verdict: &verdictCopy,
+			})
+			a.appendJournal(journal.NewResultFailedEvent(next.ID, domain.FailureVerifyRounds))
+			out = cloneTask(a.task)
+			a.svc.afterTerminal(next)
+			return nil
+		}
+
 		event := domain.EventVerifyRejected
 		if v.OK {
 			event = domain.EventVerifyPassed
 		}
 		next, err := applyTransition(a.task, event, func(next *domain.Task) error {
 			next.Verdict = &verdictCopy
-			next.VerifyRound = v.Round
+			next.VerifyRound = round
 			next.Message = ""
 			if v.OK {
 				executor.ResetApproved(next)

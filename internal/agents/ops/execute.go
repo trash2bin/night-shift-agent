@@ -51,7 +51,9 @@ func (t *Toolbox) executePlanAction(
 			return nil
 		})
 	}
-	res, err := t.executor.ExecuteAction(ctx, &task, in.PlanID, in.Index)
+	execCtx, cancelExec := t.coordinator.ExecutionContext(ctx)
+	defer cancelExec()
+	res, err := t.executor.ExecuteAction(execCtx, &task, in.PlanID, in.Index)
 	if holder, held := t.executor.LockHolder(); held && holder == t.taskID {
 		status := "ok"
 		if err != nil {

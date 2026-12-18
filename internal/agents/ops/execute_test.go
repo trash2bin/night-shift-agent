@@ -265,3 +265,58 @@ func TestExecutePlanActionSaveFailureDoesNotAllowRepeatOverrun(t *testing.T) {
 		t.Fatalf("target calls = %d, want 1", got)
 	}
 }
+
+// blockingExecutor ждёт отмены контекста исполнения и сообщает о ней тесту.
+type blockingExecutor struct {
+	started  chan struct{}
+	canceled chan error
+	once     sync.Once
+}
+
+func (b *blockingExecutor) Exec(ctx context.Context, _ target.Command) (target.Result, error) {
+	b.once.Do(func() { close(b.started) })
+	<-ctx.Done()
+	err := ctx.Err()
+	select {
+	case b.canceled <- err:
+	default:
+	}
+	return target.Result{}, err
+}
+
+func TestExecutePlanActionStopsOnTaskCancel(t *testing.T) {
+	blocker := &blockingExecutor{started: make(chan struct{}), canceled: make(chan error, 1)}
+	entry := target.ScriptedEntry{Argv: []string{"touch", "/tmp/x"}, Result: target.Result{}}
+	h := newHarnessWith(t, harnessOptions{
+		entries: []target.ScriptedEntry{entry},
+		exec:    blocker,
+	})
+	task := preparePlan(t, h, `[{"kind":"command","command":{"argv":["touch","/tmp/x"]}}]`)
+	approveTask(t, h, task, false)
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.call(t, "execute_plan_action", `{"plan_id":"7-1","index":1}`)
+		done <- err
+	}()
+	select {
+	case <-blocker.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("action did not start")
+	}
+	if err := h.coord.Fail(context.Background(), domain.FailureSessionLost); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-blocker.canceled:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("execution context canceled with %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("action context was not canceled on task failure")
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("execute_plan_action did not return after cancellation")
+	}
+}

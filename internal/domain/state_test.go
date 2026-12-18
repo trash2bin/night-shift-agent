@@ -154,3 +154,20 @@ func TestRiskValid(t *testing.T) {
 		}
 	}
 }
+
+func TestActiveStates(t *testing.T) {
+	wantActive := map[State]bool{
+		StateInvestigating:    true,
+		StateAwaitingApproval: false,
+		StateAwaitingReply:    false,
+		StateExecuting:        true,
+		StateVerifying:        true,
+		StateDone:             false,
+		StateFailed:           false,
+	}
+	for _, state := range allStates {
+		if got := state.Active(); got != wantActive[state] {
+			t.Errorf("%s.Active() = %v, want %v", state, got, wantActive[state])
+		}
+	}
+}

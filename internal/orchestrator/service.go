@@ -62,6 +62,7 @@ type Options struct {
 	Limits      Limits
 	Logger      *slog.Logger
 	Now         func() time.Time
+	After       func(d time.Duration) (<-chan time.Time, func())
 	ReleaseLock func(ctx context.Context, taskID domain.TaskID) error
 }
 
@@ -74,6 +75,7 @@ type Service struct {
 	limits      Limits
 	logger      *slog.Logger
 	nowFn       func() time.Time
+	afterFn     func(d time.Duration) (<-chan time.Time, func())
 	releaseLock func(ctx context.Context, taskID domain.TaskID) error
 
 	createMu sync.Mutex
@@ -102,8 +104,8 @@ func NewService(opts Options) (*Service, error) {
 			return nil, fmt.Errorf("orchestrator: %s must be -1 or positive", item.name)
 		}
 	}
-	if opts.Limits.TaskTimeout < 0 {
-		return nil, errors.New("orchestrator: task_timeout must not be negative")
+	if opts.Limits.TaskTimeout <= 0 {
+		return nil, errors.New("orchestrator: task_timeout must be positive")
 	}
 	logger := opts.Logger
 	if logger == nil {
@@ -113,6 +115,13 @@ func NewService(opts Options) (*Service, error) {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	afterFn := opts.After
+	if afterFn == nil {
+		afterFn = func(d time.Duration) (<-chan time.Time, func()) {
+			timer := time.NewTimer(d)
+			return timer.C, func() { timer.Stop() }
+		}
+	}
 	return &Service{
 		store:       opts.Store,
 		journal:     opts.Journal,
@@ -121,6 +130,7 @@ func NewService(opts Options) (*Service, error) {
 		limits:      opts.Limits,
 		logger:      logger,
 		nowFn:       nowFn,
+		afterFn:     afterFn,
 		releaseLock: opts.ReleaseLock,
 		actors:      make(map[domain.TaskID]*taskActor),
 		hubs:        make(map[domain.TaskID]*eventHub),
@@ -147,11 +157,13 @@ func (s *Service) Create(ctx context.Context, text string) (domain.TaskID, error
 		s.createMu.Unlock()
 		return "", err
 	}
+	now := s.now().UTC()
 	task := domain.Task{
-		ID:        id,
-		Text:      trimmed,
-		State:     domain.InitialState,
-		UpdatedAt: s.now().UTC(),
+		ID:          id,
+		Text:        trimmed,
+		State:       domain.InitialState,
+		ActiveSince: now,
+		UpdatedAt:   now,
 	}
 	task.Message = BuildMessage(task)
 	if err := s.store.Save(task); err != nil {
@@ -201,7 +213,11 @@ func (s *Service) startTask(task domain.Task) {
 		if actorErr != nil {
 			return
 		}
-		if failErr := actor.Fail(context.Background(), domain.FailureSessionLost); failErr != nil {
+		reason := domain.FailureSessionLost
+		if mapped, ok := failureReasonFromError(err); ok {
+			reason = mapped
+		}
+		if failErr := actor.Fail(context.Background(), reason); failErr != nil {
 			s.logger.Warn("fail task after start failure", "task", string(task.ID), "error", failErr)
 		}
 	}
@@ -394,17 +410,17 @@ func (s *Service) Reply(ctx context.Context, id domain.TaskID, text string) erro
 			if err != nil {
 				return err
 			}
-			next.UpdatedAt = s.now().UTC()
-			next.Message = BuildMessage(next)
+			prev := a.task
+			next = a.prepareCommit(prev, next)
 			if err := s.store.Save(next); err != nil {
 				return err
 			}
 			if err := s.replyWithMapping(ctx, next, trimmed); err != nil {
-				_ = s.store.Save(a.task)
+				_ = s.store.Save(prev)
 				return err
 			}
-			prev := a.task
 			a.task = next
+			a.applyActiveState(prev, next)
 			a.emitTransition(prev, next)
 			a.appendJournal(journal.NewReplyEvent(next.ID, trimmed))
 			return nil
@@ -483,6 +499,25 @@ func (s *Service) ApplyModelAnswered(ctx context.Context, id domain.TaskID) erro
 		return err
 	}
 	return actor.modelAnswered()
+}
+
+// ApplyOpsResult применяет терминальный результат ops-сессии: успешный финальный текст
+// запускает проверку, исчерпание бюджета и ошибка провайдера переводят задачу в failed.
+func (s *Service) ApplyOpsResult(ctx context.Context, id domain.TaskID, result core.SessionResult) error {
+	actor, err := s.actor(id)
+	if err != nil {
+		return err
+	}
+	return actor.applyOpsResult(ctx, result)
+}
+
+// ApplyVerifyStarted засчитывает раунд проверки на старте verify-сессии и проверяет verify_rounds.
+func (s *Service) ApplyVerifyStarted(ctx context.Context, id domain.TaskID) error {
+	actor, err := s.actor(id)
+	if err != nil {
+		return err
+	}
+	return actor.verifyStarted(ctx)
 }
 
 // ApplyVerdict применяет вердикт проверки к задаче в состоянии verifying.

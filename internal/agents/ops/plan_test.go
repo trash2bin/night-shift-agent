@@ -194,6 +194,29 @@ func TestPlansPerTaskLimitFailsTaskWithoutPark(t *testing.T) {
 	}
 }
 
+func TestPlansPerTaskUnlimitedWithMinusOne(t *testing.T) {
+	limits := defaultLimits()
+	limits.PlansPerTask = -1
+	h := newHarnessWith(t, harnessOptions{limits: &limits, prepTask: func(task *domain.Task) {
+		task.PlansCount = 50
+	}})
+	if _, err := h.call(t, "start_plan", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.call(t, "add_actions", `{"actions":[{"kind":"command","command":{"argv":["touch","/tmp/x"]}}]}`); err != nil {
+		t.Fatal(err)
+	}
+	_, err := h.call(t, "finish_plan", `{}`)
+	if _, ok := tools.ParkOf(err); !ok {
+		t.Fatalf("finish_plan with unlimited plans = %v", err)
+	}
+	task, _ := h.repo.Get("7")
+	if task.State != domain.StateAwaitingApproval || task.PlansCount != 51 ||
+		task.Plan == nil || task.Plan.ID != "7-51" || task.Failed != "" {
+		t.Fatalf("task after unlimited finish = %+v", task)
+	}
+}
+
 func TestDraftSurvivesToolboxRestart(t *testing.T) {
 	h := newHarness(t)
 	if _, err := h.call(t, "start_plan", `{"title":"restarted"}`); err != nil {
