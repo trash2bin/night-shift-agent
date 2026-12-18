@@ -16,9 +16,11 @@ import (
 	"github.com/trash2bin/agentygo/core"
 
 	"github.com/trash2bin/night-shift-agent/internal/agents/ops"
+	"github.com/trash2bin/night-shift-agent/internal/agents/verify"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/executor"
 	"github.com/trash2bin/night-shift-agent/internal/journal"
+	"github.com/trash2bin/night-shift-agent/internal/memory"
 )
 
 // возвращается службой задач для неизвестного id.
@@ -44,6 +46,11 @@ type Starter interface {
 	StartTask(ctx context.Context, task domain.Task) error
 }
 
+// Resumer запускает новый ход ops-сессии в её существующем диалоге после отказа проверки.
+type Resumer interface {
+	ResumeOps(ctx context.Context, task domain.Task, message string) error
+}
+
 // лимиты оркестратора из конфига сервиса; -1 значит без лимита.
 type Limits struct {
 	PlansPerTask           int
@@ -59,6 +66,10 @@ type Options struct {
 	Journal     *journal.Writer
 	Agent       SessionAgent
 	Starter     Starter
+	Resumer     Resumer
+	Observer    ops.EventSink
+	Memory      memory.Memory
+	TargetHost  string
 	Limits      Limits
 	Logger      *slog.Logger
 	Now         func() time.Time
@@ -72,6 +83,10 @@ type Service struct {
 	journal     *journal.Writer
 	agent       SessionAgent
 	starter     Starter
+	resumer     Resumer
+	observer    ops.EventSink
+	memory      memory.Memory
+	targetHost  string
 	limits      Limits
 	logger      *slog.Logger
 	nowFn       func() time.Time
@@ -127,6 +142,10 @@ func NewService(opts Options) (*Service, error) {
 		journal:     opts.Journal,
 		agent:       opts.Agent,
 		starter:     opts.Starter,
+		resumer:     opts.Resumer,
+		observer:    opts.Observer,
+		memory:      opts.Memory,
+		targetHost:  opts.TargetHost,
 		limits:      opts.Limits,
 		logger:      logger,
 		nowFn:       nowFn,
@@ -535,13 +554,169 @@ func (s *Service) ApplyVerifyStarted(ctx context.Context, id domain.TaskID) erro
 }
 
 // ApplyVerdict применяет вердикт проверки к задаче в состоянии verifying.
+// Отказ проверки запускает новый ход ops в том же диалоге через Resumer.
 func (s *Service) ApplyVerdict(ctx context.Context, id domain.TaskID, verdict domain.Verdict) error {
 	actor, err := s.actor(id)
 	if err != nil {
 		return err
 	}
-	_, err = actor.verdict(verdict)
-	return err
+	task, err := actor.verdict(ctx, verdict)
+	if err != nil {
+		return err
+	}
+	if verdict.OK {
+		return nil
+	}
+	return s.resumeAfterRejection(ctx, task)
+}
+
+// ApplyVerifyFailure обрабатывает падение verify-сессии или отсутствие вердикта.
+// При llm_error/ssh_error первый раз за раунд разрешает перезапуск в том же диалоге;
+// иначе оформляет отказ проверки и запускает новый ход ops.
+func (s *Service) ApplyVerifyFailure(ctx context.Context, id domain.TaskID, reason domain.FailureReason) (bool, error) {
+	actor, err := s.actor(id)
+	if err != nil {
+		return false, err
+	}
+	task, restart, err := actor.verifyFailure(ctx, reason)
+	if err != nil {
+		return false, err
+	}
+	if restart {
+		ops.EmitVerifyRestart(s.observer, s.logger, id, string(reason))
+		return true, nil
+	}
+	return false, s.resumeAfterRejection(ctx, task)
+}
+
+// ApplyVerifyOutcome разбирает завершение verify-сессии: при вердикте применяет его,
+// иначе оформляет отказ по причине падения или отсутствия вердикта.
+func (s *Service) ApplyVerifyOutcome(
+	ctx context.Context,
+	id domain.TaskID,
+	result core.SessionResult,
+	verdict *domain.Verdict,
+) (bool, error) {
+	if verdict != nil {
+		return false, s.ApplyVerdict(ctx, id, *verdict)
+	}
+	switch {
+	case result.Status == core.StatusFailed && result.Reason == core.StopReasonBudget:
+		return s.ApplyVerifyFailure(ctx, id, budgetFailureReason(result.BudgetResource))
+	case result.Status == core.StatusFailed && result.Reason == core.StopReasonLLMError:
+		return s.ApplyVerifyFailure(ctx, id, domain.FailureLLMError)
+	default:
+		return s.ApplyVerifyFailure(ctx, id, "")
+	}
+}
+
+func (s *Service) resumeAfterRejection(ctx context.Context, task domain.Task) error {
+	if task.State != domain.StateInvestigating || task.Verdict == nil {
+		return nil
+	}
+	s.noteRejection(task)
+	if s.resumer == nil {
+		s.logger.Warn("ops resumer is not configured after verify rejection", "task", string(task.ID))
+		actor, err := s.actor(task.ID)
+		if err != nil {
+			return err
+		}
+		if failErr := actor.Fail(ctx, domain.FailureSessionLost); failErr != nil {
+			return failErr
+		}
+		return errors.New("orchestrator: ops resumer is not configured")
+	}
+	if err := s.resumer.ResumeOps(ctx, task, verify.RejectionMessage(*task.Verdict)); err != nil {
+		s.logger.Error("resume ops after verify rejection failed", "task", string(task.ID), "error", err)
+		actor, actorErr := s.actor(task.ID)
+		if actorErr != nil {
+			return errors.Join(err, actorErr)
+		}
+		if failErr := actor.Fail(ctx, domain.FailureSessionLost); failErr != nil {
+			return errors.Join(err, failErr)
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *Service) noteRejection(task domain.Task) {
+	if s.memory == nil || task.Verdict == nil {
+		return
+	}
+	text := "verify rejected: " + strings.TrimSpace(task.Verdict.Remarks)
+	failed := make([]string, 0, len(task.Verdict.Checks))
+	for _, check := range task.Verdict.Checks {
+		if !check.Pass {
+			failed = append(failed, check.Name)
+		}
+	}
+	if len(failed) > 0 {
+		text += " (failed: " + strings.Join(failed, ", ") + ")"
+	}
+	if err := s.memory.Add(memory.Note{
+		Source: memory.SourceCode, Scope: memory.ScopeServer, Host: s.targetHost,
+		Task: task.ID, Text: text,
+	}); err != nil {
+		s.logger.Warn("write verify rejection memory note failed", "task", string(task.ID), "error", err)
+	}
+}
+
+// SaveOpsSessionIDs сохраняет id ops-сессии через актор задачи.
+func (s *Service) SaveOpsSessionIDs(
+	ctx context.Context,
+	id domain.TaskID,
+	sessionID, conversationID string,
+) (domain.Task, error) {
+	return s.saveSessionIDs(ctx, id, func(task *domain.Task) {
+		task.OpsSessionID = sessionID
+		task.OpsConversationID = conversationID
+	})
+}
+
+// SaveVerifySessionIDs сохраняет id verify-сессии через актор задачи.
+func (s *Service) SaveVerifySessionIDs(
+	ctx context.Context,
+	id domain.TaskID,
+	sessionID, conversationID string,
+) (domain.Task, error) {
+	return s.saveSessionIDs(ctx, id, func(task *domain.Task) {
+		task.VerifySessionID = sessionID
+		task.VerifyConversationID = conversationID
+	})
+}
+
+func (s *Service) saveSessionIDs(
+	ctx context.Context,
+	id domain.TaskID,
+	set func(*domain.Task),
+) (domain.Task, error) {
+	if strings.TrimSpace(string(id)) == "" {
+		return domain.Task{}, errors.New("orchestrator: task id is required")
+	}
+	actor, err := s.actor(id)
+	if err != nil {
+		return domain.Task{}, err
+	}
+	var out domain.Task
+	err = actor.call(ctx, func(a *taskActor) error {
+		if a.task.State.IsTerminal() {
+			return fmt.Errorf("task_terminal: task is %s and accepts no more actions", a.task.State)
+		}
+		next, err := applyTransition(a.task, "", func(next *domain.Task) error {
+			set(next)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if err := a.commit(next); err != nil {
+			return err
+		}
+		out = cloneTask(a.task)
+		return nil
+	})
+	return out, err
 }
 
 // FailTask завершает задачу с кодом причины из закрытого списка.

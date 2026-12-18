@@ -19,6 +19,7 @@ import (
 
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/executor"
+	"github.com/trash2bin/night-shift-agent/internal/prompts"
 )
 
 type multiSessionEngine struct {
@@ -57,7 +58,7 @@ func newMultiSessionEngine(
 		Guard:         agent.NilGuard{},
 		Meter:         meter.Noop{},
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Loop:          core.LoopConfig{ExtraTurns: 2, MaxToolParallelism: 2, ToolRatePerSecond: 50, ToolRateBurst: 10, ParkingTTLMillis: 876000 * 3600 * 1000, WrapUpPrompt: "wrap up"},
+		Loop:          core.LoopConfig{ExtraTurns: 2, MaxToolParallelism: 2, ToolRatePerSecond: 50, ToolRateBurst: 10, ParkingTTLMillis: 876000 * 3600 * 1000, WrapUpPrompt: prompts.WrapUp()},
 		Options:       core.Options{DisableAskUser: true},
 	})
 	if err != nil {

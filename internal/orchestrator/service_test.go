@@ -92,6 +92,10 @@ func (f *fakeAgent) stopCalls() ([]string, []string) {
 	return append([]string(nil), f.stopIDs...), append([]string(nil), f.stopUsers...)
 }
 
+type noopResumer struct{}
+
+func (noopResumer) ResumeOps(context.Context, domain.Task, string) error { return nil }
+
 type serviceHarness struct {
 	svc         *Service
 	store       *store.TaskStore
@@ -121,6 +125,7 @@ func newServiceHarness(t *testing.T, mutate func(*Options)) *serviceHarness {
 		Store:   taskStore,
 		Journal: writer,
 		Agent:   agent,
+		Resumer: noopResumer{},
 		Limits:  limits,
 		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}

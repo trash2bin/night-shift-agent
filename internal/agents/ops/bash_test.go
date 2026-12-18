@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
 	"github.com/trash2bin/night-shift-agent/internal/target"
 )
 
@@ -236,18 +237,18 @@ func containsAll(s string, parts ...string) bool {
 
 func TestCapBytesKeepsUTF8Boundary(t *testing.T) {
 	// "привет" = 2 bytes per Cyrillic letter; limit 3 keeps one rune, limit 4 keeps two.
-	got, truncated := capBytes([]byte("привет"), 3, false)
+	got, truncated := shared.CapBytes([]byte("привет"), 3, false)
 	if !truncated || string(got) != "п" {
-		t.Fatalf("capBytes(3) = %q, %v; want %q, true", string(got), truncated, "п")
+		t.Fatalf("shared.CapBytes(3) = %q, %v; want %q, true", string(got), truncated, "п")
 	}
-	got, truncated = capBytes([]byte("привет"), 4, false)
+	got, truncated = shared.CapBytes([]byte("привет"), 4, false)
 	if !truncated || string(got) != "пр" {
-		t.Fatalf("capBytes(4) = %q, %v; want %q, true", string(got), truncated, "пр")
+		t.Fatalf("shared.CapBytes(4) = %q, %v; want %q, true", string(got), truncated, "пр")
 	}
-	if s, tr := capString("abc", 5, false); s != "abc" || tr {
+	if s, tr := shared.CapString("abc", 5, false); s != "abc" || tr {
 		t.Fatalf("capString short = %q, %v", s, tr)
 	}
-	if s, tr := capString("abcdef", 4, true); s != "abcd" || !tr {
+	if s, tr := shared.CapString("abcdef", 4, true); s != "abcd" || !tr {
 		t.Fatalf("capString long = %q, %v", s, tr)
 	}
 }

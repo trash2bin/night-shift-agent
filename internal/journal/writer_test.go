@@ -19,7 +19,7 @@ func TestWriterAppendSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer w.Close()
+	defer func() { _ = w.Close() }()
 
 	cmd := NewCommandEvent("7", ActorOps, "systemctl status nginx", 3, "ok", "/var/lib/agent/outputs/7/1.out")
 	cmd.Ts = time.Date(2026, 12, 10, 15, 0, 0, 987654321, time.FixedZone("MSK", 3*3600))

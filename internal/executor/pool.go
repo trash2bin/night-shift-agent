@@ -26,6 +26,9 @@ func ApprovePlan(task *domain.Task, resetOnNewPlan bool) error {
 			Preview:        action.Preview,
 			ExecutionsUsed: 0,
 			Repeat:         action.Repeat,
+			PlanSummary:    plan.Summary,
+			PlanRisk:       string(plan.Risk),
+			PlanHash:       plan.PlanHash,
 		})
 	}
 	task.Pool = pool
@@ -41,4 +44,5 @@ func ResetApproved(task *domain.Task) {
 	task.Pool = nil
 	task.Decision = nil
 	task.Draft = nil
+	task.Executions = nil
 }

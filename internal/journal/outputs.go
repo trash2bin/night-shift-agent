@@ -105,8 +105,8 @@ func writeAtomic(dir, path string, content []byte) error {
 	}
 	tmpName := tmp.Name()
 	cleanup := func() {
-		tmp.Close()
-		os.Remove(tmpName)
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
 	}
 	if err := tmp.Chmod(0o644); err != nil {
 		cleanup()
@@ -117,21 +117,21 @@ func writeAtomic(dir, path string, content []byte) error {
 		return fmt.Errorf("outputs file %s: %w", path, err)
 	}
 	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
+		_ = os.Remove(tmpName)
 		return fmt.Errorf("outputs file %s: %w", path, err)
 	}
 	if err := os.Rename(tmpName, path); err != nil {
-		os.Remove(tmpName)
+		_ = os.Remove(tmpName)
 		return fmt.Errorf("outputs file %s: %w", path, err)
 	}
 	return nil
 }
 
-func digestStream(b []byte) string {
+// DigestStream возвращает дайджест потока (20 строк или 2048 байт) и признак обрезки.
+func DigestStream(b []byte) (string, bool) {
 	if len(b) == 0 {
-		return ""
+		return "", false
 	}
-
 	keep := len(b)
 	truncated := false
 	lines := 0
@@ -151,7 +151,12 @@ func digestStream(b []byte) string {
 		truncated = true
 	}
 	if truncated {
-		return string(b[:keep]) + "…"
+		return string(b[:keep]) + "…", true
 	}
-	return string(b[:keep])
+	return string(b[:keep]), false
+}
+
+func digestStream(b []byte) string {
+	digest, _ := DigestStream(b)
+	return digest
 }

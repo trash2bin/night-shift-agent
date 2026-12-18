@@ -320,3 +320,52 @@ func TestExecutePlanActionStopsOnTaskCancel(t *testing.T) {
 		t.Fatal("execute_plan_action did not return after cancellation")
 	}
 }
+
+func TestExecutePlanActionStoresDigestFactInTask(t *testing.T) {
+	long := strings.Repeat("line\n", 2000)
+	entry := target.ScriptedEntry{
+		Argv:   []string{"touch", "/tmp/x"},
+		Result: target.Result{Stdout: []byte(long), Stderr: []byte("boom")},
+	}
+	h := newHarness(t, entry)
+	task := preparePlan(t, h, `[{"kind":"command","command":{"argv":["touch","/tmp/x"]},"reason":"make marker"}]`)
+	approveTask(t, h, task, false)
+	if _, err := h.call(t, "execute_plan_action", `{"plan_id":"7-1","index":1}`); err != nil {
+		t.Fatal(err)
+	}
+	task, err := h.repo.Get("7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(task.Executions) != 1 {
+		t.Fatalf("executions = %d", len(task.Executions))
+	}
+	fact := task.Executions[0]
+	if fact.PlanID != "7-1" || fact.Index != 1 || fact.Kind != domain.ActionKindCommand ||
+		fact.Command == nil || strings.Join(fact.Command.Argv, " ") != "touch /tmp/x" ||
+		fact.Reason != "make marker" || fact.Repeat != 1 ||
+		fact.ExitCode != 0 || fact.Stderr != "boom" || !fact.Truncated ||
+		fact.ExecutionsUsed != 1 || fact.ExecutionsLimit != 1 {
+		t.Fatalf("fact = %+v", fact)
+	}
+	if len(fact.Stdout) > 2100 || !strings.HasSuffix(fact.Stdout, "…") ||
+		!strings.Contains(fact.Stdout, "line\n") {
+		t.Fatalf("fact stdout digest len=%d suffix=%q", len(fact.Stdout), fact.Stdout[len(fact.Stdout)-5:])
+	}
+}
+
+func TestExecutePlanActionRefusalDoesNotAddFact(t *testing.T) {
+	entry := target.ScriptedEntry{Argv: []string{"touch", "/tmp/x"}, Result: target.Result{}}
+	h := newHarness(t, entry)
+	preparePlan(t, h, `[{"kind":"command","command":{"argv":["touch","/tmp/x"]}}]`)
+	if _, err := h.call(t, "execute_plan_action", `{"plan_id":"7-1","index":1}`); err == nil {
+		t.Fatal("unapproved action executed")
+	}
+	task, err := h.repo.Get("7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(task.Executions) != 0 {
+		t.Fatalf("executions after refusal = %+v", task.Executions)
+	}
+}

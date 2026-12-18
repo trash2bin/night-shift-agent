@@ -412,6 +412,7 @@ func (a *taskActor) verifyStarted(ctx context.Context) error {
 		}
 		next, err := applyTransition(a.task, "", func(next *domain.Task) error {
 			next.VerifyRound++
+			next.VerifyRestarted = false
 			next.Message = ""
 			return nil
 		})
@@ -447,76 +448,117 @@ func failureReasonFromError(err error) (domain.FailureReason, bool) {
 	return "", false
 }
 
-func (a *taskActor) verdict(v domain.Verdict) (domain.Task, error) {
+func (a *taskActor) verdict(ctx context.Context, v domain.Verdict) (domain.Task, error) {
 	var out domain.Task
-	err := a.call(context.Background(), func(a *taskActor) error {
-		if a.task.State != domain.StateVerifying {
-			return fmt.Errorf("task %s is not verifying (state %s)", a.id, a.task.State)
-		}
-		round := a.task.VerifyRound
-		if v.Round > round {
-			round = v.Round
-		}
-		verdictCopy := v
-		verdictCopy.Round = round
-		verdictCopy.Checks = append([]domain.Check(nil), v.Checks...)
+	err := a.call(ctx, func(a *taskActor) error {
+		var err error
+		out, err = a.verdictSelf(v)
+		return err
+	})
+	return out, err
+}
 
-		limit := a.svc.limits.VerifyRounds
-		exhausted := !v.OK && limit != -1 && round >= limit
-		if exhausted {
-			next, applyErr := applyTransition(a.task, domain.EventFail, func(next *domain.Task) error {
-				next.Verdict = &verdictCopy
-				next.VerifyRound = round
-				markFailed(next, domain.FailureVerifyRounds)
-				return nil
-			})
-			if applyErr != nil {
-				return applyErr
-			}
-			if err := a.commit(next); err != nil {
-				return err
-			}
-			a.appendJournal(journal.NewVerifyEvent(next.ID, verdictCopy))
-			a.publish(domain.TaskEvent{
-				TS: a.svc.now().UTC(), Task: next.ID, Event: domain.EventVerdict, Verdict: &verdictCopy,
-			})
-			a.appendJournal(journal.NewResultFailedEvent(next.ID, domain.FailureVerifyRounds))
-			out = cloneTask(a.task)
-			a.svc.afterTerminal(next)
-			return nil
-		}
+func (a *taskActor) verdictSelf(v domain.Verdict) (domain.Task, error) {
+	if a.task.State != domain.StateVerifying {
+		return domain.Task{}, fmt.Errorf("task %s is not verifying (state %s)", a.id, a.task.State)
+	}
+	round := max(a.task.VerifyRound, v.Round)
+	verdictCopy := v
+	verdictCopy.Round = round
+	verdictCopy.Checks = append([]domain.Check(nil), v.Checks...)
 
-		event := domain.EventVerifyRejected
-		if v.OK {
-			event = domain.EventVerifyPassed
-		}
-		next, err := applyTransition(a.task, event, func(next *domain.Task) error {
+	limit := a.svc.limits.VerifyRounds
+	if !v.OK && limit != -1 && round >= limit {
+		next, err := applyTransition(a.task, domain.EventFail, func(next *domain.Task) error {
 			next.Verdict = &verdictCopy
 			next.VerifyRound = round
-			next.Message = ""
-			if v.OK {
-				executor.ResetApproved(next)
-			}
+			markFailed(next, domain.FailureVerifyRounds)
 			return nil
 		})
 		if err != nil {
-			return err
+			return domain.Task{}, err
 		}
 		if err := a.commit(next); err != nil {
-			return err
+			return domain.Task{}, err
 		}
 		a.appendJournal(journal.NewVerifyEvent(next.ID, verdictCopy))
 		a.publish(domain.TaskEvent{
 			TS: a.svc.now().UTC(), Task: next.ID, Event: domain.EventVerdict, Verdict: &verdictCopy,
 		})
-		if v.OK {
-			a.appendJournal(journal.NewResultDoneEvent(next.ID))
-		}
-		out = cloneTask(a.task)
+		a.appendJournal(journal.NewResultFailedEvent(next.ID, domain.FailureVerifyRounds))
 		a.svc.afterTerminal(next)
+		return cloneTask(a.task), nil
+	}
+
+	event := domain.EventVerifyRejected
+	if v.OK {
+		event = domain.EventVerifyPassed
+	}
+	next, err := applyTransition(a.task, event, func(next *domain.Task) error {
+		next.Verdict = &verdictCopy
+		next.VerifyRound = round
+		next.Message = ""
+		if v.OK {
+			executor.ResetApproved(next)
+		}
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return domain.Task{}, err
+	}
+	if err := a.commit(next); err != nil {
+		return domain.Task{}, err
+	}
+	a.appendJournal(journal.NewVerifyEvent(next.ID, verdictCopy))
+	a.publish(domain.TaskEvent{
+		TS: a.svc.now().UTC(), Task: next.ID, Event: domain.EventVerdict, Verdict: &verdictCopy,
+	})
+	if v.OK {
+		a.appendJournal(journal.NewResultDoneEvent(next.ID))
+	}
+	a.svc.afterTerminal(next)
+	return cloneTask(a.task), nil
+}
+
+func (a *taskActor) verifyFailure(ctx context.Context, reason domain.FailureReason) (domain.Task, bool, error) {
+	var out domain.Task
+	var restart bool
+	err := a.call(ctx, func(a *taskActor) error {
+		if a.task.State != domain.StateVerifying {
+			return fmt.Errorf("task %s is not verifying (state %s)", a.id, a.task.State)
+		}
+		if (reason == domain.FailureLLMError || reason == domain.FailureSSHError) && !a.task.VerifyRestarted {
+			next, err := applyTransition(a.task, "", func(next *domain.Task) error {
+				next.VerifyRestarted = true
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			if err := a.commit(next); err != nil {
+				return err
+			}
+			restart = true
+			out = cloneTask(a.task)
+			return nil
+		}
+		task, err := a.verdictSelf(domain.Verdict{
+			Round: a.task.VerifyRound, OK: false, Remarks: verifyFailureRemarks(reason),
+		})
+		if err != nil {
+			return err
+		}
+		out = task
+		return nil
+	})
+	return out, restart, err
+}
+
+func verifyFailureRemarks(reason domain.FailureReason) string {
+	if reason == "" {
+		return "verdict was not submitted"
+	}
+	return "verify failed: " + string(reason)
 }
 
 func awaitText(interaction core.Interaction) string {

@@ -58,6 +58,23 @@ func (r *testRepo) Get(id domain.TaskID) (domain.Task, error) {
 	return task, nil
 }
 
+func (r *testRepo) SaveOpsSessionIDs(
+	ctx context.Context,
+	taskID domain.TaskID,
+	sessionID, conversationID string,
+) (domain.Task, error) {
+	task, err := r.Get(taskID)
+	if err != nil {
+		return domain.Task{}, err
+	}
+	task.OpsSessionID = sessionID
+	task.OpsConversationID = conversationID
+	if err := r.Save(task); err != nil {
+		return domain.Task{}, err
+	}
+	return task, nil
+}
+
 func (r *testRepo) Save(task domain.Task) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

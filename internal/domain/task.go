@@ -30,17 +30,19 @@ type Task struct {
 	Failed      FailureReason `json:"failed,omitempty"`       // код причины при состоянии failed
 	FailedFrom  State         `json:"failed_from,omitempty"`  // состояние, из которого задача ушла в failed
 
-	AwaitText   string    `json:"await_text,omitempty"`   // текст вопроса для сообщения awaiting_reply
-	PendingNote string    `json:"pending_note,omitempty"` // заметка оператора из reply в awaiting_approval
-	Replies     int       `json:"replies,omitempty"`      // число ответов человека, возобновивших сессию
-	ActiveMS    int64     `json:"active_ms,omitempty"`    // накопленное активное время задачи
-	ActiveSince time.Time `json:"active_since,omitempty"` // начало текущего активного отрезка
-	UpdatedAt   time.Time `json:"updated_at,omitempty"`   // время последнего изменения для TaskView
+	Executions  []ExecutionFact `json:"executions,omitempty"`   // факты исполнения действий для проверки
+	AwaitText   string          `json:"await_text,omitempty"`   // текст вопроса для сообщения awaiting_reply
+	PendingNote string          `json:"pending_note,omitempty"` // заметка оператора из reply в awaiting_approval
+	Replies     int             `json:"replies,omitempty"`      // число ответов человека, возобновивших сессию
+	ActiveMS    int64           `json:"active_ms,omitempty"`    // накопленное активное время задачи
+	ActiveSince time.Time       `json:"active_since,omitempty"` // начало текущего активного отрезка
+	UpdatedAt   time.Time       `json:"updated_at,omitempty"`   // время последнего изменения для TaskView
 
 	OpsSessionID         string `json:"ops_session_id,omitempty"`
 	OpsConversationID    string `json:"ops_conversation_id,omitempty"`
 	VerifySessionID      string `json:"verify_session_id,omitempty"`
 	VerifyConversationID string `json:"verify_conversation_id,omitempty"`
+	VerifyRestarted      bool   `json:"verify_restarted,omitempty"`
 }
 
 // Один открытый черновик плана задачи, переживающий рестарт. Index действиям

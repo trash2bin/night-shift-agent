@@ -2,11 +2,9 @@
 package ops
 
 import (
-	"sync"
-
-	"github.com/trash2bin/agentygo/core"
 	"github.com/trash2bin/agentygo/tools"
 
+	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
 	"github.com/trash2bin/night-shift-agent/internal/executor"
 	"github.com/trash2bin/night-shift-agent/internal/planner"
 	"github.com/trash2bin/night-shift-agent/internal/prompts"
@@ -86,64 +84,8 @@ func (t *Toolbox) Provider() (tools.ToolProvider, error) {
 	return tools.NewProvider(registry), nil
 }
 
-// дресация провайдеров тулов по сессии/диалогу для Dependencies.Tools.
-type Providers struct {
-	mu             sync.RWMutex
-	bySession      map[string]core.ToolProvider
-	byConversation map[string]core.ToolProvider
-}
+// Providers адресует провайдеры ops-тулов по id сессии и диалога.
+type Providers = shared.Providers
 
 // NewProviders создаёт пустой реестр провайдеров по адресу сессии.
-func NewProviders() *Providers {
-	return &Providers{
-		bySession:      make(map[string]core.ToolProvider),
-		byConversation: make(map[string]core.ToolProvider),
-	}
-}
-
-// Register запоминает провайдер по id сессии и id диалога.
-func (p *Providers) Register(ref core.SessionRef, provider core.ToolProvider) {
-	if provider == nil {
-		return
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if ref.SessionID != "" {
-		p.bySession[ref.SessionID] = provider
-	}
-	if ref.ConversationID != "" {
-		p.byConversation[ref.ConversationID] = provider
-	}
-}
-
-// Lookup находит провайдер по id сессии, затем по id диалога.
-func (p *Providers) Lookup(ref core.SessionRef) core.ToolProvider {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	if ref.SessionID != "" {
-		if provider := p.bySession[ref.SessionID]; provider != nil {
-			return provider
-		}
-	}
-	if ref.ConversationID != "" {
-		return p.byConversation[ref.ConversationID]
-	}
-	return nil
-}
-
-// Unregister удаляет провайдера сессии и диалога при завершении задачи.
-func (p *Providers) Unregister(ref core.SessionRef) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if ref.SessionID != "" {
-		delete(p.bySession, ref.SessionID)
-	}
-	if ref.ConversationID != "" {
-		delete(p.byConversation, ref.ConversationID)
-	}
-}
-
-// Factory подходит для agent.Dependencies.Tools: отдаёт провайдер по адресу сессии.
-func (p *Providers) Factory(ref core.SessionRef) tools.ToolProvider {
-	return p.Lookup(ref)
-}
+func NewProviders() *Providers { return shared.NewProviders() }

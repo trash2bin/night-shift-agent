@@ -11,6 +11,7 @@ import (
 	"github.com/trash2bin/agentygo/core"
 	"github.com/trash2bin/agentygo/tools"
 
+	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/planner"
 )
@@ -65,7 +66,7 @@ type DecisionPayload struct {
 }
 
 func (t *Toolbox) startPlan(ctx context.Context, _ string, in StartPlanInput) (out StartPlanOutput, err error) {
-	finish := t.startTool("start_plan", truncateRunes(in.Title, argsSummaryMaxRunes))
+	finish := t.startTool("start_plan", shared.TruncateRunes(in.Title, shared.ArgsSummaryMaxRunes))
 	defer func() { finish(err) }()
 
 	_, err = t.mutateActive(ctx, "", func(task *domain.Task) error {
@@ -103,7 +104,7 @@ func (t *Toolbox) addActions(ctx context.Context, _ string, in AddActionsInput) 
 	})
 	if err != nil {
 		if ruleErr != nil {
-			t.noteCode("gate refused plan action: " + truncateRunes(ruleErr.Error(), 300))
+			t.noteCode("gate refused plan action: " + shared.TruncateRunes(ruleErr.Error(), 300))
 		}
 		return planner.AddResult{}, err
 	}
@@ -115,7 +116,7 @@ func (t *Toolbox) failTask(ctx context.Context, reason domain.FailureReason) err
 }
 
 func (t *Toolbox) finishPlan(ctx context.Context, _ string, in FinishPlanInput) (out struct{}, err error) {
-	finish := t.startTool("finish_plan", truncateRunes(in.Summary, argsSummaryMaxRunes))
+	finish := t.startTool("finish_plan", shared.TruncateRunes(in.Summary, shared.ArgsSummaryMaxRunes))
 	defer func() { finish(err) }()
 
 	raw, err := json.Marshal(in)

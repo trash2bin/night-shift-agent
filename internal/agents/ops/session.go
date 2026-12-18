@@ -3,7 +3,6 @@ package ops
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,17 +14,17 @@ import (
 	"github.com/trash2bin/agentygo/core"
 	"github.com/trash2bin/agentygo/tools"
 
+	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/memory"
-	"github.com/trash2bin/night-shift-agent/internal/planner"
 	"github.com/trash2bin/night-shift-agent/internal/prompts"
 )
 
 const (
-	// FrontID: зарегистрированный фронт ядра для ops и verify.
-	FrontID = "agent"
-	// UserID: единственный владелец сессий ядра.
-	UserID = "duty"
+	// FrontID зарегистрированный фронт ядра для ops и verify.
+	FrontID = shared.FrontID
+	// UserID единственный владелец сессий ядра.
+	UserID = shared.UserID
 )
 
 // параметры бюджета сессии ядра из конфига сервиса.
@@ -136,28 +135,9 @@ func LoadSystemPrompt(mem memory.Memory, host string, limit int, disableAskUser 
 	return prompts.OpsSystem(notes, !disableAskUser)
 }
 
-// SaveSessionIDs сохраняет возвращённые ядром id сессии и диалога в файл задачи.
-func SaveSessionIDs(
-	repo planner.TaskRepository,
-	taskID domain.TaskID,
-	sessionID, conversationID string,
-) (domain.Task, error) {
-	if repo == nil {
-		return domain.Task{}, errors.New("ops session: task repository is required")
-	}
-	if taskID == "" || sessionID == "" || conversationID == "" {
-		return domain.Task{}, errors.New("ops session: task, session and conversation ids are required")
-	}
-	task, err := repo.Get(taskID)
-	if err != nil {
-		return domain.Task{}, fmt.Errorf("ops session: load task %s: %w", taskID, err)
-	}
-	task.OpsSessionID = sessionID
-	task.OpsConversationID = conversationID
-	if err := repo.Save(task); err != nil {
-		return domain.Task{}, fmt.Errorf("ops session: save task %s: %w", taskID, err)
-	}
-	return task, nil
+// SessionIDWriter сохраняет id ops-сессии и диалога через владельца состояния задачи.
+type SessionIDWriter interface {
+	SaveOpsSessionIDs(ctx context.Context, taskID domain.TaskID, sessionID, conversationID string) (domain.Task, error)
 }
 
 // RegisterFront регистрирует фронт agent один раз на процесс.
@@ -168,7 +148,7 @@ func RegisterFront(service agent.Agent) error {
 // параметры запуска ops-сессии задачи.
 type StartParams struct {
 	TaskID         domain.TaskID
-	Repository     planner.TaskRepository
+	Repository     SessionIDWriter
 	Providers      *Providers
 	ConversationID string
 	Text           string
@@ -200,7 +180,7 @@ func StartSession(ctx context.Context, service agent.Agent, params StartParams) 
 	}
 	ready := make(chan struct{})
 	abort := make(chan struct{})
-	request.Tools = &gatedProvider{inner: params.Tools, ready: ready, abort: abort}
+	request.Tools = shared.NewGatedProvider(params.Tools, ready, abort)
 	session, err := service.Start(ctx, request)
 	if err != nil {
 		close(abort)
@@ -210,7 +190,7 @@ func StartSession(ctx context.Context, service agent.Agent, params StartParams) 
 	if params.Providers != nil {
 		params.Providers.Register(ref, params.Tools)
 	}
-	_, saveErr := SaveSessionIDs(params.Repository, params.TaskID, session.ID, session.ConversationID)
+	_, saveErr := params.Repository.SaveOpsSessionIDs(ctx, params.TaskID, session.ID, session.ConversationID)
 	if saveErr != nil {
 		_ = service.Stop(context.Background(), session.ID, UserID)
 		if params.Providers != nil {
@@ -221,27 +201,4 @@ func StartSession(ctx context.Context, service agent.Agent, params StartParams) 
 	}
 	close(ready)
 	return session, nil
-}
-
-// gatedProvider отдаёт тулы провайдера, но не исполняет вызов до закрытия ready
-// и отказывает в исполнении при аварийном завершении старта.
-type gatedProvider struct {
-	inner tools.ToolProvider
-	ready <-chan struct{}
-	abort <-chan struct{}
-}
-
-func (g *gatedProvider) Discover(ctx context.Context, sources []string) ([]core.ToolDef, error) {
-	return g.inner.Discover(ctx, sources)
-}
-
-func (g *gatedProvider) Execute(ctx context.Context, name string, arguments json.RawMessage) (json.RawMessage, error) {
-	select {
-	case <-g.ready:
-	case <-g.abort:
-		return nil, context.Canceled
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	return g.inner.Execute(ctx, name, arguments)
 }

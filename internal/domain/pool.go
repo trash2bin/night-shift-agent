@@ -15,4 +15,7 @@ type ApprovedAction struct {
 	Preview        Preview `json:"preview"`         // предпросмотр и предусловия на момент одобрения
 	ExecutionsUsed int     `json:"executions_used"` // сколько раз действие уже исполнено, стартует с 0
 	Repeat         int     `json:"repeat"`          // предел исполнений из действия
+	PlanSummary    string  `json:"plan_summary,omitempty"`
+	PlanRisk       string  `json:"plan_risk,omitempty"`
+	PlanHash       string  `json:"plan_hash,omitempty"`
 }

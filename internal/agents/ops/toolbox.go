@@ -9,10 +9,10 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/trash2bin/agentygo/tools"
 
+	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/executor"
 	"github.com/trash2bin/night-shift-agent/internal/gate"
@@ -23,11 +23,8 @@ import (
 	"github.com/trash2bin/night-shift-agent/internal/target"
 )
 
-const (
-	// ProviderToolTimeoutMillis объявленный таймаут провайдерных тулов; больше нуля.
-	ProviderToolTimeoutMillis = 3_600_000
-	argsSummaryMaxRunes       = 200
-)
+// ProviderToolTimeoutMillis объявленный таймаут провайдерных тулов; больше нуля.
+const ProviderToolTimeoutMillis = shared.ProviderToolTimeoutMillis
 
 // гейт команд, доступный тулам только для классификации.
 type Classifier interface {
@@ -242,97 +239,12 @@ func (t *Toolbox) startTool(name, args string) func(error) {
 }
 
 func (t *Toolbox) resolveTimeout(timeoutMS *int) (time.Duration, error) {
-	if timeoutMS == nil {
-		return t.limits.CommandTimeout, nil
-	}
-	maxMS := int(t.limits.CommandTimeoutMax / time.Millisecond)
-	if *timeoutMS > maxMS {
-		return 0, fmt.Errorf("timeout_ms %d exceeds the configured maximum %d", *timeoutMS, maxMS)
-	}
-	return positiveTimeout(timeoutMS)
-}
-
-func positiveTimeout(timeoutMS *int) (time.Duration, error) {
-	if *timeoutMS <= 0 {
-		return 0, errors.New("timeout_ms must be a positive integer")
-	}
-	return time.Duration(*timeoutMS) * time.Millisecond, nil
+	return shared.ResolveTimeout(timeoutMS, t.limits.CommandTimeout, t.limits.CommandTimeoutMax)
 }
 
 func (t *Toolbox) readCommand(ctx context.Context, command string, timeout time.Duration) (target.Result, error) {
-	execCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	res, callErr := t.reader.Read(execCtx, target.ShellCommand(command))
-	res, timedOut := normalizeReadResult(res, callErr, execCtx.Err())
-	res.Stdout, res.Truncated = capBytes(res.Stdout, t.limits.ReadOutputCap, res.Truncated)
-	res.Stderr, res.Truncated = capBytes(res.Stderr, t.limits.ReadOutputCap, res.Truncated)
-	if timedOut {
-		t.logger.Info("bash command timed out",
-			"task", string(t.taskID), "command", truncateRunes(command, argsSummaryMaxRunes),
-			"timeout", timeout, "timed_out", true, "truncated", res.Truncated)
-	} else if res.Truncated {
-		t.logger.Info("bash command output truncated",
-			"task", string(t.taskID), "command", truncateRunes(command, argsSummaryMaxRunes),
-			"exit_code", res.ExitCode, "timed_out", false, "truncated", true)
-	}
-	exitCode := target.JournalExitCode(res, nil)
-	if _, recErr := t.recorder.Record(t.taskID, journal.ActorOps, command, exitCode, res.Stdout, res.Stderr); recErr != nil {
-		return res, fmt.Errorf("ops toolbox: record command: %w", recErr)
-	}
-	return res, nil
-}
-
-func normalizeReadResult(res target.Result, callErr, ctxErr error) (target.Result, bool) {
-	if res.TimedOut || target.IsTimeoutError(callErr) ||
-		(callErr != nil && errors.Is(ctxErr, context.DeadlineExceeded)) {
-		res.TimedOut = true
-		res.ExitCode = target.TimeoutExitCode
-		appendErrorStderr(&res, callErr)
-		return res, true
-	}
-	if callErr != nil {
-		res.ExitCode = target.TransportExitCode
-		appendErrorStderr(&res, callErr)
-		return res, false
-	}
-	if res.ExitCode == 0 && errors.Is(ctxErr, context.DeadlineExceeded) {
-		res.TimedOut = true
-		res.ExitCode = target.TimeoutExitCode
-		return res, true
-	}
-	return res, false
-}
-
-func appendErrorStderr(res *target.Result, err error) {
-	if err == nil {
-		return
-	}
-	if len(res.Stderr) > 0 && res.Stderr[len(res.Stderr)-1] != '\n' {
-		res.Stderr = append(res.Stderr, '\n')
-	}
-	res.Stderr = append(res.Stderr, err.Error()...)
-}
-
-func capString(s string, limit int, already bool) (string, bool) {
-	b, truncated := capBytes([]byte(s), limit, already)
-	return string(b), truncated
-}
-
-func capBytes(b []byte, limit int, already bool) ([]byte, bool) {
-	if len(b) <= limit {
-		return b, already
-	}
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(b[cut]) {
-		cut--
-	}
-	return append([]byte(nil), b[:cut]...), true
-}
-
-func truncateRunes(s string, max int) string {
-	runes := []rune(s)
-	if len(runes) <= max {
-		return s
-	}
-	return string(runes[:max])
+	return shared.ReadCommand(ctx, shared.ReadOptions{
+		TaskID: t.taskID, Actor: journal.ActorOps, Command: command, Timeout: timeout,
+		OutputCap: t.limits.ReadOutputCap, Reader: t.reader, Recorder: t.recorder, Logger: t.logger,
+	})
 }

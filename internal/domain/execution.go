@@ -1,0 +1,30 @@
+// execution.go: факт одного исполнения одобренного действия для входа проверки.
+package domain
+
+// Эхо файла действия без содержимого — для факта исполнения.
+type ExecutionFileEcho struct {
+	Path   string `json:"path"`
+	Size   int    `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+// Один результат исполнения действия плана; хранится в файле задачи, чтобы
+// verify-сессия видела факты без чтения истории ops и журнала. Stdout и Stderr
+// содержат дайджест потоков (20 строк или 2048 байт каждого).
+type ExecutionFact struct {
+	PlanID          string             `json:"plan_id"`
+	Index           int                `json:"index"` // 1-based index действия в плане
+	Kind            string             `json:"kind"`
+	Command         *CommandAction     `json:"command,omitempty"`
+	File            *ExecutionFileEcho `json:"file,omitempty"`
+	Reason          string             `json:"reason,omitempty"`
+	Repeat          int                `json:"repeat"`
+	ExitCode        int                `json:"exit_code"`
+	Stdout          string             `json:"stdout,omitempty"`
+	Stderr          string             `json:"stderr,omitempty"`
+	Truncated       bool               `json:"truncated,omitempty"`
+	TimedOut        bool               `json:"timed_out,omitempty"`
+	DurationMS      int                `json:"duration_ms"`
+	ExecutionsUsed  int                `json:"executions_used"`
+	ExecutionsLimit int                `json:"executions_limit"`
+}

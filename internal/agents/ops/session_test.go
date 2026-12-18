@@ -20,6 +20,7 @@ import (
 
 	agentfilestore "github.com/trash2bin/agentygo/store/filestore"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
+	"github.com/trash2bin/night-shift-agent/internal/prompts"
 )
 
 type engineHarness struct {
@@ -67,7 +68,7 @@ func newEngineHarness(t *testing.T, h *testHarness, responses ...corellm.Respons
 		Guard:   agent.NilGuard{},
 		Meter:   meter.Noop{},
 		Logger:  logger,
-		Loop:    core.LoopConfig{ExtraTurns: 2, MaxToolParallelism: 2, ToolRatePerSecond: 50, ToolRateBurst: 10, ParkingTTLMillis: 876000 * 3600 * 1000, WrapUpPrompt: "wrap up"},
+		Loop:    core.LoopConfig{ExtraTurns: 2, MaxToolParallelism: 2, ToolRatePerSecond: 50, ToolRateBurst: 10, ParkingTTLMillis: 876000 * 3600 * 1000, WrapUpPrompt: prompts.WrapUp()},
 		Options: core.Options{DisableAskUser: true},
 	})
 	if err != nil {

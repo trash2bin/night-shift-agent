@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
 	"github.com/trash2bin/night-shift-agent/internal/gate"
 	"github.com/trash2bin/night-shift-agent/internal/sandbox"
 )
@@ -27,7 +28,7 @@ type BashOutput struct {
 }
 
 func (t *Toolbox) bash(ctx context.Context, _ string, in BashInput) (out BashOutput, err error) {
-	finish := t.startTool("bash", truncateRunes(in.Command, argsSummaryMaxRunes))
+	finish := t.startTool("bash", shared.TruncateRunes(in.Command, shared.ArgsSummaryMaxRunes))
 	defer func() { finish(err) }()
 
 	if _, err := t.requireActive(ctx); err != nil {
@@ -41,10 +42,10 @@ func (t *Toolbox) bash(ctx context.Context, _ string, in BashInput) (out BashOut
 	switch result.Class {
 	case gate.Read:
 	case gate.Forbidden:
-		t.noteCode("gate refused command (rule " + result.Rule + "): " + truncateRunes(in.Command, 200))
+		t.noteCode("gate refused command (rule " + result.Rule + "): " + shared.TruncateRunes(in.Command, 200))
 		return BashOutput{}, fmt.Errorf("command is forbidden by rule %s", result.Rule)
 	default:
-		t.noteCode("gate required a plan for command: " + truncateRunes(in.Command, 200))
+		t.noteCode("gate required a plan for command: " + shared.TruncateRunes(in.Command, 200))
 		return BashOutput{}, errors.New("command requires a plan")
 	}
 	res, err := t.readCommand(ctx, in.Command, timeout)
@@ -80,14 +81,14 @@ func (t *Toolbox) targetRead(ctx context.Context, command string) (sandbox.ReadR
 	case gate.Read:
 	case gate.Forbidden:
 		t.logger.Warn("target_read rejected by gate", "task", string(t.taskID), "rule", result.Rule)
-		t.noteCode("gate refused target_read (rule " + result.Rule + "): " + truncateRunes(command, 200))
+		t.noteCode("gate refused target_read (rule " + result.Rule + "): " + shared.TruncateRunes(command, 200))
 		return sandbox.ReadResult{}, fmt.Errorf("command is forbidden by rule %s", result.Rule)
 	default:
 		t.logger.Warn("target_read rejected by gate", "task", string(t.taskID), "rule", result.Rule)
-		t.noteCode("gate required a plan for target_read: " + truncateRunes(command, 200))
+		t.noteCode("gate required a plan for target_read: " + shared.TruncateRunes(command, 200))
 		return sandbox.ReadResult{}, errors.New("command requires a plan")
 	}
-	t.logger.Info("target_read", "task", string(t.taskID), "command", truncateRunes(command, argsSummaryMaxRunes))
+	t.logger.Info("target_read", "task", string(t.taskID), "command", shared.TruncateRunes(command, shared.ArgsSummaryMaxRunes))
 	res, err := t.readCommand(ctx, command, t.limits.CommandTimeout)
 	if err != nil {
 		return sandbox.ReadResult{}, err

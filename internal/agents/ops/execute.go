@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/executor"
+	"github.com/trash2bin/night-shift-agent/internal/journal"
 	"github.com/trash2bin/night-shift-agent/internal/target"
 )
 
@@ -38,7 +40,7 @@ func (t *Toolbox) executePlanAction(
 	})
 	if err != nil {
 		mapped := mapExecuteError(err)
-		t.noteCode("executor failed plan " + in.PlanID + " action " + strconv.Itoa(in.Index) + ": " + truncateRunes(err.Error(), 300))
+		t.noteCode("executor failed plan " + in.PlanID + " action " + strconv.Itoa(in.Index) + ": " + shared.TruncateRunes(err.Error(), 300))
 		return executor.ExecutionResult{}, mapped
 	}
 	if holder, held := t.executor.LockHolder(); held && holder != t.taskID {
@@ -66,20 +68,36 @@ func (t *Toolbox) executePlanAction(
 	}
 	if err != nil {
 		mapped := mapExecuteError(err)
-		t.noteCode("executor failed plan " + in.PlanID + " action " + strconv.Itoa(in.Index) + ": " + truncateRunes(err.Error(), 300))
+		t.noteCode("executor failed plan " + in.PlanID + " action " + strconv.Itoa(in.Index) + ": " + shared.TruncateRunes(err.Error(), 300))
 		return executor.ExecutionResult{}, mapped
 	}
+	stdoutDigest, stdoutCut := journal.DigestStream([]byte(res.Stdout))
+	stderrDigest, stderrCut := journal.DigestStream([]byte(res.Stderr))
+	fact := domain.ExecutionFact{
+		PlanID: in.PlanID, Index: in.Index, Kind: res.Kind,
+		Command: res.Action.Command, Reason: res.Action.Reason, Repeat: res.Action.Repeat,
+		ExitCode: res.ExitCode, Stdout: stdoutDigest, Stderr: stderrDigest,
+		Truncated: res.Truncated || stdoutCut || stderrCut,
+		TimedOut:  res.TimedOut, DurationMS: res.DurationMS,
+		ExecutionsUsed: res.ExecutionsUsed, ExecutionsLimit: res.ExecutionsLimit,
+	}
+	if res.Action.File != nil {
+		fact.File = &domain.ExecutionFileEcho{
+			Path: res.Action.File.Path, Size: res.Action.File.Size, SHA256: res.Action.File.SHA256,
+		}
+	}
+	res.Stdout, res.Truncated = shared.CapString(res.Stdout, t.limits.ReadOutputCap, res.Truncated)
+	res.Stderr, res.Truncated = shared.CapString(res.Stderr, t.limits.ReadOutputCap, res.Truncated)
 	key := executionKey(in.PlanID, in.Index)
 	t.executed[key] = max(t.executed[key], res.ExecutionsUsed)
 	if _, err := t.coordinator.Mutate(ctx, "", func(cur *domain.Task) error {
 		setExecutionsUsed(cur, in.PlanID, in.Index, res.ExecutionsUsed)
+		cur.Executions = append(cur.Executions, fact)
 		cur.Message = ""
 		return nil
 	}); err != nil {
 		return executor.ExecutionResult{}, fmt.Errorf("execute_plan_action failed: %w", err)
 	}
-	res.Stdout, res.Truncated = capString(res.Stdout, t.limits.ReadOutputCap, res.Truncated)
-	res.Stderr, res.Truncated = capString(res.Stderr, t.limits.ReadOutputCap, res.Truncated)
 	if res.TimedOut || res.Truncated {
 		t.logger.Info("plan action finished",
 			"task", string(t.taskID), "plan_id", in.PlanID, "index", in.Index,

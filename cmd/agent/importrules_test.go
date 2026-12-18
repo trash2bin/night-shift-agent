@@ -105,7 +105,7 @@ func moduleOf(dir string) (string, error) {
 	if dir == "cmd/agent" {
 		return "cmd", nil
 	}
-	if dir == "internal/agents/ops" || dir == "internal/agents/verify" || dir == "internal/agents/watcher" {
+	if strings.HasPrefix(dir, "internal/agents/") {
 		return "agents/*", nil
 	}
 	if _, ok := strings.CutPrefix(dir, "internal/channel/"); ok {
@@ -176,7 +176,7 @@ func importAllowed(mod, imp string) bool {
 	case "agents/*":
 		if kind == "internal" {
 			switch name {
-			case "domain", "prompts", "llm", "gate", "planner", "executor", "target", "journal", "memory", "sandbox":
+			case "domain", "prompts", "llm", "gate", "planner", "executor", "target", "journal", "memory", "sandbox", "agents/shared":
 				return true
 			}
 			return false

@@ -41,6 +41,7 @@ func newServiceHarnessAt(
 		Store:   taskStore,
 		Journal: writer,
 		Agent:   agent,
+		Resumer: noopResumer{},
 		Limits:  Limits{PlansPerTask: 10, Replies: 20, VerifyRounds: 3, TaskTimeout: time.Hour},
 		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}

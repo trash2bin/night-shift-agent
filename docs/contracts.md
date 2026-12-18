@@ -267,6 +267,7 @@ read_ops_session      args {"query"?: string, "offset"?: int, "limit"?: int}
 submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": string,
                                                     "actual": string, "pass": bool}],
                               "remarks": string}
+                      result {"accepted": bool}
 ```
 
 Правила значений:
@@ -315,8 +316,9 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
 - `ask_user` — встроенный тул ядра, ответ по правилу одного исхода `core.Reply` (ниже).
 - `run_script`: лимит строк `script_max_lines`, лимит вывода `script_output_cap`; stateless
   (временный каталог удаляется).
-- `read_ops_session`: `limit` по умолчанию 50, максимум 200, больше — ошибка вызова; читает через
-  хранилище ядра (`store.SessionStore.LoadHistory` по `ConversationID` ops-сессии).
+- `read_ops_session`: `limit` по умолчанию 50, максимум 200, больше — ошибка вызова; текст одной
+  записи обрезается до 4096 байт с `truncated: true`; читает через хранилище ядра
+  (`store.SessionStore.LoadHistory` по `ConversationID` ops-сессии).
 - `submit_verdict`: `name` — свободный непустой текст ≤ 64 символов; `checks` может быть пустым;
   при `ok: false` нужен непустой `checks` либо непустые `remarks`; один вызов на сессию, повторный
   отклоняется.

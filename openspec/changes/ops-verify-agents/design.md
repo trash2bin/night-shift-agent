@@ -60,6 +60,7 @@ internal/planner               предпросмотр, бэкап оригин
 internal/executor              исполнение замороженного плана под одобрением
 internal/agents/ops            ops-тулы, сборка ops-сессии, внедрение работы после отказа verify
 internal/agents/verify         verify-тулы, сборка verify-сессии, разбор вердикта
+internal/agents/shared         общие примитивы ops/verify: лимиты, чтение, провайдеры старта
 internal/agents/watcher        наблюдатель — фаза 2
 internal/orchestrator          TaskService: акторы задач, автомат состояний, конвейер
 internal/channel/control       HTTP/JSON API службы задач поверх unix-сокета и TCP
@@ -86,7 +87,7 @@ TCP; логирование — сквозная зависимость с од�
 | `store` | `domain`, `agentygo/core`, `agentygo/store`, `agentygo/store/filestore` | `gate`, `target`, `agents` |
 | `planner`, `executor` | `domain`, `gate`, `target`, `journal`, `memory`, `store` | `agents`, `agentygo`, `channel` |
 | `sandbox` | `domain`, `landlock`, stdlib | `target`, `gate`, `memory`, `agents` |
-| `agents/*` | `domain`, `agentygo`, `prompts`, `llm`, `gate`, `planner`, `executor`, `target`, `journal`, `memory`, `sandbox` | `channel`, `orchestrator` |
+| `agents/*` | `domain`, `agentygo`, `prompts`, `llm`, `gate`, `planner`, `executor`, `target`, `journal`, `memory`, `sandbox`, `agents/shared` | `channel`, `orchestrator` |
 | `llm` | `agentygo`, `config`, OpenAI SDK (для конструирования `llm/openai`-клиента) | `domain`, `target`, `gate` |
 | `orchestrator` | всё, кроме `channel` и `cmd`; включая `agentygo` (`core.Reply`, `agent.State`) | `channel` |
 | `channel/*` | `domain`, `orchestrator` (только интерфейс `TaskService`), stdlib | `agents`, `gate`, `executor`, `target`, `planner`, `store`, `agentygo` |

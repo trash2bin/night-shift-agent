@@ -5,9 +5,9 @@ import (
 	"context"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
+	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
 	"github.com/trash2bin/night-shift-agent/internal/sandbox"
 	"github.com/trash2bin/night-shift-agent/internal/target"
 )
@@ -28,13 +28,13 @@ type RunScriptOutput struct {
 }
 
 func (t *Toolbox) runScript(ctx context.Context, _ string, in RunScriptInput) (out RunScriptOutput, err error) {
-	finish := t.startTool("run_script", "lines="+strconv.Itoa(scriptLineCount(in.Script)))
+	finish := t.startTool("run_script", "lines="+strconv.Itoa(shared.ScriptLineCount(in.Script)))
 	defer func() { finish(err) }()
 
 	if _, err := t.requireActive(ctx); err != nil {
 		return RunScriptOutput{}, err
 	}
-	lines := scriptLineCount(in.Script)
+	lines := shared.ScriptLineCount(in.Script)
 	if t.limits.ScriptMaxLines != -1 && lines > t.limits.ScriptMaxLines {
 		return RunScriptOutput{}, fmt.Errorf("script has %d lines, limit is %d", lines, t.limits.ScriptMaxLines)
 	}
@@ -57,8 +57,8 @@ func (t *Toolbox) runScript(ctx context.Context, _ string, in RunScriptInput) (o
 	if res.TimedOut {
 		res.ExitCode = target.TimeoutExitCode
 	}
-	stdout, truncOut := capBytes(res.Stdout, t.limits.ScriptOutputCap, res.Truncated)
-	stderr, truncErr := capBytes(res.Stderr, t.limits.ScriptOutputCap, res.Truncated)
+	stdout, truncOut := shared.CapBytes(res.Stdout, t.limits.ScriptOutputCap, res.Truncated)
+	stderr, truncErr := shared.CapBytes(res.Stderr, t.limits.ScriptOutputCap, res.Truncated)
 	out = RunScriptOutput{
 		ExitCode:  res.ExitCode,
 		Stdout:    string(stdout),
@@ -76,16 +76,5 @@ func (t *Toolbox) resolveScriptTimeout(timeoutMS *int) (time.Duration, error) {
 	if timeoutMS == nil {
 		return t.limits.CommandTimeout, nil
 	}
-	return positiveTimeout(timeoutMS)
-}
-
-func scriptLineCount(script string) int {
-	if script == "" {
-		return 0
-	}
-	count := strings.Count(script, "\n")
-	if !strings.HasSuffix(script, "\n") {
-		count++
-	}
-	return count
+	return shared.PositiveTimeout(timeoutMS)
 }
