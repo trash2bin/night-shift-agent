@@ -28,6 +28,22 @@ type TaskView struct {
 	PlansCount  int       `json:"plans_count"`
 }
 
+// StatusViewOf сворачивает проекцию задачи в элемент статуса без изменчивого времени.
+func StatusViewOf(view TaskView) StatusView {
+	status := StatusView{
+		ID:          view.ID,
+		State:       view.State,
+		Message:     view.Message,
+		VerifyRound: view.VerifyRound,
+	}
+	if view.Plan != nil {
+		status.PlanID = view.Plan.ID
+		status.PlanHash = view.Plan.PlanHash
+		status.Risk = string(view.Plan.Risk)
+	}
+	return status
+}
+
 // Итог одного раунда независимой проверки; при ok: true задача закрывается done,
 // при ok: false работа возвращается ops-сессии.
 type Verdict struct {

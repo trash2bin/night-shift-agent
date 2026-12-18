@@ -860,3 +860,27 @@ func countEvents(events []journal.Event, typ journal.EventType) int {
 }
 
 var _ = executor.WaitMessage
+
+func TestEventsOnTerminalTaskClosesImmediately(t *testing.T) {
+	ctx := context.Background()
+	h := newServiceHarness(t, nil)
+	id, err := h.svc.Create(ctx, "fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.FailTask(ctx, id, domain.FailureInterrupted); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := h.svc.Events(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case _, ok := <-ch:
+		if ok {
+			t.Fatal("terminal task event stream must be closed")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Events on terminal task did not close immediately")
+	}
+}

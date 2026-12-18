@@ -153,3 +153,16 @@ func TestHashActionsCoversContractFieldsOnly(t *testing.T) {
 		t.Fatalf("plan id = %s", PlanID("7", 2))
 	}
 }
+
+func TestStatusViewOf(t *testing.T) {
+	view := TaskView{
+		ID:          "7",
+		State:       string(StateAwaitingApproval),
+		Message:     "Plan ready: 7-1 Fix nginx",
+		UpdatedAt:   time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+		Plan:        samplePlan(),
+		VerifyRound: 2,
+	}
+	assertJSON(t, StatusViewOf(view), `{"id":"7","state":"awaiting_approval","message":"Plan ready: 7-1 Fix nginx","plan_id":"7-1","plan_hash":"hash","risk":"high","verify_round":2}`)
+	assertJSON(t, StatusViewOf(TaskView{ID: "8", State: string(StateInvestigating), Message: "Investigating: task 8 is in progress"}), `{"id":"8","state":"investigating","message":"Investigating: task 8 is in progress"}`)
+}

@@ -475,10 +475,20 @@ func (s *Service) sendReply(ctx context.Context, task domain.Task, reply core.Re
 	return err
 }
 
-// Events возвращает канал типизированных событий задачи.
+// Events возвращает канал типизированных событий задачи; для завершённой задачи он сразу закрыт.
 func (s *Service) Events(ctx context.Context, id domain.TaskID) (<-chan domain.TaskEvent, error) {
-	if _, err := s.actor(id); err != nil {
+	actor, err := s.actor(id)
+	if err != nil {
 		return nil, err
+	}
+	snapshot, err := actor.Snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if snapshot.State.IsTerminal() {
+		ch := make(chan domain.TaskEvent)
+		close(ch)
+		return ch, nil
 	}
 	return s.hubFor(id).subscribe(ctx), nil
 }
