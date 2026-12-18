@@ -2,6 +2,8 @@
 package domain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"testing"
 	"time"
@@ -122,4 +124,32 @@ func TestVerdictAndCheckJSON(t *testing.T) {
 		Actual:   "active",
 		Pass:     true,
 	}, `{"name":"nginx active","expected":"active","actual":"active","pass":true}`)
+}
+
+func TestHashActionsCoversContractFieldsOnly(t *testing.T) {
+	actions := []Action{{
+		Index:   1,
+		Kind:    ActionKindCommand,
+		Command: &CommandAction{Argv: []string{"systemctl", "restart", "nginx"}},
+		Reason:  "r",
+		Repeat:  2,
+	}}
+	got := HashActions(actions)
+	want := sha256.Sum256([]byte(`[{"index":1,"kind":"command","command":{"argv":["systemctl","restart","nginx"]},"reason":"r","repeat":2}]`))
+	if got != hex.EncodeToString(want[:]) {
+		t.Fatalf("hash = %s, want %s", got, hex.EncodeToString(want[:]))
+	}
+	withPreview := append([]Action(nil), actions...)
+	withPreview[0].Preview = Preview{
+		Diff:          "--- a/x\n+++ b/x\n",
+		Backup:        "/var/lib/agent/backups/7/1/1/original",
+		RiskTags:      []string{"service_restart"},
+		Preconditions: []Precondition{{Kind: "unit", Target: "nginx", Expected: "exists", OK: true}},
+	}
+	if HashActions(withPreview) != got {
+		t.Fatal("preview must not change plan_hash")
+	}
+	if PlanID("7", 2) != "7-2" {
+		t.Fatalf("plan id = %s", PlanID("7", 2))
+	}
 }

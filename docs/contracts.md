@@ -428,17 +428,28 @@ type Precondition struct {
 
   Уровень: `high` — есть `service_restart` или `data_write`; `medium` — есть любая запись
   (`config_write`, `file_overwrite`, `new_file`, `package_install`); иначе `low`.
+  Теги риска и предусловия `command` считаются по эффективному argv после снятия обёрток
+  (`sudo`/`env`/`nice`/`timeout`/присваивания окружения) политикой гейта; если обёртка не
+  разобрана, используется исходный argv.
 - Бэкап: `file_write` перед первой записью сохраняет оригинал в
   `<state volume>/backups/<task>/<plan_seq>/<action_index>/original` (всё 1-based; путь лежит в
   `Preview.backup`); в журнал пишется запись `command`, `actor: ops`, `content: "backup <path>"`,
   `exit_code` `0`/`1`, `output: "size=<n> sha256=<hex>"`; предпросмотр проверяет, что бэкап читается.
+- Предусловия: `unit` — `Expected: "exists"` (проверка `systemctl cat <unit>`, при отсутствии —
+  `missing`); `dir`/`file` — фактический тип из `stat -c %F` (`directory`, `regular file`) либо
+  `missing`; `content_sha256` — hex sha256 содержимого файла либо `missing`. Для `file_write`
+  планировщик ставит `dir` родительского каталога (`directory`), `file` (`missing`) для нового
+  файла или `content_sha256` для существующего.
 - Запись решения: `{"plan_id", "plan_hash", "decision", "note"}`, `decision` — `approve` или `reject`
   строчными; `actor` и `ts` живут в журнале, а не в записи решения. Решение возвращается модели
   результатом `finish_plan`.
 - `index` — 1-based в плане, в `Preview.preconditions`-проекциях, в `executed`/`execute_plan_action`
   и в карточке веба.
-- Откат: для `file_write` — `file_write` из бэкапа; для `command`, где обратная команда неоднозначна,
-  `Preview.rollback` говорит это прямо. Откат — отдельный план с новым одобрением.
+- Откат: для `file_write` — `restore <path> from backup <backup>` (существующий файл) или
+  `remove created file <path>` (новый файл); для `command`, где обратная команда неоднозначна,
+  `Preview.rollback` говорит это прямо: `no automatic rollback: command actions are not reversed;
+  propose a new plan`; для симметричных `systemctl start`/`stop` — `reverse command: <argv>`.
+  Откат — отдельный план с новым одобрением.
 - Постоянный запретный набор распространяется и на `file_write`: путь нормализуется (абсолютный,
   без `..` и обхода через симлинки) и запись в `sudoers`/`sudoers.d`, `authorized_keys`,
   `/etc/shadow`, `sshd_config` (и `sshd_config.d`) отклоняется уже на `add_actions` с именем
@@ -482,8 +493,10 @@ type Event struct {
 | `result` | `system` | компактный JSON `{"state":"done"}` или `{"state":"failed","reason":"<код>"}` |
 
 - `exit_code` присутствует тогда и только тогда, когда `type == command`: обычный код возврата,
-  таймаут читающей команды — `124`, обрыв транспорта или SSH — `255`; признак таймаута и факт обрезки
-  идут в `slog`, не в журнал. Запись `command` есть и у команды, не доехавшей до сервера.
+  таймаут читающей команды или действия — `124` (флаг `TimedOut`, ошибка `context.DeadlineExceeded`
+  или сетевой таймаут адаптера), обрыв транспорта или SSH — `255`; признак таймаута и факт обрезки
+  идут в `slog`, не в журнал. Запись `command` есть и у команды, не доехавшей до сервера, с файлом
+  вывода, как у всех команд.
 - `file_write` при исполнении журналируется как `command`: `actor: ops`, `content: "file_write <path>"`,
   `exit_code` `0` или `1`, плюс `output_file`.
 - Чтения планировщика (текущее содержимое файла, наличие юнита) — `command` с `actor: ops` до одобрения.

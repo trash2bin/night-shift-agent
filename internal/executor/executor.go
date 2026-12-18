@@ -1,0 +1,357 @@
+// executor.go: исполнение замороженного одобренного действия с проверками и эхом результата.
+package executor
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/trash2bin/night-shift-agent/internal/domain"
+	"github.com/trash2bin/night-shift-agent/internal/gate"
+	"github.com/trash2bin/night-shift-agent/internal/journal"
+	"github.com/trash2bin/night-shift-agent/internal/target"
+)
+
+// Машинные префиксы отказов исполнителя.
+var (
+	ErrNotApproved     = errors.New("plan_not_approved")
+	ErrPlanStale       = errors.New("plan_stale")
+	ErrUnknownAction   = errors.New("unknown_action")
+	ErrActionExhausted = errors.New("action_exhausted")
+)
+
+// Зависимости исполнителя; Executor недоступен тул-слою, только internal/executor и оркестратору.
+type Options struct {
+	Host           string
+	Reader         target.Reader
+	Executor       target.Executor
+	Journal        *journal.Writer
+	Outputs        *journal.Outputs
+	Lock           *ChangeLock
+	CommandTimeout time.Duration
+	Logger         *slog.Logger
+}
+
+// Исполнитель одобренных действий плана.
+type Executor struct {
+	host           string
+	reader         target.Reader
+	executor       target.Executor
+	recorder       *Recorder
+	writer         *journal.Writer
+	outputs        *journal.Outputs
+	lock           *ChangeLock
+	commandTimeout time.Duration
+	log            *slog.Logger
+}
+
+// Создаёт исполнитель и проверяет обязательные зависимости.
+func New(opts Options) (*Executor, error) {
+	if opts.Host == "" {
+		return nil, errors.New("executor: target host is required")
+	}
+	if opts.Reader == nil || opts.Executor == nil {
+		return nil, errors.New("executor: target reader and executor are required")
+	}
+	if opts.Journal == nil || opts.Outputs == nil {
+		return nil, errors.New("executor: journal writer and outputs are required")
+	}
+	if opts.Lock == nil {
+		return nil, errors.New("executor: change lock is required")
+	}
+	if opts.CommandTimeout <= 0 {
+		return nil, errors.New("executor: command timeout must be positive")
+	}
+	recorder, err := NewRecorder(opts.Journal, opts.Outputs)
+	if err != nil {
+		return nil, err
+	}
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Executor{
+		host:           opts.Host,
+		reader:         opts.Reader,
+		executor:       opts.Executor,
+		recorder:       recorder,
+		writer:         opts.Journal,
+		outputs:        opts.Outputs,
+		lock:           opts.Lock,
+		commandTimeout: opts.CommandTimeout,
+		log:            logger,
+	}, nil
+}
+
+// Эхо файла в результате: без содержимого.
+type FileEcho struct {
+	Path   string `json:"path"`
+	Size   int    `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+// Эхо исполненного действия для модели.
+type ActionEcho struct {
+	Command *domain.CommandAction `json:"command,omitempty"`
+	File    *FileEcho             `json:"file,omitempty"`
+	Reason  string                `json:"reason,omitempty"`
+	Repeat  int                   `json:"repeat"`
+}
+
+// Результат execute_plan_action по контракту.
+type ExecutionResult struct {
+	PlanID          string     `json:"plan_id"`
+	Index           int        `json:"index"`
+	Kind            string     `json:"kind"`
+	Action          ActionEcho `json:"action"`
+	ExitCode        int        `json:"exit_code"`
+	Stdout          string     `json:"stdout"`
+	Stderr          string     `json:"stderr"`
+	Truncated       bool       `json:"truncated"`
+	TimedOut        bool       `json:"timed_out"`
+	DurationMS      int        `json:"duration_ms"`
+	ExecutionsUsed  int        `json:"executions_used"`
+	ExecutionsLimit int        `json:"executions_limit"`
+}
+
+// Исполняет одно действие одобренного плана по (plan_id, index): проверяет одобрение,
+// хэш, пул и счётчик, берёт замок окна изменения, проверяет предусловия и пишет журнал.
+func (e *Executor) ExecuteAction(ctx context.Context, task *domain.Task, planID string, index int) (ExecutionResult, error) {
+	if task == nil {
+		return ExecutionResult{}, errors.New("executor: task is required")
+	}
+	if task.Plan == nil || task.Plan.ID != planID {
+		return ExecutionResult{}, fmt.Errorf("%w: plan %q is not the task's current plan", ErrNotApproved, planID)
+	}
+	plan := task.Plan
+	if task.Decision == nil || task.Decision.Decision != domain.DecisionApprove || task.Decision.PlanID != planID {
+		return ExecutionResult{}, fmt.Errorf("%w: no approve decision for plan %q", ErrNotApproved, planID)
+	}
+	if task.Decision.PlanHash != plan.PlanHash || domain.HashActions(plan.Actions) != plan.PlanHash {
+		return ExecutionResult{}, fmt.Errorf("%w: plan %q hash changed since approval", ErrPlanStale, planID)
+	}
+	poolIdx := -1
+	for i := range task.Pool {
+		if task.Pool[i].PlanID == planID && task.Pool[i].Index == index {
+			poolIdx = i
+			break
+		}
+	}
+	if poolIdx == -1 {
+		return ExecutionResult{}, fmt.Errorf("%w: action (%s, %d) is not in the approved pool", ErrUnknownAction, planID, index)
+	}
+	entry := &task.Pool[poolIdx]
+	if entry.ExecutionsUsed >= entry.Repeat {
+		return ExecutionResult{}, fmt.Errorf("%w: action (%s, %d) executed %d of %d times",
+			ErrActionExhausted, planID, index, entry.ExecutionsUsed, entry.Repeat)
+	}
+	// Замок берётся до проверки предусловий: иначе вторая задача проверила бы состояние
+	// до окна изменения первой и исполнила устаревший план после освобождения замка.
+	if err := e.lock.Acquire(ctx, e.host, task.ID); err != nil {
+		return ExecutionResult{}, fmt.Errorf("executor: acquire change lock: %w", err)
+	}
+	if len(entry.Preview.Preconditions) > 0 {
+		jreader := &JournaledReader{Reader: e.reader, Recorder: e.recorder, Task: task.ID, Actor: journal.ActorOps}
+		checked, err := target.EvaluatePreconditions(ctx, jreader, entry.Preview.Preconditions)
+		if err != nil {
+			return ExecutionResult{}, fmt.Errorf("executor: check preconditions: %w", err)
+		}
+		for _, pre := range checked {
+			if !pre.OK {
+				return ExecutionResult{}, fmt.Errorf("%w: precondition %s %s is no longer ok (expected %q)",
+					ErrPlanStale, pre.Kind, pre.Target, pre.Expected)
+			}
+		}
+	}
+
+	action := entry.Action
+	start := time.Now()
+	res, exitCode, execErr := e.execute(ctx, task.ID, action)
+	duration := time.Since(start)
+	if execErr != nil {
+		return ExecutionResult{}, execErr
+	}
+
+	entry.ExecutionsUsed++
+	echo, err := actionEcho(action)
+	if err != nil {
+		return ExecutionResult{}, err
+	}
+	return ExecutionResult{
+		PlanID:          planID,
+		Index:           index,
+		Kind:            action.Kind,
+		Action:          echo,
+		ExitCode:        exitCode,
+		Stdout:          string(res.Stdout),
+		Stderr:          string(res.Stderr),
+		Truncated:       res.Truncated,
+		TimedOut:        res.TimedOut,
+		DurationMS:      int(duration.Milliseconds()),
+		ExecutionsUsed:  entry.ExecutionsUsed,
+		ExecutionsLimit: entry.Repeat,
+	}, nil
+}
+
+// Отпускает замок окна изменения после проверки или завершения задачи.
+func (e *Executor) ReleaseLock(taskID domain.TaskID) error {
+	err := e.lock.Release(e.host, taskID)
+	if err != nil {
+		return fmt.Errorf("executor: release change lock: %w", err)
+	}
+	return nil
+}
+
+func (e *Executor) execute(ctx context.Context, taskID domain.TaskID, action domain.Action) (target.Result, int, error) {
+	switch action.Kind {
+	case domain.ActionKindCommand:
+		return e.executeCommand(ctx, taskID, action)
+	case domain.ActionKindFileWrite:
+		return e.executeFileWrite(ctx, taskID, action)
+	default:
+		return target.Result{}, 0, fmt.Errorf("executor: unknown action kind %q", action.Kind)
+	}
+}
+
+func (e *Executor) executeCommand(
+	ctx context.Context,
+	taskID domain.TaskID,
+	action domain.Action,
+) (target.Result, int, error) {
+	execCtx, cancel := context.WithTimeout(ctx, e.commandTimeout)
+	defer cancel()
+	journaled := &JournaledExecutor{Executor: e.executor, Recorder: e.recorder, Task: taskID, Actor: journal.ActorOps}
+	cmd := target.Command{Argv: action.Command.Argv, Stdin: []byte(action.Command.Stdin)}
+	res, err := journaled.Exec(execCtx, cmd)
+	switch {
+	case res.TimedOut:
+		res.ExitCode = target.TimeoutExitCode
+	case err != nil && target.IsTimeoutError(err):
+		res.TimedOut = true
+		res.ExitCode = target.TimeoutExitCode
+		appendStderr(&res, err)
+	case err != nil:
+		res.ExitCode = target.TransportExitCode
+		appendStderr(&res, err)
+	}
+	return res, res.ExitCode, nil
+}
+
+func (e *Executor) executeFileWrite(
+	ctx context.Context,
+	taskID domain.TaskID,
+	action domain.Action,
+) (target.Result, int, error) {
+	execCtx, cancel := context.WithTimeout(ctx, e.commandTimeout)
+	defer cancel()
+	filePath := action.File.Path
+	jreader := &JournaledReader{Reader: e.reader, Recorder: e.recorder, Task: taskID, Actor: journal.ActorOps}
+	resolveRes, resolveErr := jreader.Read(execCtx, target.Command{Argv: []string{"readlink", "-f", "--", filePath}})
+	if resolveErr != nil {
+		res := failureResult(resolveErr)
+		if err := e.recordFileWrite(taskID, filePath, 1, res); err != nil {
+			return target.Result{}, 0, err
+		}
+		return res, 1, nil
+	}
+	if resolveRes.ExitCode != 0 || len(resolveRes.Stdout) == 0 {
+		res := target.Result{ExitCode: 1, TimedOut: resolveRes.TimedOut}
+		res.Stderr = append(res.Stderr, resolveRes.Stderr...)
+		if len(res.Stderr) == 0 {
+			res.Stderr = []byte(fmt.Sprintf("cannot resolve path %s", filePath))
+		}
+		if err := e.recordFileWrite(taskID, filePath, 1, res); err != nil {
+			return target.Result{}, 0, err
+		}
+		return res, 1, nil
+	}
+	resolved := string(resolveRes.Stdout)
+	if len(resolved) > 0 && resolved[len(resolved)-1] == '\n' {
+		resolved = resolved[:len(resolved)-1]
+	}
+	if gateRes := gate.ClassifyFileWritePath(resolved); gateRes.Class != gate.Mutate {
+		return target.Result{}, 0, fmt.Errorf("%w: file_write path %s resolves to %s denied by rule %s",
+			ErrPlanStale, filePath, resolved, gateRes.Rule)
+	}
+
+	writeCmd := target.Command{
+		Argv:  []string{"/bin/bash", "-c", `cat > "$1"`, "_", resolved},
+		Stdin: []byte(action.File.Content),
+	}
+	res, err := e.executor.Exec(execCtx, writeCmd)
+	if res.TimedOut {
+		res.ExitCode = 1
+	}
+	if err != nil {
+		res.ExitCode = 1
+		appendStderr(&res, err)
+	}
+	exitCode := 0
+	if res.ExitCode != 0 || res.TimedOut || err != nil {
+		exitCode = 1
+		res.ExitCode = 1
+	}
+	if recErr := e.recordFileWrite(taskID, filePath, exitCode, res); recErr != nil {
+		return target.Result{}, 0, recErr
+	}
+	return res, exitCode, nil
+}
+
+func (e *Executor) recordFileWrite(taskID domain.TaskID, filePath string, exitCode int, res target.Result) error {
+	saved, err := e.outputs.Save(taskID, res.Stdout, res.Stderr)
+	if err != nil {
+		return err
+	}
+	ev := journal.NewFileWriteEvent(taskID, filePath, exitCode, saved.Path)
+	if err := e.writer.Append(ev); err != nil {
+		return fmt.Errorf("executor: journal file_write: %w", err)
+	}
+	return nil
+}
+
+func failureResult(err error) target.Result {
+	res := target.Result{ExitCode: 1}
+	appendStderr(&res, err)
+	return res
+}
+
+func appendStderr(res *target.Result, err error) {
+	if err == nil {
+		return
+	}
+	if len(res.Stderr) > 0 && res.Stderr[len(res.Stderr)-1] != '\n' {
+		res.Stderr = append(res.Stderr, '\n')
+	}
+	res.Stderr = append(res.Stderr, err.Error()...)
+}
+
+func actionEcho(action domain.Action) (ActionEcho, error) {
+	echo := ActionEcho{Reason: action.Reason, Repeat: action.Repeat}
+	switch action.Kind {
+	case domain.ActionKindCommand:
+		if action.Command == nil {
+			return ActionEcho{}, errors.New("executor: command action is missing command")
+		}
+		echo.Command = &domain.CommandAction{
+			Argv:  append([]string(nil), action.Command.Argv...),
+			Stdin: action.Command.Stdin,
+		}
+	case domain.ActionKindFileWrite:
+		if action.File == nil {
+			return ActionEcho{}, errors.New("executor: file_write action is missing file")
+		}
+		sum := sha256.Sum256([]byte(action.File.Content))
+		echo.File = &FileEcho{
+			Path:   action.File.Path,
+			Size:   len(action.File.Content),
+			SHA256: hex.EncodeToString(sum[:]),
+		}
+	default:
+		return ActionEcho{}, fmt.Errorf("executor: unknown action kind %q", action.Kind)
+	}
+	return echo, nil
+}

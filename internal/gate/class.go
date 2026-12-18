@@ -53,3 +53,8 @@ func (e *Engine) classifyCommand(command string, ctx callContext) Result {
 	}
 	return w.result
 }
+
+// ClassifyEffectiveArgv снимает обёртки встроенным движком (для планировщика и тестов).
+func ClassifyEffectiveArgv(argv []string) ([]string, bool) {
+	return defaultEngine.EffectiveArgv(argv)
+}

@@ -472,3 +472,83 @@ func (e *Engine) classifyBusybox(rest []arg, ctx callContext) Result {
 	}
 	return e.classifyArgs(rest, ctx)
 }
+
+// EffectiveArgv снимает ведущие обёртки и присваивания окружения по текущей политике и
+// возвращает эффективный argv для планировщика (теги риска, предусловия). Второе значение
+// false, если обёртка разобрана не до конца: вызывающий остаётся на исходном argv.
+func (e *Engine) EffectiveArgv(argv []string) ([]string, bool) {
+	args := make([]arg, len(argv))
+	for i, value := range argv {
+		args[i] = arg{static: true, value: value}
+	}
+	stripped, ok := e.stripWrappers(args, 0)
+	if !ok {
+		return nil, false
+	}
+	out := make([]string, len(stripped))
+	for i, item := range stripped {
+		out[i] = item.value
+	}
+	return out, true
+}
+
+func (e *Engine) stripWrappers(args []arg, depth int) ([]arg, bool) {
+	wrappers := &e.policy.Wrappers
+	if depth > wrappers.MaxDepth || len(args) == 0 {
+		return nil, false
+	}
+	if !args[0].static || args[0].value == "" {
+		return nil, false
+	}
+	var spec *OptionPolicy
+	skipDuration := false
+	switch path.Base(args[0].value) {
+	case wrappers.Sudo.Command:
+		spec = &wrappers.Sudo
+	case wrappers.Env.Command:
+		spec = &wrappers.Env
+	case wrappers.Nice.Command:
+		spec = &wrappers.Nice
+	case wrappers.Timeout.Command:
+		spec = &wrappers.Timeout
+		skipDuration = true
+	case wrappers.Command.Command:
+		spec = &wrappers.Command
+	case wrappers.Exec.Command:
+		spec = &wrappers.Exec
+	case wrappers.Builtin.Command:
+		spec = &wrappers.Builtin
+	case wrappers.Busybox.Command:
+		spec = &wrappers.Busybox
+	default:
+		return args, true
+	}
+	index, _, errKind := scanOptions(args[1:], *spec)
+	if errKind != "" {
+		return nil, false
+	}
+	rest := args[1+index:]
+	if skipDuration {
+		if len(rest) == 0 || !rest[0].static || rest[0].value == "" {
+			return nil, false
+		}
+		rest = rest[1:]
+	}
+	for len(rest) > 0 {
+		if !rest[0].static {
+			return nil, false
+		}
+		name, ok := assignmentToken(rest[0].value)
+		if !ok {
+			break
+		}
+		if e.isUnsafeEnvVar(name) {
+			return nil, false
+		}
+		rest = rest[1:]
+	}
+	if len(rest) == 0 {
+		return nil, false
+	}
+	return e.stripWrappers(rest, depth+1)
+}

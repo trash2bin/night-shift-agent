@@ -101,6 +101,24 @@ func (r *Reloader) Classify(command string) Result {
 	return engine.Classify(command)
 }
 
+// ClassifyFileWritePath проверяет путь file_write текущим движком с горячей перезагрузкой.
+func (r *Reloader) ClassifyFileWritePath(raw string) Result {
+	r.mu.Lock()
+	r.reloadIfChangedLocked()
+	engine := r.engine
+	r.mu.Unlock()
+	return engine.ClassifyFileWritePath(raw)
+}
+
+// EffectiveArgv снимает обёртки текущим движком с горячей перезагрузкой.
+func (r *Reloader) EffectiveArgv(argv []string) ([]string, bool) {
+	r.mu.Lock()
+	r.reloadIfChangedLocked()
+	engine := r.engine
+	r.mu.Unlock()
+	return engine.EffectiveArgv(argv)
+}
+
 // Engine возвращает текущий неизменяемый снимок движка.
 func (r *Reloader) Engine() *Engine {
 	r.mu.Lock()
