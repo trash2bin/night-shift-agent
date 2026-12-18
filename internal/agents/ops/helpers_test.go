@@ -1,0 +1,309 @@
+// helpers_test.go: тестовая обвязка ops-тулов: журнал, задачи, память, planner, executor, sandbox.
+package ops
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/trash2bin/agentygo/tools"
+
+	"github.com/trash2bin/night-shift-agent/internal/domain"
+	"github.com/trash2bin/night-shift-agent/internal/executor"
+	"github.com/trash2bin/night-shift-agent/internal/gate"
+	"github.com/trash2bin/night-shift-agent/internal/journal"
+	"github.com/trash2bin/night-shift-agent/internal/memory"
+	"github.com/trash2bin/night-shift-agent/internal/planner"
+	"github.com/trash2bin/night-shift-agent/internal/sandbox"
+	"github.com/trash2bin/night-shift-agent/internal/target"
+)
+
+// testRepo — файловый репозиторий задач для тестов без импорта internal/store.
+type testRepo struct {
+	mu  sync.Mutex
+	dir string
+}
+
+func newTestRepo(t *testing.T, dir string) *testRepo {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return &testRepo{dir: dir}
+}
+
+func (r *testRepo) path(id domain.TaskID) string {
+	return filepath.Join(r.dir, string(id)+".json")
+}
+
+func (r *testRepo) Get(id domain.TaskID) (domain.Task, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	data, err := os.ReadFile(r.path(id))
+	if err != nil {
+		return domain.Task{}, err
+	}
+	var task domain.Task
+	if err := json.Unmarshal(data, &task); err != nil {
+		return domain.Task{}, err
+	}
+	return task, nil
+}
+
+func (r *testRepo) Save(task domain.Task) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	data, err := json.MarshalIndent(task, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(r.path(task.ID), data, 0o644)
+}
+
+type defaultClassifier struct{}
+
+func (defaultClassifier) Classify(command string) gate.Result { return gate.Classify(command) }
+func (defaultClassifier) ClassifyFileWritePath(raw string) gate.Result {
+	return gate.ClassifyFileWritePath(raw)
+}
+func (defaultClassifier) EffectiveArgv(argv []string) ([]string, bool) {
+	return gate.ClassifyEffectiveArgv(argv)
+}
+
+type fakeSandbox struct {
+	mu     sync.Mutex
+	reqs   []sandbox.Request
+	run    func(context.Context, sandbox.Request) (sandbox.Result, error)
+	result sandbox.Result
+	err    error
+}
+
+func (f *fakeSandbox) Run(ctx context.Context, req sandbox.Request) (sandbox.Result, error) {
+	f.mu.Lock()
+	f.reqs = append(f.reqs, req)
+	run := f.run
+	f.mu.Unlock()
+	if run != nil {
+		return run(ctx, req)
+	}
+	return f.result, f.err
+}
+
+func (f *fakeSandbox) requests() []sandbox.Request {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]sandbox.Request(nil), f.reqs...)
+}
+
+type eventCapture struct {
+	mu     sync.Mutex
+	events []Event
+}
+
+func (c *eventCapture) Emit(ev Event) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.events = append(c.events, ev)
+}
+
+func (c *eventCapture) snapshot() []Event {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]Event(nil), c.events...)
+}
+
+type testHarness struct {
+	dir         string
+	repo        *testRepo
+	journalPath string
+	outputs     *journal.Outputs
+	writer      *journal.Writer
+	scripted    *target.Scripted
+	executor    *executor.Executor
+	lock        *executor.ChangeLock
+	mem         *memory.Store
+	sandbox     *fakeSandbox
+	toolbox     *Toolbox
+	events      *eventCapture
+	logBuf      *bytes.Buffer
+}
+
+type harnessOptions struct {
+	taskID   domain.TaskID
+	limits   *Limits
+	entries  []target.ScriptedEntry
+	memory   *memory.Store
+	observer EventSink
+	prepTask func(*domain.Task)
+}
+
+func defaultLimits() Limits {
+	return Limits{
+		PlansPerTask:        10,
+		PlanMaxActions:      20,
+		PlanAddBatchMax:     20,
+		PlanAddCallsMax:     10,
+		PlanActionRepeatMax: 5,
+		ScriptMaxLines:      120,
+		ReadOutputCap:       262144,
+		ScriptOutputCap:     262144,
+		CommandTimeout:      30 * time.Second,
+		CommandTimeoutMax:   300 * time.Second,
+	}
+}
+
+func newHarnessWith(t *testing.T, opts harnessOptions) *testHarness {
+	t.Helper()
+	dir := t.TempDir()
+	logBuf := &bytes.Buffer{}
+	logger := slog.New(slog.NewTextHandler(logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	repo := newTestRepo(t, filepath.Join(dir, "tasks"))
+	taskID := opts.taskID
+	if taskID == "" {
+		taskID = "7"
+	}
+	task := domain.Task{
+		ID:      taskID,
+		Text:    "restart nginx",
+		State:   domain.StateInvestigating,
+		Message: "Investigating: task " + string(taskID) + " is in progress",
+	}
+	if opts.prepTask != nil {
+		opts.prepTask(&task)
+	}
+	if err := repo.Save(task); err != nil {
+		t.Fatal(err)
+	}
+	journalPath := filepath.Join(dir, "journal.jsonl")
+	writer, err := journal.Open(journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = writer.Close() })
+	outputs, err := journal.NewOutputs(filepath.Join(dir, "outputs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem := opts.memory
+	if mem == nil {
+		mem, err = memory.NewStore(filepath.Join(dir, "memory"), 4096, logger)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	scripted := target.NewScripted(opts.entries)
+	limits := defaultLimits()
+	if opts.limits != nil {
+		limits = *opts.limits
+	}
+	classifier := defaultClassifier{}
+	plannerInst, err := planner.New(planner.Options{
+		Limits: planner.Limits{
+			MaxActions:   limits.PlanMaxActions,
+			AddBatchMax:  limits.PlanAddBatchMax,
+			AddCallsMax:  limits.PlanAddCallsMax,
+			ActionRepeat: limits.PlanActionRepeatMax,
+		},
+		Classifier:  classifier,
+		Reader:      scripted,
+		Journal:     writer,
+		Outputs:     outputs,
+		BackupsRoot: filepath.Join(dir, "backups"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := executor.NewChangeLock()
+	exec, err := executor.New(executor.Options{
+		Host:           "target",
+		Reader:         scripted,
+		Executor:       scripted,
+		Journal:        writer,
+		Outputs:        outputs,
+		Lock:           lock,
+		CommandTimeout: limits.CommandTimeoutMax,
+		Logger:         logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := &eventCapture{}
+	observer := opts.observer
+	if observer == nil {
+		observer = SinkFunc(events.Emit)
+	}
+	sb := &fakeSandbox{}
+	toolbox, err := NewToolbox(Options{
+		TaskID:     taskID,
+		Host:       "target",
+		Planner:    plannerInst,
+		Executor:   exec,
+		Repository: repo,
+		Classifier: classifier,
+		Reader:     scripted,
+		Journal:    writer,
+		Outputs:    outputs,
+		Memory:     mem,
+		Sandbox:    sb,
+		Limits:     limits,
+		Logger:     logger,
+		Observer:   observer,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testHarness{
+		dir: dir, repo: repo, journalPath: journalPath, outputs: outputs, writer: writer,
+		scripted: scripted, executor: exec, lock: lock, mem: mem, sandbox: sb,
+		toolbox: toolbox, events: events, logBuf: logBuf,
+	}
+}
+
+func newHarness(t *testing.T, entries ...target.ScriptedEntry) *testHarness {
+	t.Helper()
+	return newHarnessWith(t, harnessOptions{entries: entries})
+}
+
+func shellEntry(command string, result target.Result) target.ScriptedEntry {
+	return target.ScriptedEntry{Argv: target.ShellCommand(command).Argv, Result: result}
+}
+
+func (h *testHarness) journalEvents(t *testing.T) []journal.Event {
+	t.Helper()
+	events, err := journal.Read(h.journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return events
+}
+
+func (h *testHarness) countEvents(t *testing.T, typ journal.EventType) int {
+	t.Helper()
+	n := 0
+	for _, ev := range h.journalEvents(t) {
+		if ev.Type == typ {
+			n++
+		}
+	}
+	return n
+}
+
+func (h *testHarness) provider(t *testing.T) tools.ToolProvider {
+	t.Helper()
+	provider, err := h.toolbox.Provider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return provider
+}
+
+func (h *testHarness) call(t *testing.T, name, args string) (json.RawMessage, error) {
+	t.Helper()
+	return h.provider(t).Execute(context.Background(), name, json.RawMessage(args))
+}

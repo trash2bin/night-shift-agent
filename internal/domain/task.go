@@ -26,6 +26,11 @@ type Task struct {
 	Verdict     *Verdict      `json:"verdict,omitempty"`      // последний вердикт проверки
 	VerifyRound int           `json:"verify_round,omitempty"` // номер последнего раунда проверки
 	Failed      FailureReason `json:"failed,omitempty"`       // код причины при состоянии failed
+
+	OpsSessionID         string `json:"ops_session_id,omitempty"`
+	OpsConversationID    string `json:"ops_conversation_id,omitempty"`
+	VerifySessionID      string `json:"verify_session_id,omitempty"`
+	VerifyConversationID string `json:"verify_conversation_id,omitempty"`
 }
 
 // Один открытый черновик плана задачи, переживающий рестарт. Index действиям

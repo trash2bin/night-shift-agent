@@ -8,7 +8,8 @@
   `agent`, состояния задачи, журнал `/var/log/agent/journal.jsonl` на volume `agent_journal`,
   `DEEPSEEK_API_KEY`/`TARGET_SSH_*`, сервис `agent` в сети `target_net`, учебный сервер под профилем
   `lab` под именем `target`); контракты проекта — `AGENTS.md` (инварианты держатся кодом, агенты не
-  знают раскладки сервера, литерал текста для модели в коде — ошибка); стек — `docs/stack.md`.
+  знают раскладки сервера, длинные и редактируемые тексты для модели — только в `*.tmpl`, короткие
+  однострочные отказы — можно литералами); стек — `docs/stack.md`.
 - Ядро `v0.1.9`: парковка через `tools.Park`/`ParkOf` (`Control`, `Interaction`, `Reply.Payload`),
   опции на сессию (`StartRequest.Options` со снимком в `SessionState.Options`), `core-contract-fixes`
   (один исход `Reply` и `ErrInvalidReply`, лимит турнов как исход, типизированные
@@ -65,7 +66,7 @@ internal/channel/control       HTTP/JSON API службы задач повер�
 internal/channel/cli           клиент контрактного CLI
 internal/channel/web           веб-интерфейс (статика + обработчики того же API)
 internal/memory                заметки между задачами и пиннинг ключа хоста
-internal/prompts               тексты для модели в *.tmpl (embed), функции доступа
+internal/prompts               длинные и редактируемые тексты для модели в *.tmpl (embed), функции доступа
 internal/llm                   провайдер DeepSeek через llm/openai ядра
 internal/sandbox               launcher Landlock (--sandbox-child) и мост fd 3
 ```
@@ -86,7 +87,7 @@ TCP; логирование — сквозная зависимость с од�
 | `planner`, `executor` | `domain`, `gate`, `target`, `journal`, `memory`, `store` | `agents`, `agentygo`, `channel` |
 | `sandbox` | `domain`, `landlock`, stdlib | `target`, `gate`, `memory`, `agents` |
 | `agents/*` | `domain`, `agentygo`, `prompts`, `llm`, `gate`, `planner`, `executor`, `target`, `journal`, `memory`, `sandbox` | `channel`, `orchestrator` |
-| `llm` | `agentygo`, `config` | `domain`, `target`, `gate` |
+| `llm` | `agentygo`, `config`, OpenAI SDK (для конструирования `llm/openai`-клиента) | `domain`, `target`, `gate` |
 | `orchestrator` | всё, кроме `channel` и `cmd`; включая `agentygo` (`core.Reply`, `agent.State`) | `channel` |
 | `channel/*` | `domain`, `orchestrator` (только интерфейс `TaskService`), stdlib | `agents`, `gate`, `executor`, `target`, `planner`, `store`, `agentygo` |
 | `cmd/agent` | всё | — |

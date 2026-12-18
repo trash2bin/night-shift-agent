@@ -186,7 +186,9 @@ func importAllowed(mod, imp string) bool {
 		if kind == "internal" {
 			return name == "config"
 		}
-		return kind == "external" && strings.HasPrefix(imp, "github.com/trash2bin/agentygo")
+		// llm/openai ядра принимает *sdk.Client, поэтому адаптер конструирует его сам.
+		return kind == "external" && (strings.HasPrefix(imp, "github.com/trash2bin/agentygo") ||
+			imp == "github.com/openai/openai-go/v3" || strings.HasPrefix(imp, "github.com/openai/openai-go/v3/"))
 	case "orchestrator":
 		if kind == "module" {
 			return false

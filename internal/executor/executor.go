@@ -151,9 +151,14 @@ func (e *Executor) ExecuteAction(ctx context.Context, task *domain.Task, planID 
 	}
 	// Замок берётся до проверки предусловий: иначе вторая задача проверила бы состояние
 	// до окна изменения первой и исполнила устаревший план после освобождения замка.
+	if holder, held := e.lock.Holder(e.host); held && holder != task.ID {
+		e.log.Info("change lock wait", "task", task.ID, "host", e.host, "holder", holder)
+	}
 	if err := e.lock.Acquire(ctx, e.host, task.ID); err != nil {
+		e.log.Warn("change lock acquire failed", "task", task.ID, "host", e.host, "error", err)
 		return ExecutionResult{}, fmt.Errorf("executor: acquire change lock: %w", err)
 	}
+	e.log.Info("change lock acquired", "task", task.ID, "host", e.host)
 	if len(entry.Preview.Preconditions) > 0 {
 		jreader := &JournaledReader{Reader: e.reader, Recorder: e.recorder, Task: task.ID, Actor: journal.ActorOps}
 		checked, err := target.EvaluatePreconditions(ctx, jreader, entry.Preview.Preconditions)
@@ -201,9 +206,16 @@ func (e *Executor) ExecuteAction(ctx context.Context, task *domain.Task, planID 
 func (e *Executor) ReleaseLock(taskID domain.TaskID) error {
 	err := e.lock.Release(e.host, taskID)
 	if err != nil {
+		e.log.Warn("change lock release failed", "task", taskID, "host", e.host, "error", err)
 		return fmt.Errorf("executor: release change lock: %w", err)
 	}
+	e.log.Info("change lock released", "task", taskID, "host", e.host)
 	return nil
+}
+
+// LockHolder сообщает текущего владельца замка окна изменения этого сервера.
+func (e *Executor) LockHolder() (domain.TaskID, bool) {
+	return e.lock.Holder(e.host)
 }
 
 func (e *Executor) execute(ctx context.Context, taskID domain.TaskID, action domain.Action) (target.Result, int, error) {

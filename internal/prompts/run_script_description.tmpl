@@ -1,0 +1,1 @@
+Run a stateless Python script in the local sandbox. The script can read the target only through target_read(command), which uses the same read-only gate and journal. Limits: {{.MaxLines}} lines of script and {{.OutputCap}} bytes of output; the temporary directory is deleted after the run.

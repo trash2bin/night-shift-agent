@@ -96,7 +96,7 @@
 
 - `UserID` сессий ядра — `"duty"`; `FrontID` — `"agent"`, регистрируется один раз на процесс через
   `service.RegisterFront("agent")`.
-- `WrapUpPrompt` — текст шаблона сворачивания из `internal/prompts`.
+- `WrapUpPrompt` — текст шаблона `wrap_up.tmpl` из `internal/prompts`.
 - `timeout_millis` провайдерных тулов: константа объявления тула `> 0` у `bash`, `run_script`,
   `remember`, `read_ops_session`, `submit_verdict`. `TimeoutMillis == 0` валит старт сессии ядра, `< 0` значит «без ограничения», поэтому
   правило `> 0`. У control-тулов (`start_plan`, `add_actions`, `finish_plan`, `execute_plan_action`,
@@ -104,8 +104,19 @@
 - `agent.Dependencies.Guard` — `agent.NilGuard{}`.
 - Опции сессии: `DisableAskUser` для ops равен `disable_ask_user` (дефолт `false`), для verify —
   всегда `true`; снимок — в `SessionState.Options`.
-- `internal/prompts` — все тексты для модели (системные промпты, описания тулов, отказы, маркер
-  недоверенного содержимого); литерал такого текста в коде — ошибка.
+- `internal/prompts` (`*.tmpl`, `embed`) — обязательное место для текстов, которые задают
+  поведение модели и правятся при обкатке до релиза: системные промпты `ops` и `verify`, текст
+  `WrapUpPrompt`, текст перезапуска verify, описания всех тулов, маркер недоверенного содержимого
+  `<untrusted-data>`. Литерал такого текста в коде — ошибка (проверяется тестом).
+  Короткие утилитарные тексты — однострочные отказы и ошибки тула, возвращаемые модели, и строки
+  `message` для человека — допустимо держать литералами в коде, если текст занимает одну строку,
+  короче 150 символов, не пересказывает инварианты из системного промпта и не является спорным
+  (тот, что вероятно будет меняться при тестировании, остаётся в `*.tmpl` даже коротким).
+  Машинные префиксы отказов (`plan_not_approved:`, `plan_stale:`, `unknown_action:`,
+  `action_exhausted:`, `draft_open:`, `no_open_draft:`, `draft_empty:`, `schema_error:`,
+  `add_limit:`, `plan_limit:`, `precondition_failed:`, `forbidden_action:`, `plans_limit:`;
+  `Failed: plans_limit` — в `message` задачи) входят в контракт и обязаны сохраняться в литерале;
+  тест проверяет префиксы и отсутствие кириллицы.
 
 ## Реестр моделей ядра
 
@@ -262,9 +273,9 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
 
 - `bash`: `source` — сама исполненная команда; без `timeout_ms` действует `command_timeout`,
   значение выше `command_timeout_max` — ошибка вызова; по истечении процесс убивается,
-  `timed_out: true`, возврат уже полученного вывода; класс `mutate` — отказ с указанием собрать
-  план (`start_plan`/`add_actions`/`finish_plan`) и исполнить его действие, класс `forbidden` —
-  отказ с именем правила. Вывод ограничен `read_output_cap`.
+  `timed_out: true`, возврат уже полученного вывода; класс `mutate` — отказ `command requires a
+  plan`, класс `forbidden` — отказ с именем правила (`command is forbidden by rule <rule>`).
+  Вывод ограничен `read_output_cap`.
 - `start_plan`: открывает черновик плана задачи; необязательный `title` — имя плана (обрезается
   кодом до 200 символов). Повторный вызов при открытом черновике — ошибка `draft_open:`.
 - `add_actions`: дописывает пачку действий в открытый черновик атомарно; `index` назначает код в
@@ -290,7 +301,7 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
 - `execute_plan_action`: один вызов — одно действие одобренного плана (`plan_id`, `index`).
   Код проверяет: план у задачи есть, решение `approve` записано, `plan_hash` совпал, действие есть
   в пуле одобренных действий, его счётчик исполнений меньше `repeat`, предусловие всё ещё
-  выполнено. Отказы — шаблоны `internal/prompts/*.tmpl` с машинными префиксами:
+  выполнено. Отказы — короткие тексты с машинными префиксами:
   `plan_not_approved:`, `plan_stale:`, `unknown_action:`, `action_exhausted:`. Исполняется только
   замороженное действие из хранилища, с таймаутом `command_timeout_max`; перед исполнением берётся
   замок окна изменения (если ещё не взят) и держится до конца проверки. Результат возвращает модели
@@ -311,7 +322,8 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   отклоняется.
 - Результат `bash` и моста `target_read` несёт машинные поля `source` (сама команда) и
   `truncated`; `run_script` и `execute_plan_action` несут `truncated` и свои поля (эхо действия,
-  вывод, счётчики). Текст для модели — шаблон из `internal/prompts/*.tmpl`.
+  вывод, счётчики). Длинные тексты для модели — шаблоны `internal/prompts/*.tmpl`, короткие
+  однострочные отказы — литералы в коде (см. «Константы кода»).
 
 Ответ на вопрос (`ask_user`) — правило одного исхода `core.Reply`:
 
