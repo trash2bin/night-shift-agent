@@ -28,6 +28,51 @@
 расчёта задаются в реестре `models.json` (`currency`, у Polza это `RUB`); ядро переносит валюту в
 расход сессии, карточка и журнал показывают стоимость в этой валюте.
 
+## Учебный сервер и воспроизведение поломок
+
+`docker compose --profile lab up -d` поднимает `target`: Ubuntu с systemd, `sshd`, пользователем `ops`
+(key-only, `sudo` без пароля), nginx с самоподписанным HTTPS, PostgreSQL с демо-базой `labapp` и
+веб-приложением `lab-app` (`/app/` через nginx, локально `127.0.0.1:8088`). В базе есть пользователи
+(в том числе помеченные как тестовые) и журнал бонусов; в первой поставке агент только исследует
+приложение, конфиги и логи: `psql` в `bash` запрещён, тула для базы ещё нет, изменения данных
+относятся к фазе 2.
+
+Бэкапы базы снимает cron-задача пользователя `ops` каждые 5 минут в `/var/backups/labapp`; первая
+копия создаётся при старте. Проверить:
+
+```sh
+docker compose exec target crontab -u ops -l
+docker compose exec target ls -l /var/backups/labapp
+docker compose exec target journalctl -t lab-backup --no-pager -n 20
+docker compose exec target curl -k https://127.0.0.1/app/
+```
+
+Поломки для отладки (после каждой проверки восстановите исходное состояние):
+
+1. **Остановленный nginx.**
+   ```sh
+   docker compose exec target systemctl stop nginx
+   # причина и восстановление:
+   docker compose exec target systemctl status nginx --no-pager
+   docker compose exec target systemctl start nginx
+   ```
+2. **Юнит падает из-за незаданной переменной.** Уберите `LAB_APP_DB_NAME` из файла окружения:
+   ```sh
+   docker compose exec target sh -c 'cp /etc/lab-app/lab-app.env /tmp/lab-app.env.bak && sed -i "/^LAB_APP_DB_NAME=/d" /etc/lab-app/lab-app.env && systemctl restart lab-app'
+   docker compose exec target journalctl -u lab-app --no-pager -n 20
+   # восстановление:
+   docker compose exec target sh -c 'cp /tmp/lab-app.env.bak /etc/lab-app/lab-app.env && systemctl restart lab-app'
+   ```
+3. **Приложение в цикле падений.** Подставьте несуществующую базу (юнит перезапускает процесс
+   каждые 2 секунды):
+   ```sh
+   docker compose exec target sh -c 'cp /etc/lab-app/lab-app.env /tmp/lab-app.env.bak && sed -i "s/^LAB_APP_DB_NAME=.*/LAB_APP_DB_NAME=missing_db/" /etc/lab-app/lab-app.env && systemctl restart lab-app'
+   docker compose exec target systemctl status lab-app --no-pager
+   docker compose exec target journalctl -u lab-app --no-pager -n 30
+   # восстановление:
+   docker compose exec target sh -c 'cp /tmp/lab-app.env.bak /etc/lab-app/lab-app.env && systemctl reset-failed lab-app && systemctl restart lab-app'
+   ```
+
 ## Песочница run_script и остаточные риски
 
 `run_script` исполняет Python в отдельном процессе того же бинарника (`--sandbox-child`): дочерний

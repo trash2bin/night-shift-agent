@@ -1,0 +1,16 @@
+[Unit]
+Description=Initialize lab PostgreSQL schema and seed data
+After=postgresql.service
+Requires=postgresql.service
+Before=lab-app.service lab-initial-backup.service
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+EnvironmentFile=/etc/lab-app/lab-app.env
+ExecStart=/usr/local/bin/lab-db-init
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

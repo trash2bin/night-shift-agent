@@ -1,0 +1,2 @@
+# Cron-задача бэкапа учебной базы (запускается от ops).
+*/5 * * * * /usr/local/bin/lab-db-backup >/dev/null 2>&1

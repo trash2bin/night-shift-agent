@@ -1,0 +1,17 @@
+[Unit]
+Description=Lab storefront web application
+After=network.target postgresql.service lab-db-init.service
+Wants=postgresql.service lab-db-init.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=labapp
+Group=labapp
+EnvironmentFile=/etc/lab-app/lab-app.env
+ExecStart=/usr/bin/python3 /opt/lab-app/lab_app.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

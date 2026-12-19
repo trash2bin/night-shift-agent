@@ -1,0 +1,14 @@
+[Unit]
+Description=Create initial lab database backup
+After=lab-db-init.service
+Requires=lab-db-init.service
+
+[Service]
+Type=oneshot
+User=ops
+Group=ops
+EnvironmentFile=/etc/lab-app/lab-app.env
+ExecStart=/usr/local/bin/lab-db-backup
+
+[Install]
+WantedBy=multi-user.target
