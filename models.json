@@ -1,0 +1,26 @@
+{
+  "models": {
+    "deepseek/deepseek-v4.1-flash-1214@provider=modelrun/fp4&allow_fallbacks=false": {
+      "id": "deepseek/deepseek-v4.1-flash-1214@provider=modelrun/fp4&allow_fallbacks=false",
+      "provider": "deepseek",
+      "capabilities": {"streaming": true, "tool_calling": true},
+      "pricing": {
+        "input_per_million": 5,
+        "output_per_million": 26,
+        "cache_read_per_million": 0.13,
+        "cache_write_per_million": 26
+      }
+    }
+  },
+  "providers": {
+    "deepseek": {
+      "name": "deepseek",
+      "retries": 2,
+      "timeout_ms": 120000,
+      "error_patterns": []
+    }
+  },
+  "pools": {
+    "smart": ["deepseek"]
+  }
+}

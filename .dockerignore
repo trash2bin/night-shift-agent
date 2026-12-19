@@ -1,0 +1,9 @@
+.git
+.gitignore
+.env
+.pi
+.playwright-mcp
+bin
+go.work
+go.work.sum
+secrets
