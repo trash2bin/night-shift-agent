@@ -13,6 +13,7 @@ func TestAllTemplatesRenderNonEmpty(t *testing.T) {
 		"ops_system_empty_notes":     OpsSystem(nil, false),
 		"verify_system":              VerifySystem(),
 		"verify_restart":             VerifyRestart("llm_error"),
+		"verify_interrupted":         VerifyInterrupted(),
 		"untrusted":                  Untrusted("payload"),
 		"bash_description":           BashDescription(),
 		"verify_bash_description":    VerifyBashDescription(),
@@ -66,7 +67,8 @@ func TestEmbeddedTemplatesPresentAndNonEmpty(t *testing.T) {
 	}
 	expected := map[string]bool{
 		"ops_system.tmpl": true, "verify_system.tmpl": true, "verify_restart.tmpl": true,
-		"wrap_up.tmpl": true, "untrusted.tmpl": true,
+		"verify_interrupted.tmpl": true,
+		"wrap_up.tmpl":            true, "untrusted.tmpl": true,
 		"bash_description.tmpl": true, "verify_bash_description.tmpl": true,
 		"start_plan_description.tmpl": true, "add_actions_description.tmpl": true,
 		"finish_plan_description.tmpl": true, "execute_plan_action_description.tmpl": true,

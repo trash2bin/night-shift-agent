@@ -399,6 +399,18 @@ func (r *Runtime) Emit(ev ops.Event) {
 	})
 }
 
+// noteGlobal пишет в общий пул памяти сбой конфигурации или привязки сессии.
+func (r *Runtime) noteGlobal(taskID domain.TaskID, text string) {
+	if r.memory == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	if err := r.memory.Add(memory.Note{
+		Source: memory.SourceCode, Scope: memory.ScopeGlobal, Task: taskID, Text: text,
+	}); err != nil {
+		r.logger.Warn("write global memory note failed", "task", string(taskID), "error", err)
+	}
+}
+
 func (r *Runtime) opsSystemPrompt() string {
 	return ops.LoadSystemPrompt(
 		r.memory, r.host, r.cfg.MemoryNotes, r.cfg.DisableAskUser, r.logger)

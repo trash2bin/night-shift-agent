@@ -63,6 +63,11 @@ func VerifyRestart(reason string) string {
 	return render("verify_restart.tmpl", struct{ Reason string }{Reason: reason})
 }
 
+// VerifyInterrupted возвращает текст возобновления ops после неначавшейся проверки.
+func VerifyInterrupted() string {
+	return render("verify_interrupted.tmpl", nil)
+}
+
 // Untrusted помечает фрагмент внешних данных как данные, а не инструкции.
 func Untrusted(content string) string {
 	return render("untrusted.tmpl", struct{ Content string }{Content: sanitizeUntrusted(content)})

@@ -12,10 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trash2bin/agentygo/agent"
 	"github.com/trash2bin/agentygo/core"
 	corellm "github.com/trash2bin/agentygo/llm"
 
 	"github.com/trash2bin/night-shift-agent/internal/agents/ops"
+	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
 	"github.com/trash2bin/night-shift-agent/internal/config"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/executor"
@@ -39,6 +41,9 @@ type runtimeHarness struct {
 	store       *store.TaskStore
 	journalPath string
 	llm         *corellm.ScriptedClient
+	core        *agent.Service
+	sessions    *store.FileStore
+	mem         *memory.Store
 }
 
 func runtimeText(text string) corellm.Response {
@@ -161,7 +166,31 @@ func newRuntimeHarnessAt(
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &runtimeHarness{svc: svc, store: tasks, journalPath: journalPath, llm: scriptedLLM}
+	return &runtimeHarness{
+		svc: svc, store: tasks, journalPath: journalPath, llm: scriptedLLM,
+		core: coreService, sessions: fs, mem: mem,
+	}
+}
+
+func waitCoreWaiting(t *testing.T, service *agent.Service, sessions *store.FileStore, task domain.Task) {
+	t.Helper()
+	if task.OpsSessionID == "" {
+		t.Fatalf("task has no ops session: %+v", task)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		live, liveErr := service.State(context.Background(), task.OpsSessionID, shared.UserID)
+		stored, storedErr := sessions.LoadState(context.Background(), task.OpsSessionID)
+		if liveErr == nil && storedErr == nil &&
+			live.Status == core.StatusWaiting && stored.Status == core.StatusWaiting {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session %s did not reach waiting: live=%+v/%v stored=%+v/%v",
+				task.OpsSessionID, live, liveErr, stored, storedErr)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func waitTaskState(t *testing.T, tasks *store.TaskStore, id domain.TaskID, want domain.State) domain.Task {
@@ -394,7 +423,8 @@ func TestRuntimeRecoversParkedSessionAndResumesAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitTaskState(t, first.store, id, domain.StateAwaitingApproval)
+	parked := waitTaskState(t, first.store, id, domain.StateAwaitingApproval)
+	waitCoreWaiting(t, first.core, first.sessions, parked)
 
 	second := newRuntimeHarnessAt(t, dir, entries,
 		runtimeCalls(execute),
@@ -415,5 +445,83 @@ func TestRuntimeRecoversParkedSessionAndResumesAfterRestart(t *testing.T) {
 	done := waitTaskState(t, second.store, id, domain.StateDone)
 	if done.Verdict == nil || !done.Verdict.OK {
 		t.Fatalf("done after restart = %+v", done)
+	}
+}
+
+func TestMemoryNotesGateRefusalAndVerifyRejectionReachNextPrompt(t *testing.T) {
+	gateCall := core.ToolCall{
+		ID: "g1", Name: "bash",
+		Arguments: json.RawMessage(`{"command":"rm -rf /"}`),
+	}
+	reject := core.ToolCall{
+		ID: "v1", Name: "submit_verdict",
+		Arguments: json.RawMessage(`{"ok":false,"checks":[{"name":"nginx active","expected":"active","actual":"failed","pass":false}],"remarks":"nginx still stopped"}`),
+	}
+	accept := core.ToolCall{
+		ID: "v2", Name: "submit_verdict",
+		Arguments: json.RawMessage(`{"ok":true,"checks":[{"name":"nginx active","expected":"active","actual":"active","pass":true}],"remarks":""}`),
+	}
+	h := newRuntimeHarness(t, nil,
+		// task 1: gate refusal, final answer, accepted verify
+		runtimeCalls(gateCall),
+		runtimeText("no changes needed"),
+		runtimeCalls(accept),
+		runtimeText("verified"),
+		// task 2: final answer, rejected verify, resumed ops, second round accepted
+		runtimeText("done"),
+		runtimeCalls(reject),
+		runtimeText("checked"),
+		runtimeText("still broken"),
+		runtimeCalls(accept),
+		runtimeText("verified"),
+		// task 3: first ops request must see both previous notes
+		runtimeText("done"),
+		runtimeCalls(accept),
+		runtimeText("verified"),
+	)
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		id, err := h.svc.Create(ctx, "finish task")
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitTaskState(t, h.store, id, domain.StateDone)
+	}
+	notes, err := h.mem.Notes("target", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawGate, sawVerify bool
+	for _, note := range notes {
+		if note.Source != memory.SourceCode || note.Scope != memory.ScopeServer || note.Host != "target" {
+			t.Fatalf("unexpected note metadata: %+v", note)
+		}
+		if strings.Contains(note.Text, "gate refused command") {
+			sawGate = true
+		}
+		if strings.Contains(note.Text, "verify rejected: nginx still stopped") {
+			sawVerify = true
+		}
+	}
+	if !sawGate || !sawVerify {
+		t.Fatalf("memory notes = %+v", notes)
+	}
+	third, err := h.svc.Create(ctx, "check notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTaskState(t, h.store, third, domain.StateDone)
+	if len(h.llm.Requests) < 13 {
+		t.Fatalf("llm requests = %d, want at least 13", len(h.llm.Requests))
+	}
+	if strings.Contains(h.llm.Requests[0].SystemPrompt, "gate refused command") {
+		t.Fatal("first task prompt unexpectedly contains a future note")
+	}
+	if !strings.Contains(h.llm.Requests[10].SystemPrompt, "gate refused command") ||
+		!strings.Contains(h.llm.Requests[10].SystemPrompt, "verify rejected: nginx still stopped") {
+		t.Fatalf("task 3 prompt misses notes: %s", h.llm.Requests[10].SystemPrompt)
+	}
+	if !strings.Contains(h.llm.Requests[10].SystemPrompt, "<untrusted-data>") {
+		t.Fatal("task 3 prompt does not wrap memory notes as untrusted data")
 	}
 }

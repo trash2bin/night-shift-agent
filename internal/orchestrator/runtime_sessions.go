@@ -160,6 +160,7 @@ func (r *Runtime) startVerify(taskID domain.TaskID) {
 
 func (r *Runtime) failVerifyStart(ctx context.Context, taskID domain.TaskID, cause error) {
 	r.logger.Error("start verify session failed", "task", string(taskID), "error", cause)
+	r.noteGlobal(taskID, "verify session start failed: "+cause.Error())
 	svc, err := r.getService()
 	if err != nil {
 		return
@@ -178,6 +179,7 @@ func (r *Runtime) restartVerify(info *trackedSession, reason domain.FailureReaso
 	task, err := r.snapshot(info.taskID)
 	if err != nil {
 		r.logger.Warn("restart verify snapshot failed", "task", string(info.taskID), "error", err)
+		r.noteGlobal(info.taskID, "verify session restart snapshot failed: "+err.Error())
 		return
 	}
 	session, err := verify.RestartRound(ctx, r.agent, verify.StartParams{
@@ -190,6 +192,7 @@ func (r *Runtime) restartVerify(info *trackedSession, reason domain.FailureReaso
 	}, string(reason))
 	if err != nil {
 		r.logger.Error("restart verify session failed", "task", string(info.taskID), "error", err)
+		r.noteGlobal(info.taskID, "verify session restart failed: "+err.Error())
 		if _, failErr := svc.ApplyVerifyFailure(ctx, info.taskID, reason); failErr != nil {
 			r.logger.Warn("apply verify restart failure failed", "task", string(info.taskID), "error", failErr)
 		}

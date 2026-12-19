@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/trash2bin/night-shift-agent/internal/agents/ops"
+	"github.com/trash2bin/night-shift-agent/internal/agents/verify"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 )
 
@@ -73,7 +74,7 @@ func (s *Service) recoverInvestigating(ctx context.Context, task domain.Task) er
 	if s.agent == nil {
 		return nil
 	}
-	if err := s.attachSession(ctx, task.OpsSessionID); err == nil {
+	if err := s.attachSession(ctx, task.ID, task.OpsSessionID); err == nil {
 		return nil
 	} else {
 		s.logger.Warn("reattach ops session failed", "task", string(task.ID),
@@ -88,7 +89,7 @@ func (s *Service) recoverInvestigating(ctx context.Context, task domain.Task) er
 
 func (s *Service) recoverVerifying(ctx context.Context, task domain.Task) error {
 	if s.agent != nil {
-		if err := s.attachSession(ctx, task.VerifySessionID); err == nil {
+		if err := s.attachSession(ctx, task.ID, task.VerifySessionID); err == nil {
 			return nil
 		} else {
 			s.logger.Warn("reattach verify session failed", "task", string(task.ID),
@@ -99,25 +100,45 @@ func (s *Service) recoverVerifying(ctx context.Context, task domain.Task) error 
 	if err != nil {
 		return err
 	}
-	return actor.recoverVerifyingFallback(ctx)
+	if err := actor.recoverVerifyingFallback(ctx); err != nil {
+		return err
+	}
+	current, err := actor.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	if s.resumer == nil {
+		s.noteGlobal(task.ID, "ops resumer is not configured after interrupted verification")
+		return actor.Fail(ctx, domain.FailureSessionLost)
+	}
+	if err := s.resumer.ResumeOps(ctx, current, verify.InterruptedMessage()); err != nil {
+		s.logger.Error("resume ops after interrupted verification failed",
+			"task", string(task.ID), "error", err)
+		s.noteGlobal(task.ID, "resume ops after interrupted verification failed: "+err.Error())
+		return errors.Join(err, actor.Fail(ctx, domain.FailureSessionLost))
+	}
+	return nil
 }
 
 func (s *Service) recoverParked(ctx context.Context, task domain.Task) error {
 	if s.agent == nil || task.OpsSessionID == "" {
 		return nil
 	}
-	if err := s.attachSession(ctx, task.OpsSessionID); err != nil {
+	if err := s.attachSession(ctx, task.ID, task.OpsSessionID); err != nil {
 		s.logger.Warn("reattach parked session failed", "task", string(task.ID),
 			"session_id", task.OpsSessionID, "error", err)
 	}
 	return nil
 }
 
-func (s *Service) attachSession(ctx context.Context, sessionID string) error {
+func (s *Service) attachSession(ctx context.Context, taskID domain.TaskID, sessionID string) error {
 	if sessionID == "" {
 		return errors.New("session id is empty")
 	}
 	_, err := s.agent.Attach(ctx, sessionID, ops.UserID)
+	if err != nil {
+		s.noteGlobal(taskID, "attach task session failed: "+err.Error())
+	}
 	return err
 }
 

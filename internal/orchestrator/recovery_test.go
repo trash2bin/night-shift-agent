@@ -15,6 +15,7 @@ import (
 	"github.com/trash2bin/agentygo/core"
 
 	"github.com/trash2bin/night-shift-agent/internal/agents/ops"
+	"github.com/trash2bin/night-shift-agent/internal/agents/verify"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/journal"
 	"github.com/trash2bin/night-shift-agent/internal/store"
@@ -348,14 +349,17 @@ func TestRecoveryVerifyingAttachesOrFallsBackToInvestigating(t *testing.T) {
 		}
 	})
 
-	t.Run("attach failure falls back to investigating", func(t *testing.T) {
+	t.Run("attach failure falls back to investigating and resumes ops", func(t *testing.T) {
 		h1, id := seedVerifying(t, true)
 		agent2 := &fakeAgent{
 			attachFn: func(sessionID, userID string) (core.Session, error) {
 				return core.Session{}, errors.New("verify session expired")
 			},
 		}
-		h2 := newServiceHarnessAt(t, filepath.Dir(h1.journalPath), agent2, nil)
+		resumer := &fakeResumer{}
+		h2 := newServiceHarnessAt(t, filepath.Dir(h1.journalPath), agent2, func(opts *Options) {
+			opts.Resumer = resumer
+		})
 		attachIDs, attachUsers := agent2.attachCalls()
 		if len(attachIDs) != 1 || attachIDs[0] != "sess-verify" || attachUsers[0] != ops.UserID {
 			t.Fatalf("attach calls = %v/%v", attachIDs, attachUsers)
@@ -377,12 +381,19 @@ func TestRecoveryVerifyingAttachesOrFallsBackToInvestigating(t *testing.T) {
 				t.Fatalf("verify fallback must not fail task: %+v", ev)
 			}
 		}
+		if len(resumer.calls) != 1 || resumer.calls[0].ID != id ||
+			resumer.msgs[0] != verify.InterruptedMessage() {
+			t.Fatalf("resume calls = %+v msgs = %+v", resumer.calls, resumer.msgs)
+		}
 	})
 
 	t.Run("missing verify session id falls back without attach", func(t *testing.T) {
 		h1, id := seedVerifying(t, false)
 		agent2 := &fakeAgent{}
-		h2 := newServiceHarnessAt(t, filepath.Dir(h1.journalPath), agent2, nil)
+		resumer := &fakeResumer{}
+		h2 := newServiceHarnessAt(t, filepath.Dir(h1.journalPath), agent2, func(opts *Options) {
+			opts.Resumer = resumer
+		})
 		attachIDs, _ := agent2.attachCalls()
 		if len(attachIDs) != 0 {
 			t.Fatalf("Attach called with empty verify session id: %v", attachIDs)
@@ -390,6 +401,9 @@ func TestRecoveryVerifyingAttachesOrFallsBackToInvestigating(t *testing.T) {
 		task := h2.task(t, id)
 		if task.State != domain.StateInvestigating || task.VerifyRound != 2 {
 			t.Fatalf("task after missing verify session = %+v", task)
+		}
+		if len(resumer.calls) != 1 || resumer.msgs[0] != verify.InterruptedMessage() {
+			t.Fatalf("resume calls = %+v msgs = %+v", resumer.calls, resumer.msgs)
 		}
 	})
 }

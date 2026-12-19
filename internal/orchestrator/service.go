@@ -237,6 +237,7 @@ func (s *Service) nextID() (domain.TaskID, error) {
 func (s *Service) startTask(task domain.Task) {
 	if err := s.starter.StartTask(context.Background(), cloneTask(task)); err != nil {
 		s.logger.Error("start task session failed", "task", string(task.ID), "error", err)
+		s.noteGlobal(task.ID, "start task session failed: "+err.Error())
 		actor, actorErr := s.actor(task.ID)
 		if actorErr != nil {
 			return
@@ -497,6 +498,7 @@ func (s *Service) sendReply(ctx context.Context, task domain.Task, reply core.Re
 	err := s.agent.Reply(ctx, task.OpsSessionID, ops.UserID, reply)
 	if errors.Is(err, core.ErrSessionDetached) {
 		if _, attachErr := s.agent.Attach(ctx, task.OpsSessionID, ops.UserID); attachErr != nil {
+			s.noteGlobal(task.ID, "attach task session failed: "+attachErr.Error())
 			return fmt.Errorf("attach task %s session: %w", task.ID, attachErr)
 		}
 		err = s.agent.Reply(ctx, task.OpsSessionID, ops.UserID, reply)
@@ -634,6 +636,7 @@ func (s *Service) resumeAfterRejection(ctx context.Context, task domain.Task) er
 	}
 	if err := s.resumer.ResumeOps(ctx, task, verify.RejectionMessage(*task.Verdict)); err != nil {
 		s.logger.Error("resume ops after verify rejection failed", "task", string(task.ID), "error", err)
+		s.noteGlobal(task.ID, "resume ops after verify rejection failed: "+err.Error())
 		actor, actorErr := s.actor(task.ID)
 		if actorErr != nil {
 			return errors.Join(err, actorErr)
@@ -644,6 +647,18 @@ func (s *Service) resumeAfterRejection(ctx context.Context, task domain.Task) er
 		return err
 	}
 	return nil
+}
+
+// noteGlobal пишет в общий пул памяти сбой конфигурации или привязки сессии.
+func (s *Service) noteGlobal(taskID domain.TaskID, text string) {
+	if s.memory == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	if err := s.memory.Add(memory.Note{
+		Source: memory.SourceCode, Scope: memory.ScopeGlobal, Task: taskID, Text: text,
+	}); err != nil {
+		s.logger.Warn("write global memory note failed", "task", string(taskID), "error", err)
+	}
 }
 
 func (s *Service) noteRejection(task domain.Task) {

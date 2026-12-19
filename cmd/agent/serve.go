@@ -78,16 +78,28 @@ func runServe(ctx context.Context, cfgPath string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	noteSetupFailure := func(err error) error {
+		if err == nil {
+			return nil
+		}
+		if addErr := mem.Add(memory.Note{
+			Source: memory.SourceCode, Scope: memory.ScopeGlobal,
+			Text: "startup failed: " + err.Error(),
+		}); addErr != nil {
+			logger.Warn("write startup failure memory note failed", "error", addErr)
+		}
+		return err
+	}
 	reloader, warnings, err := gate.NewReloader(cfg.GatePolicyPath(), cfg.GateRulesPath())
 	if err != nil {
-		return err
+		return noteSetupFailure(err)
 	}
 	for _, warning := range warnings {
 		logger.Warn("gate configuration warning", "warning", warning)
 	}
 	sshTarget, err := target.NewSSHFromEnv(env, cfg.ReadOutputCap, mem, logger)
 	if err != nil {
-		return err
+		return noteSetupFailure(err)
 	}
 	plan, err := planner.New(planner.Options{
 		Limits: planner.Limits{
@@ -103,7 +115,7 @@ func runServe(ctx context.Context, cfgPath string, logger *slog.Logger) error {
 		BackupsRoot: filepath.Join(cfg.StateDir, "backups"),
 	})
 	if err != nil {
-		return err
+		return noteSetupFailure(err)
 	}
 	exec, err := executor.New(executor.Options{
 		Host:           env.TargetSSHHost,
@@ -116,16 +128,16 @@ func runServe(ctx context.Context, cfgPath string, logger *slog.Logger) error {
 		Logger:         logger,
 	})
 	if err != nil {
-		return err
+		return noteSetupFailure(err)
 	}
 	sandboxRunner, err := orchestrator.NewSandboxLauncher(*cfg, logger)
 	if err != nil {
-		return err
+		return noteSetupFailure(err)
 	}
 	router, err := llm.NewRouter(
 		registry, env.DeepSeekAPIKey, env.DeepSeekBaseURL, engineStore, meter.Noop{}, logger)
 	if err != nil {
-		return err
+		return noteSetupFailure(err)
 	}
 	providers := ops.NewProviders()
 	coreService, err := orchestrator.NewCoreService(orchestrator.CoreOptions{
@@ -137,7 +149,7 @@ func runServe(ctx context.Context, cfgPath string, logger *slog.Logger) error {
 		Meter:  meter.Noop{},
 	})
 	if err != nil {
-		return err
+		return noteSetupFailure(err)
 	}
 	runtime, err := orchestrator.NewRuntime(orchestrator.RuntimeOptions{
 		Config:       cfg,
@@ -156,7 +168,7 @@ func runServe(ctx context.Context, cfgPath string, logger *slog.Logger) error {
 		Logger:       logger,
 	})
 	if err != nil {
-		return err
+		return noteSetupFailure(err)
 	}
 	service, err := orchestrator.NewService(orchestrator.Options{
 		Store:      tasks,
@@ -181,7 +193,7 @@ func runServe(ctx context.Context, cfgPath string, logger *slog.Logger) error {
 		PrepareRecovery: runtime.PrepareRecovery,
 	})
 	if err != nil {
-		return err
+		return noteSetupFailure(err)
 	}
 	return serveControlSocket(ctx, cfg.ControlSocket, service, logger)
 }

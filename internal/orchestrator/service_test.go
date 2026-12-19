@@ -18,6 +18,7 @@ import (
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/executor"
 	"github.com/trash2bin/night-shift-agent/internal/journal"
+	"github.com/trash2bin/night-shift-agent/internal/memory"
 	"github.com/trash2bin/night-shift-agent/internal/store"
 )
 
@@ -916,5 +917,48 @@ func TestEventsOnTerminalTaskClosesImmediately(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Events on terminal task did not close immediately")
+	}
+}
+
+type failingStarter struct{}
+
+func (failingStarter) StartTask(context.Context, domain.Task) error {
+	return errors.New("session binding failed")
+}
+
+func TestServiceNotesGlobalSessionStartFailure(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	mem, err := memory.NewStore(filepath.Join(t.TempDir(), "memory"), 4096, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newServiceHarness(t, func(opts *Options) {
+		opts.Starter = failingStarter{}
+		opts.Memory = mem
+		opts.TargetHost = "target"
+	})
+	ctx := context.Background()
+	id, err := h.svc.Create(ctx, "fix service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		notes, notesErr := mem.Notes("target", 10)
+		if notesErr != nil {
+			t.Fatal(notesErr)
+		}
+		for _, note := range notes {
+			if note.Source == memory.SourceCode && note.Scope == memory.ScopeGlobal &&
+				note.Host == "" && note.Task == id &&
+				strings.Contains(note.Text, "start task session failed: session binding failed") {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			task := h.task(t, id)
+			t.Fatalf("global note missing; task=%+v notes=%+v", task, notes)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

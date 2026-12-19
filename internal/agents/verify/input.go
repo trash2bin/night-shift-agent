@@ -76,6 +76,11 @@ func InputForTask(task domain.Task) Input {
 	return input
 }
 
+// InterruptedMessage готовит текст для нового хода ops после прерванной проверки.
+func InterruptedMessage() string {
+	return prompts.VerifyInterrupted()
+}
+
 // RejectionMessage готовит текст для нового хода ops после вердикта ok: false:
 // замечания и проваленные проверки как недоверенные данные.
 func RejectionMessage(verdict domain.Verdict) string {
