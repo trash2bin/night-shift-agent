@@ -11,7 +11,7 @@ services:
       - no-new-privileges:true
     mem_limit: 1g
     ports:
-      - "127.0.0.1:${AGENT_WEB_HOST_PORT:-8080}:8080"
+      - "127.0.0.1:${AGENT_WEB_HOST_PORT:-18080}:8080"
     volumes:
       - agent_journal:/var/log/agent
       - agent_state:/var/lib/agent
