@@ -27,7 +27,7 @@ services:
       TARGET_SSH_HOST: ${TARGET_SSH_HOST:-target}
       TARGET_SSH_USER: ${TARGET_SSH_USER:-ops}
       TARGET_SSH_KEY: ${TARGET_SSH_KEY:-/run/agent/target_key}
-      AGENT_CONFIG: /etc/agent/config.json
+      AGENT_CONFIG: ${AGENT_CONFIG:-/etc/agent/config.json}
     networks:
       - default
       - target_net
