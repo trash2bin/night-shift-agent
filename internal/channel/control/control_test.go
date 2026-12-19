@@ -366,6 +366,7 @@ func TestEventsStreamContract(t *testing.T) {
 	}
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	go func() {
+		svc.sendEvent("7", domain.TaskEvent{TS: ts, Event: domain.EventTool, Tool: "bash", Phase: "started", Status: "running"})
 		svc.sendEvent("7", domain.TaskEvent{TS: ts, Event: domain.EventState, State: domain.StateDone})
 		svc.closeEvents("7")
 	}()
@@ -377,8 +378,12 @@ func TestEventsStreamContract(t *testing.T) {
 	text := string(raw)
 	wantEvent := "event: state\n"
 	wantData := `data: {"ts":"2026-01-02T03:04:05Z","task":"7","event":"state","state":"done"}` + "\n"
-	wantID := "id: 1\n"
-	for _, part := range []string{wantEvent, wantData, wantID} {
+	id1 := strings.Index(text, "id: 1\n")
+	id2 := strings.Index(text, "id: 2\n")
+	if id1 < 0 || id2 < 0 || id1 >= id2 {
+		t.Fatalf("stream ids are not monotonic in:\n%s", text)
+	}
+	for _, part := range []string{wantEvent, wantData} {
 		if !strings.Contains(text, part) {
 			t.Fatalf("stream missing %q in:\n%s", part, text)
 		}

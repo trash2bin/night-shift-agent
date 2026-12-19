@@ -1,0 +1,61 @@
+{{define "content"}}
+<header class="page-head">
+  <div class="page-head-title">
+    <p class="eyebrow">TASK QUEUE</p>
+    <h1 class="page-title">Tasks</h1>
+  </div>
+  <section id="create-task" class="compose" aria-labelledby="create-task-title">
+    <form method="post" action="/ui/tasks" class="compose-form">
+      <label id="create-task-title" class="section-label" for="text">New task</label>
+      <textarea id="text" name="text" required rows="2" placeholder="Describe the task for the on-call agent"></textarea>
+      <button type="submit" class="btn btn-primary">Ask</button>
+    </form>
+  </section>
+</header>
+
+{{if .Error}}<p class="error" role="alert"><span class="error-tag">[ERROR]</span> {{.Error}}</p>{{end}}
+
+<section id="tasks" aria-labelledby="tasks-title">
+  <div class="section-bar">
+    <h2 id="tasks-title" class="section-label">All tasks</h2>
+    <button type="button" id="refresh-list" class="btn btn-secondary">Refresh</button>
+  </div>
+  <div class="table-wrap">
+    <table id="task-list" class="data-table task-table">
+      <thead>
+        <tr>
+          <th scope="col">id</th>
+          <th scope="col">state</th>
+          <th scope="col">message</th>
+          <th scope="col">plan_id</th>
+          <th scope="col">plan_hash</th>
+          <th scope="col">risk</th>
+          <th scope="col">verify_round</th>
+          <th scope="col">updated_at</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Tasks}}
+        <tr>
+          <td data-label="id"><a class="task-id" href="/ui/tasks/{{.Status.ID}}">{{.Status.ID}}</a></td>
+          <td data-label="state"><span class="state state-{{.Status.State}}">{{.Status.State}}</span></td>
+          <td data-label="message" class="message-cell">{{.Status.Message}}</td>
+          <td data-label="plan_id">{{.Status.PlanID}}</td>
+          <td data-label="plan_hash"><code>{{.Status.PlanHash}}</code></td>
+          <td data-label="risk"><span class="risk risk-{{.Status.Risk}}">{{.Status.Risk}}</span></td>
+          <td data-label="verify_round" class="num">{{.Status.VerifyRound}}</td>
+          <td data-label="updated_at"><time datetime="{{.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}</time></td>
+        </tr>
+        {{else}}
+        <tr class="empty-row">
+          <td colspan="8">
+            <p class="empty-title">No tasks</p>
+            <p class="empty-hint">Submit a task to start.</p>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{end}}

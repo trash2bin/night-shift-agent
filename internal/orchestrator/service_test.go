@@ -740,7 +740,8 @@ func TestFullLifecycleJournalAndVerdict(t *testing.T) {
 	}
 	task := h.task(t, id)
 	if task.State != domain.StateInvestigating || task.Verdict == nil || task.Verdict.OK ||
-		task.VerifyRound != 1 || len(task.Pool) != 1 || task.Plan == nil {
+		task.VerifyRound != 1 || len(task.VerdictHistory) != 1 || task.VerdictHistory[0].Remarks != "nginx did not start" ||
+		len(task.Pool) != 1 || task.Plan == nil {
 		t.Fatalf("task after rejected verdict = %+v", task)
 	}
 	if err := h.svc.ApplyModelAnswered(ctx, id); err != nil {
@@ -755,9 +756,19 @@ func TestFullLifecycleJournalAndVerdict(t *testing.T) {
 	}
 	task = h.task(t, id)
 	if task.State != domain.StateDone || task.Verdict == nil || !task.Verdict.OK ||
-		task.VerifyRound != 2 || task.Plan != nil || task.Pool != nil || task.Decision != nil ||
+		task.VerifyRound != 2 || len(task.VerdictHistory) != 2 ||
+		task.VerdictHistory[0].Round != 1 || task.VerdictHistory[1].Round != 2 ||
+		task.Plan != nil || task.Pool != nil || task.Decision != nil ||
 		task.Message != "Done: verify passed (1 checks)" {
 		t.Fatalf("task after passed verdict = %+v", task)
+	}
+	view, err := h.svc.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.VerdictHistory) != 2 || view.VerdictHistory[0].Remarks != "nginx did not start" ||
+		!view.VerdictHistory[1].OK {
+		t.Fatalf("view verdict history = %+v", view.VerdictHistory)
 	}
 	events := h.events(t)
 	var states []string

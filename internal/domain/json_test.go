@@ -108,6 +108,23 @@ func TestTaskViewJSON(t *testing.T) {
 		Message:   "Investigating: task 7 is in progress",
 		UpdatedAt: updated,
 	}, `{"id":"7","state":"investigating","message":"Investigating: task 7 is in progress","updated_at":"2026-12-10T12:00:00Z","plans_count":0}`)
+
+	history := []Verdict{
+		{Round: 1, OK: false, Checks: []Check{{Name: "nginx active", Expected: "active", Actual: "failed", Pass: false}}, Remarks: "down"},
+		{Round: 2, OK: true, Checks: []Check{{Name: "nginx active", Expected: "active", Actual: "active", Pass: true}}},
+	}
+	assertJSON(t, TaskView{
+		ID:             "7",
+		State:          string(StateAwaitingReply),
+		Message:        "Question: restart nginx?",
+		UpdatedAt:      updated,
+		Decision:       &Decision{PlanID: "7-1", PlanHash: "hash", Decision: DecisionApprove, Note: "go"},
+		Verdict:        &history[1],
+		VerdictHistory: history,
+		VerifyRound:    2,
+		AwaitText:      "restart nginx?",
+		PlansCount:     1,
+	}, `{"id":"7","state":"awaiting_reply","message":"Question: restart nginx?","updated_at":"2026-12-10T12:00:00Z","decision":{"plan_id":"7-1","plan_hash":"hash","decision":"approve","note":"go"},"verdict":{"round":2,"ok":true,"checks":[{"name":"nginx active","expected":"active","actual":"active","pass":true}],"remarks":""},"verdict_history":[{"round":1,"ok":false,"checks":[{"name":"nginx active","expected":"active","actual":"failed","pass":false}],"remarks":"down"},{"round":2,"ok":true,"checks":[{"name":"nginx active","expected":"active","actual":"active","pass":true}],"remarks":""}],"verify_round":2,"await_text":"restart nginx?","plans_count":1}`)
 }
 
 func TestVerdictAndCheckJSON(t *testing.T) {

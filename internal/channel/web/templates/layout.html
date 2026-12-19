@@ -1,0 +1,34 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{{.Title}}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <script>
+    (function () {
+      try {
+        var theme = window.localStorage.getItem("night-shift-theme");
+        if (theme === "light" || theme === "dark") {
+          document.documentElement.setAttribute("data-theme", theme);
+        }
+      } catch (err) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/tokens.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/theme.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/"><span class="brand-dot" aria-hidden="true"></span>NIGHT SHIFT<span class="brand-sep" aria-hidden="true">/</span>AGENT</a>
+    <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Color theme" aria-pressed="false">[ THEME ]</button>
+  </header>
+  <main class="page">
+    {{template "content" .}}
+  </main>
+  <script src="/static/list.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>{{end}}

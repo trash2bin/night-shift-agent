@@ -827,6 +827,7 @@ func taskView(task domain.Task) domain.TaskView {
 		Message:     task.Message,
 		UpdatedAt:   task.UpdatedAt,
 		VerifyRound: task.VerifyRound,
+		AwaitText:   task.AwaitText,
 		PlansCount:  task.PlansCount,
 	}
 	if task.Plan != nil {
@@ -834,10 +835,21 @@ func taskView(task domain.Task) domain.TaskView {
 		planCopy.Actions = append([]domain.Action(nil), task.Plan.Actions...)
 		view.Plan = &planCopy
 	}
+	if task.Decision != nil {
+		decisionCopy := *task.Decision
+		view.Decision = &decisionCopy
+	}
 	if task.Verdict != nil {
 		verdictCopy := *task.Verdict
 		verdictCopy.Checks = append([]domain.Check(nil), task.Verdict.Checks...)
 		view.Verdict = &verdictCopy
+	}
+	if len(task.VerdictHistory) > 0 {
+		view.VerdictHistory = make([]domain.Verdict, len(task.VerdictHistory))
+		for i, verdict := range task.VerdictHistory {
+			verdict.Checks = append([]domain.Check(nil), verdict.Checks...)
+			view.VerdictHistory[i] = verdict
+		}
 	}
 	return view
 }

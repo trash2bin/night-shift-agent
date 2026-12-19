@@ -44,6 +44,7 @@ type runtimeHarness struct {
 	core        *agent.Service
 	sessions    *store.FileStore
 	mem         *memory.Store
+	runtime     *Runtime
 }
 
 func runtimeText(text string) corellm.Response {
@@ -168,7 +169,7 @@ func newRuntimeHarnessAt(
 	}
 	return &runtimeHarness{
 		svc: svc, store: tasks, journalPath: journalPath, llm: scriptedLLM,
-		core: coreService, sessions: fs, mem: mem,
+		core: coreService, sessions: fs, mem: mem, runtime: runtime,
 	}
 }
 
@@ -256,7 +257,8 @@ func TestRuntimeRunsTaskThroughApprovalExecutionAndVerify(t *testing.T) {
 			collected = append(collected, ev)
 		}
 	}()
-	waitTaskState(t, h.store, id, domain.StateAwaitingApproval)
+	parked := waitTaskState(t, h.store, id, domain.StateAwaitingApproval)
+	waitCoreWaiting(t, h.core, h.sessions, parked)
 	if err := h.svc.Approve(ctx, id, "looks good"); err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +365,8 @@ func TestRuntimeVerifyRejectionResumesOpsInSameConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitTaskState(t, h.store, id, domain.StateAwaitingApproval)
+	parked := waitTaskState(t, h.store, id, domain.StateAwaitingApproval)
+	waitCoreWaiting(t, h.core, h.sessions, parked)
 	if err := h.svc.Approve(ctx, id, "ok"); err != nil {
 		t.Fatal(err)
 	}
@@ -523,5 +526,30 @@ func TestMemoryNotesGateRefusalAndVerifyRejectionReachNextPrompt(t *testing.T) {
 	}
 	if !strings.Contains(h.llm.Requests[10].SystemPrompt, "<untrusted-data>") {
 		t.Fatal("task 3 prompt does not wrap memory notes as untrusted data")
+	}
+}
+
+func TestObserveCoreWarningsPublishTypedFields(t *testing.T) {
+	h := newRuntimeHarness(t, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch := h.svc.hubFor("7").subscribe(ctx)
+	h.runtime.observeCoreEvent("7", core.Event{
+		Kind:   core.EventBudget,
+		Budget: &core.BudgetEvent{Resource: core.ResourceTurns, Limit: 5, Used: 5},
+	})
+	budgetEv := <-ch
+	if budgetEv.Event != domain.EventWarning || budgetEv.WarningCode != "" ||
+		budgetEv.Budget == nil || budgetEv.Budget.Resource != "turns" ||
+		budgetEv.Budget.Limit != 5 || budgetEv.Budget.Used != 5 {
+		t.Fatalf("budget warning event = %+v budget=%+v", budgetEv, budgetEv.Budget)
+	}
+	h.runtime.observeCoreEvent("7", core.Event{
+		Kind: core.EventWarning, WarningCode: core.WarningReplyNotWaiting, Text: "no longer waiting",
+	})
+	warnEv := <-ch
+	if warnEv.Event != domain.EventWarning || warnEv.WarningCode != "reply_not_waiting" ||
+		warnEv.Detail != "no longer waiting" || warnEv.Budget != nil {
+		t.Fatalf("warning event = %+v", warnEv)
 	}
 }

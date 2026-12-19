@@ -1,0 +1,624 @@
+// web_test.go: рендер списка и карточки, формы решений и монтирование API.
+package web
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/trash2bin/night-shift-agent/internal/domain"
+	"github.com/trash2bin/night-shift-agent/internal/orchestrator"
+)
+
+type fakeService struct {
+	mu       sync.Mutex
+	tasks    map[domain.TaskID]domain.TaskView
+	nextID   int
+	calls    []string
+	lastText string
+	lastNote string
+}
+
+func newFakeService(views ...domain.TaskView) *fakeService {
+	svc := &fakeService{tasks: make(map[domain.TaskID]domain.TaskView)}
+	for _, view := range views {
+		id := domain.TaskID(view.ID)
+		svc.tasks[id] = view
+		if n, err := strconv.Atoi(view.ID); err == nil && n > svc.nextID {
+			svc.nextID = n
+		}
+	}
+	return svc
+}
+
+func (s *fakeService) Create(_ context.Context, text string) (domain.TaskID, error) {
+	if strings.TrimSpace(text) == "" {
+		return "", errors.New("task text must not be empty")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextID++
+	id := domain.TaskID(strconv.Itoa(s.nextID))
+	s.lastText = text
+	s.tasks[id] = domain.TaskView{
+		ID:        string(id),
+		State:     string(domain.StateInvestigating),
+		Message:   "Investigating: task " + string(id) + " is in progress",
+		UpdatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+	}
+	return id, nil
+}
+
+func (s *fakeService) List(context.Context) ([]domain.TaskView, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	views := make([]domain.TaskView, 0, len(s.tasks))
+	for _, view := range s.tasks {
+		views = append(views, view)
+	}
+	sort.Slice(views, func(i, j int) bool {
+		a, _ := strconv.Atoi(views[i].ID)
+		b, _ := strconv.Atoi(views[j].ID)
+		return a < b
+	})
+	return views, nil
+}
+
+func (s *fakeService) Get(_ context.Context, id domain.TaskID) (domain.TaskView, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	view, ok := s.tasks[id]
+	if !ok {
+		return domain.TaskView{}, fmt.Errorf("%w: %s", orchestrator.ErrTaskNotFound, id)
+	}
+	return view, nil
+}
+
+func (s *fakeService) Approve(_ context.Context, id domain.TaskID, note string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, "approve:"+string(id)+":"+note)
+	view, ok := s.tasks[id]
+	if !ok {
+		return fmt.Errorf("%w: %s", orchestrator.ErrTaskNotFound, id)
+	}
+	if view.State != string(domain.StateAwaitingApproval) || view.Decision != nil {
+		return errors.New("task is not awaiting approval")
+	}
+	if view.Plan == nil {
+		return errors.New("task has no current plan")
+	}
+	s.lastNote = note
+	view.Decision = &domain.Decision{
+		PlanID: view.Plan.ID, PlanHash: view.Plan.PlanHash,
+		Decision: domain.DecisionApprove, Note: note,
+	}
+	view.State = string(domain.StateInvestigating)
+	view.Message = "Investigating: task " + string(id) + " is in progress"
+	s.tasks[id] = view
+	return nil
+}
+
+func (s *fakeService) Reject(_ context.Context, id domain.TaskID, reason string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, "reject:"+string(id)+":"+reason)
+	if strings.TrimSpace(reason) == "" {
+		return errors.New("reject reason must not be empty")
+	}
+	view, ok := s.tasks[id]
+	if !ok {
+		return fmt.Errorf("%w: %s", orchestrator.ErrTaskNotFound, id)
+	}
+	if view.State != string(domain.StateAwaitingApproval) || view.Decision != nil {
+		return errors.New("task is not awaiting approval")
+	}
+	view.Decision = &domain.Decision{
+		PlanID: view.Plan.ID, PlanHash: view.Plan.PlanHash,
+		Decision: domain.DecisionReject, Note: reason,
+	}
+	view.State = string(domain.StateInvestigating)
+	s.tasks[id] = view
+	return nil
+}
+
+func (s *fakeService) Reply(_ context.Context, id domain.TaskID, text string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, "reply:"+string(id)+":"+text)
+	if strings.TrimSpace(text) == "" {
+		return errors.New("reply text must not be empty")
+	}
+	view, ok := s.tasks[id]
+	if !ok {
+		return fmt.Errorf("%w: %s", orchestrator.ErrTaskNotFound, id)
+	}
+	switch domain.State(view.State) {
+	case domain.StateAwaitingReply:
+		view.State = string(domain.StateInvestigating)
+		view.AwaitText = ""
+		view.Message = "Investigating: task " + string(id) + " is in progress"
+		s.tasks[id] = view
+		return nil
+	case domain.StateAwaitingApproval:
+		return nil
+	default:
+		return fmt.Errorf("task %s is not waiting for a reply (state %s)", id, view.State)
+	}
+}
+
+func samplePlanView() domain.TaskView {
+	return domain.TaskView{
+		ID:          "7",
+		State:       string(domain.StateAwaitingApproval),
+		Message:     "Plan ready: 7-1 Fix nginx config",
+		UpdatedAt:   time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		VerifyRound: 1,
+		PlansCount:  1,
+		Plan: &domain.Plan{
+			ID:       "7-1",
+			Task:     "7",
+			Summary:  "Fix nginx config",
+			Risk:     domain.RiskHigh,
+			PlanHash: "abc123",
+			Actions: []domain.Action{
+				{
+					Index: 1, Kind: domain.ActionKindCommand,
+					Command: &domain.CommandAction{Argv: []string{"systemctl", "restart", "nginx"}, Stdin: "yes"},
+					Reason:  "restart after config", Repeat: 2,
+					Preview: domain.Preview{
+						Rollback: "restart manually",
+						RiskTags: []string{"service_restart"},
+						Preconditions: []domain.Precondition{
+							{Kind: "unit", Target: "nginx.service", Expected: "active", OK: true},
+						},
+					},
+				},
+				{
+					Index: 2, Kind: domain.ActionKindFileWrite,
+					File: &domain.FileAction{
+						Path:    "/etc/nginx/nginx.conf",
+						Content: "worker_processes auto;",
+					},
+					Reason: "fix config", Repeat: 1,
+					Preview: domain.Preview{
+						Diff:         "--- a/etc/nginx/nginx.conf\n+++ b/etc/nginx/nginx.conf\n@@ -1 +1 @@\n-worker_processes 1;\n+worker_processes auto;\n",
+						NewFile:      false,
+						SizeBefore:   128,
+						SHA256Before: "deadbeef",
+						Backup:       "/var/lib/agent/backups/7-1-2",
+						Rollback:     "restore backup",
+						RiskTags:     []string{"config_change"},
+						Preconditions: []domain.Precondition{
+							{Kind: "file", Target: "/etc/nginx/nginx.conf", Expected: "regular", OK: true},
+						},
+						ModelClaimsMismatch: []string{"size_before: model said 64, code computed 128"},
+					},
+				},
+			},
+		},
+	}
+}
+
+func getBody(t *testing.T, handler http.Handler, path string) (int, string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	resp := httptest.NewRecorder()
+	handler.ServeHTTP(resp, req)
+	return resp.Code, resp.Body.String()
+}
+
+func postForm(t *testing.T, handler http.Handler, path string, values url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(values.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp := httptest.NewRecorder()
+	handler.ServeHTTP(resp, req)
+	return resp
+}
+
+func TestListRendersStatusFields(t *testing.T) {
+	planView := samplePlanView()
+	reply := domain.TaskView{
+		ID: "8", State: string(domain.StateAwaitingReply),
+		Message: "Question: restart nginx now?", AwaitText: "restart nginx now?",
+		UpdatedAt: time.Date(2026, 1, 2, 3, 4, 6, 0, time.UTC),
+	}
+	handler := NewHandler(newFakeService(planView, reply), nil)
+	status, body := getBody(t, handler, "/")
+	if status != http.StatusOK {
+		t.Fatalf("list status = %d", status)
+	}
+	for _, want := range []string{
+		`<title>Tasks</title>`,
+		`href="/ui/tasks/7"`, `>7<`, `awaiting_approval`, `Plan ready: 7-1 Fix nginx config`,
+		`7-1`, `abc123`, `high`, `>1<`,
+		`awaiting_reply`, `Question: restart nginx now?`,
+		`form method="post" action="/ui/tasks"`, `name="text" required`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("list missing %q", want)
+		}
+	}
+	if strings.Contains(body, "updated_at") && strings.Contains(body, "2026-01-02T03:04:05Z") == false {
+		t.Fatal("list should render updated_at")
+	}
+}
+
+func TestCardRendersPlanPreviewAndDecision(t *testing.T) {
+	view := samplePlanView()
+	view.Decision = &domain.Decision{
+		PlanID: "7-1", PlanHash: "abc123", Decision: domain.DecisionApprove, Note: "go ahead",
+	}
+	handler := NewHandler(newFakeService(view), nil)
+	status, body := getBody(t, handler, "/ui/tasks/7")
+	if status != http.StatusOK {
+		t.Fatalf("card status = %d", status)
+	}
+	text := html.UnescapeString(body)
+	for _, want := range []string{
+		`Task 7`, `awaiting_approval`, `Plan ready: 7-1 Fix nginx config`,
+		`Fix nginx config`, `abc123`, `high`,
+		`systemctl restart nginx`, `yes`, `/etc/nginx/nginx.conf`,
+		`restart after config`, `service_restart`, `unit`, `nginx.service`, `unit`,
+		`--- a/etc/nginx/nginx.conf`, `+worker_processes auto;`,
+		`/var/lib/agent/backups/7-1-2`, `restore backup`, `config_change`,
+		`>new_file<`, `>size_before<`, `>sha256_before<`, `>backup<`, `>rollback<`,
+		`>risk_tags<`, `>preconditions<`, `>repeat<`,
+		`model_claims_mismatch`, `size_before: model said 64, code computed 128`,
+		`<h2>Decision</h2>`, `approve`, `go ahead`,
+		`id="event-log"`, `static/app.js`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("card missing %q\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, `action="/ui/tasks/7/approve"`) {
+		t.Fatal("card with recorded decision must not render approve form")
+	}
+}
+
+func TestCardRendersDecisionForms(t *testing.T) {
+	handler := NewHandler(newFakeService(samplePlanView()), nil)
+	_, body := getBody(t, handler, "/ui/tasks/7")
+	for _, want := range []string{
+		`action="/ui/tasks/7/approve"`, `name="note"`,
+		`action="/ui/tasks/7/reject"`, `name="reason" required`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("card missing %q", want)
+		}
+	}
+}
+
+func TestCardDecisionHidesForms(t *testing.T) {
+	view := samplePlanView()
+	view.Decision = &domain.Decision{
+		PlanID: "7-1", PlanHash: "abc123", Decision: domain.DecisionReject, Note: "not safe",
+	}
+	view.State = string(domain.StateInvestigating)
+	handler := NewHandler(newFakeService(view), nil)
+	_, body := getBody(t, handler, "/ui/tasks/7")
+	if strings.Contains(body, `action="/ui/tasks/7/reject"`) ||
+		strings.Contains(body, `action="/ui/tasks/7/approve"`) {
+		t.Fatal("decided task must not show decision forms")
+	}
+	for _, want := range []string{`reject`, `not safe`, `decision`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("card missing decision %q", want)
+		}
+	}
+}
+
+func TestCardQuestionReplyForm(t *testing.T) {
+	view := domain.TaskView{
+		ID: "8", State: string(domain.StateAwaitingReply),
+		Message: "Question: restart nginx now?", AwaitText: "restart nginx now?",
+		UpdatedAt: time.Date(2026, 1, 2, 3, 4, 6, 0, time.UTC),
+	}
+	handler := NewHandler(newFakeService(view), nil)
+	_, body := getBody(t, handler, "/ui/tasks/8")
+	for _, want := range []string{
+		`restart nginx now?`, `action="/ui/tasks/8/reply"`, `name="text" required`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("card missing %q", want)
+		}
+	}
+}
+
+func TestCardVerdictHistoryAndRounds(t *testing.T) {
+	checksFailed := []domain.Check{{Name: "nginx active", Expected: "active", Actual: "failed", Pass: false}}
+	checksPassed := []domain.Check{{Name: "nginx active", Expected: "active", Actual: "active", Pass: true}}
+	rejected := domain.Verdict{Round: 1, OK: false, Checks: checksFailed, Remarks: "nginx still stopped"}
+	accepted := domain.Verdict{Round: 2, OK: true, Checks: checksPassed}
+	view := domain.TaskView{
+		ID: "9", State: string(domain.StateInvestigating),
+		Message:     "Investigating: task 9 is in progress",
+		UpdatedAt:   time.Date(2026, 1, 2, 3, 4, 6, 0, time.UTC),
+		VerifyRound: 1, Verdict: &rejected, VerdictHistory: []domain.Verdict{rejected},
+	}
+	handler := NewHandler(newFakeService(view), nil)
+	_, body := getBody(t, handler, "/ui/tasks/9")
+	for _, want := range []string{
+		`investigating`, `Round 1`, `ok: false`, `nginx active`, `active`, `failed`,
+		`pass</th>`, `<td>false</td>`, `nginx still stopped`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("rejected card missing %q", want)
+		}
+	}
+
+	done := view
+	done.ID, done.State = "10", string(domain.StateDone)
+	done.Message = "Done: verify passed (1 checks)"
+	done.VerifyRound = 2
+	done.Verdict = &accepted
+	done.VerdictHistory = []domain.Verdict{rejected, accepted}
+	handler = NewHandler(newFakeService(done), nil)
+	_, body = getBody(t, handler, "/ui/tasks/10")
+	for _, want := range []string{
+		`done`, `Round 1`, `ok: false`, `Round 2`, `ok: true`,
+		`nginx still stopped`, `<td>true</td>`, `checks`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("done card missing %q", want)
+		}
+	}
+
+	legacy := view
+	legacy.ID = "11"
+	legacy.VerdictHistory = nil
+	handler = NewHandler(newFakeService(legacy), nil)
+	_, body = getBody(t, handler, "/ui/tasks/11")
+	if !strings.Contains(body, "Round 1") || !strings.Contains(body, "nginx still stopped") {
+		t.Fatal("card must fall back to the last verdict without history")
+	}
+}
+
+func TestFormsCallServiceAndRedirect(t *testing.T) {
+	svc := newFakeService(samplePlanView())
+	handler := NewHandler(svc, nil)
+
+	resp := postForm(t, handler, "/ui/tasks/7/approve", url.Values{"note": {"go ahead"}})
+	if resp.Code != http.StatusSeeOther || resp.Header().Get("Location") != "/ui/tasks/7" {
+		t.Fatalf("approve = %d location %q", resp.Code, resp.Header().Get("Location"))
+	}
+	if svc.lastNote != "go ahead" {
+		t.Fatalf("approved note = %q", svc.lastNote)
+	}
+	if got := svc.calls[len(svc.calls)-1]; got != "approve:7:go ahead" {
+		t.Fatalf("service call = %q", got)
+	}
+
+	replySvc := newFakeService(domain.TaskView{
+		ID: "8", State: string(domain.StateAwaitingReply), Message: "Question: ok?",
+		UpdatedAt: time.Date(2026, 1, 2, 3, 4, 6, 0, time.UTC),
+	})
+	replyHandler := NewHandler(replySvc, nil)
+	resp = postForm(t, replyHandler, "/ui/tasks/8/reply", url.Values{"text": {"yes"}})
+	if resp.Code != http.StatusSeeOther {
+		t.Fatalf("reply status = %d body=%s", resp.Code, resp.Body.String())
+	}
+	if got := replySvc.calls[len(replySvc.calls)-1]; got != "reply:8:yes" {
+		t.Fatalf("reply call = %q", got)
+	}
+}
+
+func TestRejectWithoutReasonDoesNotMutate(t *testing.T) {
+	svc := newFakeService(samplePlanView())
+	handler := NewHandler(svc, nil)
+	resp := postForm(t, handler, "/ui/tasks/7/reject", url.Values{"reason": {"   "}})
+	if resp.Code != http.StatusConflict {
+		t.Fatalf("empty reject status = %d", resp.Code)
+	}
+	if !strings.Contains(resp.Body.String(), "reject reason must not be empty") {
+		t.Fatalf("empty reject body missing error: %s", resp.Body.String())
+	}
+	view, err := svc.Get(context.Background(), "7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.State != string(domain.StateAwaitingApproval) || view.Decision != nil {
+		t.Fatalf("state mutated on empty reject: %+v", view)
+	}
+	_, page := getBody(t, handler, "/ui/tasks/7")
+	if !strings.Contains(page, `name="reason" required`) {
+		t.Fatal("reject form must require a reason")
+	}
+
+	resp = postForm(t, handler, "/ui/tasks/7/reject", url.Values{"reason": {"too risky"}})
+	if resp.Code != http.StatusSeeOther {
+		t.Fatalf("reject status = %d body=%s", resp.Code, resp.Body.String())
+	}
+	view, _ = svc.Get(context.Background(), "7")
+	if view.Decision == nil || view.Decision.Decision != domain.DecisionReject ||
+		view.Decision.Note != "too risky" {
+		t.Fatalf("reject decision = %+v", view.Decision)
+	}
+}
+
+func TestCreateTaskRedirectsAndValidates(t *testing.T) {
+	svc := newFakeService()
+	handler := NewHandler(svc, nil)
+	resp := postForm(t, handler, "/ui/tasks", url.Values{"text": {"fix nginx"}})
+	if resp.Code != http.StatusSeeOther || resp.Header().Get("Location") != "/ui/tasks/1" {
+		t.Fatalf("create = %d location %q", resp.Code, resp.Header().Get("Location"))
+	}
+	if svc.lastText != "fix nginx" {
+		t.Fatalf("created text = %q", svc.lastText)
+	}
+	resp = postForm(t, handler, "/ui/tasks", url.Values{"text": {"  "}})
+	if resp.Code != http.StatusBadRequest || !strings.Contains(resp.Body.String(), "task text must not be empty") {
+		t.Fatalf("empty create = %d body=%s", resp.Code, resp.Body.String())
+	}
+}
+
+func TestUnknownTaskIsNotFound(t *testing.T) {
+	handler := NewHandler(newFakeService(), nil)
+	if status, _ := getBody(t, handler, "/ui/tasks/999"); status != http.StatusNotFound {
+		t.Fatalf("unknown card status = %d", status)
+	}
+	resp := postForm(t, handler, "/ui/tasks/999/approve", url.Values{"note": {"x"}})
+	if resp.Code != http.StatusNotFound {
+		t.Fatalf("unknown approve status = %d", resp.Code)
+	}
+}
+
+func TestStaticAndAPIMount(t *testing.T) {
+	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"api":%q}`, r.URL.Path)
+	})
+	handler := NewHandler(newFakeService(samplePlanView()), api)
+
+	status, body := getBody(t, handler, "/tasks")
+	if status != http.StatusOK || body != `{"api":"/tasks"}` {
+		t.Fatalf("api /tasks = %d %q", status, body)
+	}
+	status, body = getBody(t, handler, "/tasks/7/events")
+	if status != http.StatusOK || body != `{"api":"/tasks/7/events"}` {
+		t.Fatalf("api subpath = %d %q", status, body)
+	}
+	status, body = getBody(t, handler, "/static/app.js")
+	if status != http.StatusOK || !strings.Contains(body, "EventSource") ||
+		!strings.Contains(body, "exit_code") || !strings.Contains(body, "budget") ||
+		!strings.Contains(body, `fetch("/tasks/"`) || !strings.Contains(body, `"Accept": "application/json"`) {
+		t.Fatalf("app.js = %d missing stream fields", status)
+	}
+	status, _ = getBody(t, handler, "/static/app.css")
+	if status != http.StatusOK {
+		t.Fatalf("app.css status = %d", status)
+	}
+}
+
+func TestThemeBootToggleAndLocalAssets(t *testing.T) {
+	handler := NewHandler(newFakeService(samplePlanView()), nil)
+	for _, path := range []string{"/", "/ui/tasks/7"} {
+		status, body := getBody(t, handler, path)
+		if status != http.StatusOK {
+			t.Fatalf("%s status = %d", path, status)
+		}
+		for _, want := range []string{
+			`<meta name="color-scheme" content="light dark">`,
+			`rel="icon"`, `/static/favicon.svg`,
+			`id="theme-toggle"`, `aria-label=`, `aria-pressed=`,
+			`night-shift-theme`, `localStorage`,
+			`/static/tokens.css`, `/static/app.css`, `/static/theme.js`,
+			`/static/list.js`, `/static/app.js`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s missing %q", path, want)
+			}
+		}
+		for _, forbidden := range []string{"http://", "https://", "//fonts.", "@import"} {
+			if strings.Contains(body, forbidden) {
+				t.Errorf("%s must not reference external resource %q", path, forbidden)
+			}
+		}
+	}
+
+	status, tokens := getBody(t, handler, "/static/tokens.css")
+	if status != http.StatusOK || !strings.Contains(tokens, "color-scheme: light dark") ||
+		!strings.Contains(tokens, "light-dark(") || !strings.Contains(tokens, `data-theme="dark"`) ||
+		strings.Contains(tokens, "http://") || strings.Contains(tokens, "https://") {
+		t.Fatalf("tokens.css = %d, missing local dual-theme tokens", status)
+	}
+	status, themeJS := getBody(t, handler, "/static/theme.js")
+	if status != http.StatusOK || !strings.Contains(themeJS, "night-shift-theme") ||
+		!strings.Contains(themeJS, "localStorage") ||
+		!strings.Contains(themeJS, "prefers-color-scheme") ||
+		!strings.Contains(themeJS, "theme-toggle") {
+		t.Fatalf("theme.js = %d, missing theme toggle logic", status)
+	}
+	for _, name := range []string{"tokens.css", "app.css", "theme.js", "list.js", "app.js", "favicon.svg"} {
+		if status, _ := getBody(t, handler, "/static/"+name); status != http.StatusOK {
+			t.Errorf("/static/%s status = %d", name, status)
+		}
+	}
+}
+
+func TestWebHooksForLiveUpdates(t *testing.T) {
+	handler := NewHandler(newFakeService(samplePlanView()), nil)
+	_, list := getBody(t, handler, "/")
+	for _, want := range []string{`id="task-list"`, `id="refresh-list"`} {
+		if !strings.Contains(list, want) {
+			t.Errorf("list missing %q", want)
+		}
+	}
+	_, card := getBody(t, handler, "/ui/tasks/7")
+	for _, want := range []string{
+		`id="task-card"`, `data-task-id="7"`, `data-state="awaiting_approval"`,
+		`id="task-state"`, `id="task-message"`, `id="event-log"`,
+		`id="usage"`, `id="limits"`, `id="stream-status"`,
+		`class="event-empty"`,
+		`method="post" action="/ui/tasks/7/approve"`,
+		`method="post" action="/ui/tasks/7/reject"`,
+	} {
+		if !strings.Contains(card, want) {
+			t.Errorf("card missing hook %q", want)
+		}
+	}
+	status, listJS := getBody(t, handler, "/static/list.js")
+	if status != http.StatusOK || !strings.Contains(listJS, `"task-list"`) ||
+		!strings.Contains(listJS, `"refresh-list"`) {
+		t.Fatalf("list.js = %d, missing list refresh hooks", status)
+	}
+	_, appJS := getBody(t, handler, "/static/app.js")
+	for _, want := range []string{
+		`/tasks/`, `EventSource`, `exit_code`, `budget`, `input_tokens`, `output_tokens`,
+		`cost_usd`, `turns`, `tool_calls`, `warning_code`, `/ui/tasks/`, `polling`,
+		`.event-empty`,
+	} {
+		if !strings.Contains(appJS, want) {
+			t.Errorf("app.js missing %q", want)
+		}
+	}
+}
+
+func TestCardStylesDoNotInheritPreWrap(t *testing.T) {
+	handler := NewHandler(newFakeService(samplePlanView()), nil)
+	status, css := getBody(t, handler, "/static/app.css")
+	if status != http.StatusOK {
+		t.Fatalf("app.css status = %d", status)
+	}
+	// A blanket pre-wrap on definition values renders template indentation inside
+	// nested lists and tables as blank lines, so it must stay on leaf text classes.
+	for _, block := range strings.Split(css, "}") {
+		selector, body, ok := strings.Cut(block, "{")
+		if !ok || !strings.Contains(body, "white-space: pre-wrap") {
+			continue
+		}
+		if strings.Contains(selector, "dd") || strings.Contains(selector, ".stat") {
+			t.Errorf("pre-wrap on %q would inherit into nested markup", strings.TrimSpace(selector))
+		}
+	}
+	if !strings.Contains(css, ".prewrap") {
+		t.Error("app.css missing .prewrap utility for multi-line text values")
+	}
+}
+
+func TestCardEscapesModelText(t *testing.T) {
+	view := samplePlanView()
+	view.Plan.Summary = `<script>alert(1)</script>`
+	view.Plan.Actions[0].Reason = `"><img src=x onerror=alert(1)>`
+	handler := NewHandler(newFakeService(view), nil)
+	_, body := getBody(t, handler, "/ui/tasks/7")
+	if strings.Contains(body, "<script>alert(1)</script>") ||
+		strings.Contains(body, `<img src=x onerror=alert(1)>`) {
+		t.Fatal("card rendered unescaped model text")
+	}
+	if !strings.Contains(body, "&lt;script&gt;alert(1)&lt;/script&gt;") {
+		t.Fatal("escaped summary missing")
+	}
+}

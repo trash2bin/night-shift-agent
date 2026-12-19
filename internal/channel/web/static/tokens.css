@@ -1,0 +1,103 @@
+/* tokens.css: monochrome design tokens, dual color scheme, type stacks and spacing scale. */
+
+:root {
+  /* System preference drives color-scheme by default; data-theme on <html> overrides it. */
+  color-scheme: light dark;
+
+  /* Font stacks are declared locally and never fetched over the network. */
+  --font-display: "Doto", "Space Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-ui: "Space Grotesk", "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Space Mono", "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Type scale */
+  --size-display: 3rem;
+  --text-heading: 1.5rem;
+  --text-subheading: 1.125rem;
+  --text-body: 1rem;
+  --text-body-sm: 0.875rem;
+  --text-caption: 0.75rem;
+  --text-label: 0.6875rem;
+
+  /* Spacing, 8px base */
+  --space-2xs: 2px;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-2xl: 48px;
+  --space-3xl: 64px;
+  --space-4xl: 96px;
+
+  /* Shape and motion */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+  --duration: 180ms;
+  --ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+
+  /* Palette: warm off-white in light mode, OLED black in dark mode */
+  --black: light-dark(#F5F5F5, #000000);
+  --surface: light-dark(#FFFFFF, #111111);
+  --surface-raised: light-dark(#F0F0F0, #1A1A1A);
+  --border: light-dark(#E8E8E8, #222222);
+  --border-visible: light-dark(#CCCCCC, #333333);
+  --text-disabled: light-dark(#999999, #666666);
+  --text-secondary: light-dark(#666666, #999999);
+  --text-primary: light-dark(#1A1A1A, #E8E8E8);
+  --text-display: light-dark(#000000, #FFFFFF);
+
+  /* Status colors are identical in both themes */
+  --accent: #D71921;
+  --accent-subtle: light-dark(rgba(215, 25, 33, 0.08), rgba(215, 25, 33, 0.16));
+  --success: #4A9E5C;
+  --warning: #D4A843;
+  --interactive: light-dark(#007AFF, #5B9BF6);
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--black);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+a {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--border-visible);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+a:hover { text-decoration-color: var(--text-primary); }
+
+:focus-visible { outline: 2px solid var(--interactive); outline-offset: 2px; }
+
+h1, h2, h3 { margin: 0; font-weight: 500; }
+
+code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+
+::selection {
+  background: var(--text-display);
+  color: var(--black);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; }
+}

@@ -170,14 +170,17 @@ type StatusView struct {
 }
 
 type TaskView struct {
-	ID          string    `json:"id"`
-	State       string    `json:"state"`
-	Message     string    `json:"message"`
-	UpdatedAt   time.Time `json:"updated_at"` // RFC3339 UTC, только веб и GET /tasks/{id}
-	Plan        *Plan     `json:"plan,omitempty"`
-	Verdict     *Verdict  `json:"verdict,omitempty"`
-	VerifyRound int       `json:"verify_round,omitempty"`
-	PlansCount  int       `json:"plans_count"`
+	ID             string     `json:"id"`
+	State          string     `json:"state"`
+	Message        string     `json:"message"`
+	UpdatedAt      time.Time  `json:"updated_at"` // RFC3339 UTC, только веб и GET /tasks/{id}
+	Plan           *Plan      `json:"plan,omitempty"`
+	Decision       *Decision  `json:"decision,omitempty"`
+	Verdict        *Verdict   `json:"verdict,omitempty"`
+	VerdictHistory []Verdict  `json:"verdict_history,omitempty"`
+	VerifyRound    int        `json:"verify_round,omitempty"`
+	AwaitText      string     `json:"await_text,omitempty"`
+	PlansCount     int        `json:"plans_count"`
 }
 
 type Verdict struct {
@@ -197,7 +200,11 @@ type Check struct {
 
 Поля `status` — это `StatusView` (без `updated_at`); `status <id>` — массив из одного элемента.
 `TaskView` — проекция для веба и `GET /tasks/{id}`; журнал пишет `Event`, а не `TaskView`.
-Конфигурационный ключ `verify_rounds` (лимит) и поле вывода `verify_round` — разные имена.
+`decision` показывает записанное решение человека (approve/reject, заметка, план и хэш),
+`await_text` — текст вопроса в `awaiting_reply`. `verdict_history` — вердикты всех состоявшихся
+раундов в порядке раундов (последний дублируется в `verdict`); `verify_round` остаётся номером
+последнего раунда. Конфигурационный ключ `verify_rounds` (лимит) и поле вывода `verify_round` —
+разные имена.
 
 Команды CLI (режимы бинарника `agent`): `serve` (демон, команда по умолчанию в образе),
 `--sandbox-child` (служебный launcher песочницы), `ask <text>`, `status [<id>]`, `approve <id> ["<note>"]`,
@@ -586,6 +593,39 @@ type Event struct {
 - `WarningCode` (например `WarningReplyNotWaiting`) — типизированное поле предупреждения;
 - `Text` у любого события — только для отображения; фронт опирается на `Kind` и типизированные поля
   (`Budget`, `WarningCode`, `Failure`, `Result`, `Error`), а не на текст.
+
+## Веб-интерфейс
+
+Веб-интерфейс отдаётся TCP-слушателем демона на порту `8080` внутри контейнера; unix-сокет CLI
+отдаёт только HTTP/JSON API. Страницы и статика встроены в бинарник (`internal/channel/web`),
+тексты на английском, поля называются как в контрактном JSON. Маршруты:
+
+```
+GET  /                              список задач (поля StatusView + updated_at)
+GET  /ui/tasks/{id}                 карточка задачи: статус, план, решение, вопрос, вердикт
+POST /ui/tasks                      форма text -> Create
+POST /ui/tasks/{id}/approve         форма note -> Approve
+POST /ui/tasks/{id}/reject          форма reason -> Reject (required в форме; пустую причину отклоняет служба)
+POST /ui/tasks/{id}/reply           форма text -> Reply
+GET  /static/tokens.css, app.css, theme.js, list.js, app.js, favicon.svg
+                                    встроенная статика
+```
+
+Статика локальная: внешних шрифтов, CDN и сетевых запросов нет. Тема оформления — дневная
+(warm off-white) и ночная (OLED black); по умолчанию берётся системная `prefers-color-scheme`,
+ручной выбор в шапке хранится в `localStorage` под ключом `night-shift-theme` (`light`/`dark`) и
+применяется inline-скриптом до отрисовки.
+
+Формы вызывают те же методы `TaskService`, что CLI и API, и не имеют своих правил валидации.
+Карточка плана показывает сводку, риск, `plan_hash`, действия (`index`, `kind`, `reason`,
+`repeat`, команда/файл), `preview` (дифф, `new_file`, `size_before`, `sha256_before`, `backup`,
+`rollback`, `risk_tags`, `preconditions`, `model_claims_mismatch`) и записанное `decision`.
+Вердикты рендерятся из `verdict_history` (или последнего `verdict` для старых файлов): итог `ok`,
+проверки (`name`, `expected`, `actual`, `pass`), замечания и номер раунда. После решения формы
+скрываются. Карточка получает поток `GET /tasks/{id}/events`, показывает `usage`, предупреждения
+`limits`/`budget`, последние события `tool`/`command` с `exit_code`, при обрыве переподключается и
+сверяет состояние через `GET /tasks/{id}`; при отсутствии `EventSource` обновляется опросом. При
+`done`/`failed` поток закрывается, список обновляется по кнопке и опросом.
 
 ## Память и мост скрипта
 

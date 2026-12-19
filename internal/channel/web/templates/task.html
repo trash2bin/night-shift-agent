@@ -1,0 +1,185 @@
+{{define "content"}}
+<div class="task-layout">
+  <div id="task-card" class="task-card" data-task-id="{{.View.ID}}" data-state="{{.View.State}}">
+    <header class="task-head">
+      <a class="back-link" href="/">&larr; Tasks</a>
+      <p class="eyebrow">TASK</p>
+      <h1 class="page-title">Task {{.View.ID}}</h1>
+      <p id="task-state" class="state state-{{.View.State}}">{{.View.State}}</p>
+      <p id="task-message" class="task-message">{{.View.Message}}</p>
+    </header>
+
+    {{if .Error}}<p class="error" role="alert"><span class="error-tag">[ERROR]</span> {{.Error}}</p>{{end}}
+
+    <section class="card-section" id="status">
+      <h2>Status</h2>
+      <dl class="stat-grid">
+        <div class="stat"><dt>id</dt><dd id="task-id">{{.View.ID}}</dd></div>
+        <div class="stat stat-time"><dt>updated_at</dt><dd><time datetime="{{.View.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.View.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}</time></dd></div>
+        <div class="stat"><dt>plans_count</dt><dd class="num">{{.View.PlansCount}}</dd></div>
+        {{if .View.VerifyRound}}<div class="stat"><dt>verify_round</dt><dd class="num">{{.View.VerifyRound}}</dd></div>{{end}}
+      </dl>
+    </section>
+
+    {{if .View.Plan}}
+    <section class="card-section" id="plan">
+      <h2>Plan <span class="count">{{.View.Plan.ID}}</span></h2>
+      <dl class="stat-grid">
+        <div class="stat stat-wide"><dt>summary</dt><dd>{{.View.Plan.Summary}}</dd></div>
+        <div class="stat"><dt>risk</dt><dd><span class="risk risk-{{.View.Plan.Risk}}">{{.View.Plan.Risk}}</span></dd></div>
+        <div class="stat"><dt>plan_hash</dt><dd><code>{{.View.Plan.PlanHash}}</code></dd></div>
+      </dl>
+
+      <div class="actions">
+        {{range .View.Plan.Actions}}
+        <article class="action">
+          <header class="action-head">
+            <h3 class="action-title">Action {{.Index}}</h3>
+            <span class="tag">{{.Kind}}</span>
+          </header>
+          <dl class="kv">
+            <div class="kv-row"><dt>reason</dt><dd class="prewrap">{{.Reason}}</dd></div>
+            <div class="kv-row"><dt>repeat</dt><dd class="num">{{.Repeat}}</dd></div>
+            {{if .Command}}
+            <div class="kv-row">
+              <dt>command</dt>
+              <dd><code class="command-line">{{join .Command.Argv " "}}</code>{{if .Command.Stdin}}<pre class="stdin">{{.Command.Stdin}}</pre>{{end}}</dd>
+            </div>
+            {{end}}
+            {{if .File}}
+            <div class="kv-row"><dt>file</dt><dd><code>{{.File.Path}}</code></dd></div>
+            {{end}}
+          </dl>
+          <dl class="facts">
+            <div class="fact"><dt>new_file</dt><dd>{{if .Preview.NewFile}}true{{else}}<span class="muted">false</span>{{end}}</dd></div>
+            <div class="fact"><dt>size_before</dt><dd class="num">{{.Preview.SizeBefore}}</dd></div>
+            <div class="fact"><dt>sha256_before</dt><dd>{{if .Preview.SHA256Before}}<code>{{.Preview.SHA256Before}}</code>{{else}}<span class="muted">&mdash;</span>{{end}}</dd></div>
+            <div class="fact"><dt>backup</dt><dd>{{if .Preview.Backup}}<code>{{.Preview.Backup}}</code>{{else}}<span class="muted">&mdash;</span>{{end}}</dd></div>
+            <div class="fact fact-wide"><dt>rollback</dt><dd class="prewrap">{{if .Preview.Rollback}}{{.Preview.Rollback}}{{else}}<span class="muted">&mdash;</span>{{end}}</dd></div>
+          </dl>
+          <dl class="kv action-meta">
+            <div class="kv-row"><dt>risk_tags</dt><dd>{{if .Preview.RiskTags}}<ul class="risk-tags">{{range .Preview.RiskTags}}<li class="tag">{{.}}</li>{{end}}</ul>{{else}}<span class="muted">none</span>{{end}}</dd></div>
+            <div class="kv-row">
+              <dt>preconditions</dt>
+              <dd>
+                {{if .Preview.Preconditions}}
+                <div class="table-scroll">
+                  <table class="checks preconditions">
+                    <thead><tr><th>kind</th><th>target</th><th>expected</th><th>ok</th></tr></thead>
+                    <tbody>
+                      {{range .Preview.Preconditions}}
+                      <tr data-ok="{{.OK}}"><td>{{.Kind}}</td><td><code>{{.Target}}</code></td><td>{{.Expected}}</td><td>{{.OK}}</td></tr>
+                      {{end}}
+                    </tbody>
+                  </table>
+                </div>
+                {{else}}<span class="muted">none</span>{{end}}
+              </dd>
+            </div>
+          </dl>
+          {{if .Preview.ModelClaimsMismatch}}
+          <div class="warning model-claims-mismatch" role="note">
+            <strong>model_claims_mismatch</strong>
+            <ul>{{range .Preview.ModelClaimsMismatch}}<li>{{.}}</li>{{end}}</ul>
+          </div>
+          {{end}}
+          {{if .Preview.Diff}}
+          <pre class="diff">{{.Preview.Diff}}</pre>
+          {{end}}
+        </article>
+        {{end}}
+      </div>
+    </section>
+    {{end}}
+
+    {{if .View.Decision}}
+    <section class="card-section" id="decision">
+      <h2>Decision</h2>
+      <dl class="kv">
+        <div class="kv-row"><dt>decision</dt><dd><span class="tag tag-decision-{{.View.Decision.Decision}}">{{.View.Decision.Decision}}</span></dd></div>
+        <div class="kv-row"><dt>note</dt><dd class="prewrap">{{.View.Decision.Note}}</dd></div>
+        <div class="kv-row"><dt>plan_id</dt><dd>{{.View.Decision.PlanID}}</dd></div>
+        <div class="kv-row"><dt>plan_hash</dt><dd><code>{{.View.Decision.PlanHash}}</code></dd></div>
+      </dl>
+    </section>
+    {{end}}
+
+    {{if and (eq .View.State "awaiting_approval") (not .View.Decision)}}
+    <section class="card-section" id="decision-form">
+      <h2>Approve or reject</h2>
+      <div class="decision-forms">
+        <form method="post" action="/ui/tasks/{{.View.ID}}/approve" class="approve decision-form">
+          <label class="field-label" for="note">Approval note</label>
+          <textarea id="note" name="note" rows="3" placeholder="Optional"></textarea>
+          <button type="submit" class="btn btn-primary">Approve</button>
+        </form>
+        <form method="post" action="/ui/tasks/{{.View.ID}}/reject" class="reject decision-form">
+          <label class="field-label" for="reason">Rejection reason</label>
+          <textarea id="reason" name="reason" required rows="3"></textarea>
+          <button type="submit" class="btn btn-destructive">Reject</button>
+        </form>
+      </div>
+    </section>
+    {{end}}
+
+    {{if eq .View.State "awaiting_reply"}}
+    <section class="card-section" id="reply-form">
+      <h2>Question</h2>
+      <p class="question">{{.View.AwaitText}}</p>
+      <form method="post" action="/ui/tasks/{{.View.ID}}/reply">
+        <label class="field-label" for="reply">Reply</label>
+        <textarea id="reply" name="text" required rows="3"></textarea>
+        <button type="submit" class="btn btn-primary">Reply</button>
+      </form>
+    </section>
+    {{end}}
+
+    <section class="card-section" id="verification">
+      <h2>Verification</h2>
+      {{if .Rounds}}
+      {{range .Rounds}}
+      <article class="verdict" data-round="{{.Round}}" data-ok="{{.OK}}">
+        <h3 class="verdict-title">Round {{.Round}} &mdash; ok: {{.OK}}</h3>
+        {{if .Checks}}
+        <div class="table-scroll">
+          <table class="checks">
+            <thead><tr><th>name</th><th>expected</th><th>actual</th><th>pass</th></tr></thead>
+            <tbody>
+              {{range .Checks}}
+              <tr data-pass="{{.Pass}}"><td>{{.Name}}</td><td>{{.Expected}}</td><td>{{.Actual}}</td><td>{{.Pass}}</td></tr>
+              {{end}}
+            </tbody>
+          </table>
+        </div>
+        {{else}}
+        <p class="muted">No checks</p>
+        {{end}}
+        <p class="remarks">remarks: {{if .Remarks}}{{.Remarks}}{{else}}none{{end}}</p>
+      </article>
+      {{end}}
+      {{else}}
+      <p class="muted">No verdict yet</p>
+      {{end}}
+    </section>
+  </div>
+
+  <aside id="live" class="live-panel" aria-labelledby="live-title">
+    <div class="live-head">
+      <h2 id="live-title">Live</h2>
+      <p id="stream-status" class="stream-status">connecting</p>
+    </div>
+    <dl class="kv live-stats">
+      <div class="kv-row"><dt>usage</dt><dd id="usage">none</dd></div>
+      <div class="kv-row"><dt>limits</dt><dd id="limits">none</dd></div>
+    </dl>
+    <div class="event-log-wrap">
+      <table id="event-log" class="data-table event-table">
+        <thead><tr><th>ts</th><th>event</th><th>details</th></tr></thead>
+        <tbody>
+          <tr class="event-empty"><td colspan="3">No events yet</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </aside>
+</div>
+{{end}}

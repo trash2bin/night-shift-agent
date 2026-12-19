@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!-- Monochrome mark matching the header brand dot; follows the OS color scheme. -->
+  <style>
+    .bg { fill: #111111; }
+    .fg { fill: #FFFFFF; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #F5F5F5; }
+      .fg { fill: #111111; }
+    }
+  </style>
+  <rect class="bg" width="32" height="32" rx="6"/>
+  <rect class="fg" x="9" y="9" width="12" height="12"/>
+  <rect fill="#D71921" x="21" y="21" width="4" height="4"/>
+</svg>

@@ -16,6 +16,7 @@ import (
 
 	"github.com/trash2bin/night-shift-agent/internal/agents/ops"
 	"github.com/trash2bin/night-shift-agent/internal/channel/control"
+	"github.com/trash2bin/night-shift-agent/internal/channel/web"
 	"github.com/trash2bin/night-shift-agent/internal/config"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/executor"
@@ -29,9 +30,17 @@ import (
 	"github.com/trash2bin/night-shift-agent/internal/target"
 )
 
-const shutdownTimeout = 5 * time.Second
+const (
+	shutdownTimeout = 5 * time.Second
+	// webListenAddr зафиксирован контрактом: порт 8080 внутри контейнера.
+	webListenAddr = ":8080"
+)
 
 func runServe(ctx context.Context, cfgPath string, logger *slog.Logger) error {
+	return runServeOn(ctx, cfgPath, logger, webListenAddr)
+}
+
+func runServeOn(ctx context.Context, cfgPath string, logger *slog.Logger, listenWeb string) error {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return err
@@ -195,50 +204,73 @@ func runServe(ctx context.Context, cfgPath string, logger *slog.Logger) error {
 	if err != nil {
 		return noteSetupFailure(err)
 	}
-	return serveControlSocket(ctx, cfg.ControlSocket, service, logger)
+	return serveListeners(ctx, cfg.ControlSocket, listenWeb, service, logger)
 }
 
-func serveControlSocket(
+func serveListeners(
 	ctx context.Context,
 	socketPath string,
+	webAddr string,
 	service *orchestrator.Service,
 	logger *slog.Logger,
 ) error {
 	if err := prepareControlSocket(socketPath); err != nil {
 		return err
 	}
-	listener, err := net.Listen("unix", socketPath)
+	unixListener, err := net.Listen("unix", socketPath)
 	if err != nil {
 		return fmt.Errorf("listen control socket %s: %w", socketPath, err)
 	}
 	defer func() {
-		_ = listener.Close()
+		_ = unixListener.Close()
 		_ = os.Remove(socketPath)
 	}()
 	if err := os.Chmod(socketPath, 0o600); err != nil {
 		return fmt.Errorf("chmod control socket %s: %w", socketPath, err)
 	}
-	server := &http.Server{Handler: control.NewHandler(service, control.Options{})}
-	serveErr := make(chan error, 1)
-	go func() {
-		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			select {
-			case serveErr <- err:
-			default:
+	webListener, err := net.Listen("tcp", webAddr)
+	if err != nil {
+		return fmt.Errorf("listen web interface %s: %w", webAddr, err)
+	}
+	defer func() { _ = webListener.Close() }()
+
+	api := control.NewHandler(service, control.Options{})
+	servers := []*http.Server{
+		{Handler: api},
+		{Handler: web.NewHandler(service, api)},
+	}
+	listeners := []net.Listener{unixListener, webListener}
+	names := []string{"control", "web"}
+	serveErr := make(chan error, len(servers))
+	for i := range servers {
+		go func(i int) {
+			if err := servers[i].Serve(listeners[i]); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				select {
+				case serveErr <- fmt.Errorf("serve %s: %w", names[i], err):
+				default:
+				}
 			}
-		}
-	}()
+		}(i)
+	}
 	logger.Info("task service listening", "socket", socketPath)
+	logger.Info("web interface listening", "addr", webListener.Addr().String())
 	select {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
-		if err := server.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("shutdown control server: %w", err)
+		for i, server := range servers {
+			if err := server.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				return fmt.Errorf("shutdown %s server: %w", names[i], err)
+			}
 		}
 		return nil
 	case err := <-serveErr:
-		return fmt.Errorf("serve control socket: %w", err)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		for _, server := range servers {
+			_ = server.Shutdown(shutdownCtx)
+		}
+		return err
 	}
 }
 

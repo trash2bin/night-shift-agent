@@ -16,19 +16,20 @@ const (
 // Сохраняемое состояние задачи. Один JSON-файл задачи на volume состояния; переходы
 // и проверки выполняет оркестратор, домен хранит данные и правила переходов.
 type Task struct {
-	ID          TaskID        `json:"id"`
-	Text        string        `json:"text"` // исходная задача из ask
-	State       State         `json:"state"`
-	Message     string        `json:"message"`                // одна строка для status, собирается кодом
-	Draft       *Draft        `json:"draft,omitempty"`        // nil: черновик закрыт или не открывался
-	Plan        *Plan         `json:"plan,omitempty"`         // текущий предложенный план
-	PlansCount  int           `json:"plans_count"`            // счётчик принятых планов задачи
-	Pool        ApprovedPool  `json:"pool,omitempty"`         // пул одобренных действий со счётчиками
-	Decision    *Decision     `json:"decision,omitempty"`     // решение по текущему плану
-	Verdict     *Verdict      `json:"verdict,omitempty"`      // последний вердикт проверки
-	VerifyRound int           `json:"verify_round,omitempty"` // номер последнего раунда проверки
-	Failed      FailureReason `json:"failed,omitempty"`       // код причины при состоянии failed
-	FailedFrom  State         `json:"failed_from,omitempty"`  // состояние, из которого задача ушла в failed
+	ID             TaskID        `json:"id"`
+	Text           string        `json:"text"` // исходная задача из ask
+	State          State         `json:"state"`
+	Message        string        `json:"message"`                   // одна строка для status, собирается кодом
+	Draft          *Draft        `json:"draft,omitempty"`           // nil: черновик закрыт или не открывался
+	Plan           *Plan         `json:"plan,omitempty"`            // текущий предложенный план
+	PlansCount     int           `json:"plans_count"`               // счётчик принятых планов задачи
+	Pool           ApprovedPool  `json:"pool,omitempty"`            // пул одобренных действий со счётчиками
+	Decision       *Decision     `json:"decision,omitempty"`        // решение по текущему плану
+	Verdict        *Verdict      `json:"verdict,omitempty"`         // последний вердикт проверки
+	VerdictHistory []Verdict     `json:"verdict_history,omitempty"` // вердикты всех состоявшихся раундов
+	VerifyRound    int           `json:"verify_round,omitempty"`    // номер последнего раунда проверки
+	Failed         FailureReason `json:"failed,omitempty"`          // код причины при состоянии failed
+	FailedFrom     State         `json:"failed_from,omitempty"`     // состояние, из которого задача ушла в failed
 
 	Executions  []ExecutionFact `json:"executions,omitempty"`   // факты исполнения действий для проверки
 	AwaitText   string          `json:"await_text,omitempty"`   // текст вопроса для сообщения awaiting_reply

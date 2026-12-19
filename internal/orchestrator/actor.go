@@ -501,6 +501,7 @@ func (a *taskActor) verdictSelf(v domain.Verdict) (domain.Task, error) {
 	}
 	next, err := applyTransition(a.task, event, func(next *domain.Task) error {
 		next.Verdict = &verdictCopy
+		next.VerdictHistory = append(append([]domain.Verdict(nil), next.VerdictHistory...), verdictCopy)
 		next.VerifyRound = round
 		next.Message = ""
 		if v.OK {

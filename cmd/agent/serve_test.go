@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,11 +94,19 @@ func TestServeStartsControlSocketAndServesStatus(t *testing.T) {
 	t.Setenv("TARGET_SSH_USER", "ops")
 	t.Setenv("TARGET_SSH_KEY", keyPath)
 
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	webAddr := probe.Addr().String()
+	if err := probe.Close(); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	done := make(chan error, 1)
-	go func() { done <- runServe(ctx, cfgPath, logger) }()
+	go func() { done <- runServeOn(ctx, cfgPath, logger, webAddr) }()
 
 	client := cli.New(socketPath)
 	var output bytes.Buffer
@@ -128,6 +137,32 @@ func TestServeStartsControlSocketAndServesStatus(t *testing.T) {
 	if strings.TrimSpace(output.String()) != "[]" {
 		t.Fatalf("status = %q, want []", output.String())
 	}
+	httpClient := &http.Client{Timeout: time.Second}
+	var webBody []byte
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		resp, getErr := httpClient.Get("http://" + webAddr + "/")
+		if getErr == nil {
+			webBody, _ = io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK && strings.Contains(string(webBody), "<title>Tasks</title>") {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("web interface did not answer: err=%v body=%s", getErr, webBody)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	resp, err := httpClient.Get("http://" + webAddr + "/tasks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	webBody, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || strings.TrimSpace(string(webBody)) != "[]" {
+		t.Fatalf("tcp api status = %d body=%q", resp.StatusCode, webBody)
+	}
 	cancel()
 	select {
 	case err := <-done:
@@ -143,5 +178,9 @@ func TestServeStartsControlSocketAndServesStatus(t *testing.T) {
 	if conn, err := net.DialTimeout("unix", socketPath, 100*time.Millisecond); err == nil {
 		_ = conn.Close()
 		t.Fatal("control socket still accepts connections after shutdown")
+	}
+	if resp, err := httpClient.Get("http://" + webAddr + "/"); err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("web listener still accepts connections after shutdown")
 	}
 }
