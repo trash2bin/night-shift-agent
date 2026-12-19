@@ -76,6 +76,67 @@ func TestEvaluatePreconditionsEmptyFileAndTruncatedHash(t *testing.T) {
 	}
 }
 
+func TestEvaluatePreconditionsExecutable(t *testing.T) {
+	s := NewScripted([]ScriptedEntry{
+		{Argv: []string{"command", "-v", "bash"}, Result: Result{ExitCode: 0, Stdout: []byte("/usr/bin/bash\n")}},
+		{Argv: []string{"command", "-v", "python3"}, Result: Result{ExitCode: 1}},
+	})
+	pre := []domain.Precondition{
+		{Kind: "executable", Target: "bash", Expected: ExpectedExists},
+		{Kind: "executable", Target: "python3", Expected: ExpectedExists},
+	}
+	got, err := EvaluatePreconditions(context.Background(), s, pre)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got[0].OK || got[1].OK {
+		t.Fatalf("executable preconditions = %+v", got)
+	}
+}
+
+func TestEvaluatePreconditionsExecutableErrorsAreNotMissing(t *testing.T) {
+	pre := []domain.Precondition{{Kind: "executable", Target: "bash", Expected: ExpectedExists}}
+	for _, tc := range []struct {
+		name string
+		res  Result
+		err  error
+	}{
+		{"timeout", Result{TimedOut: true, ExitCode: TimeoutExitCode}, nil},
+		{"transport error", Result{}, errors.New("ssh down")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewScripted([]ScriptedEntry{{Argv: []string{"command", "-v", "bash"}, Result: tc.res, Err: tc.err}})
+			if _, err := EvaluatePreconditions(context.Background(), s, pre); err == nil {
+				t.Fatalf("executable %s must fail the precondition, not report missing", tc.name)
+			}
+		})
+	}
+
+	blank := NewScripted([]ScriptedEntry{{
+		Argv: []string{"command", "-v", "bash"}, Result: Result{ExitCode: 0, Stdout: []byte("  \n")},
+	}})
+	got, err := EvaluatePreconditions(context.Background(), blank, pre)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].OK {
+		t.Fatalf("blank interpreter path must not count as executable: %+v", got[0])
+	}
+
+	missing := NewScripted([]ScriptedEntry{{
+		Argv: []string{"command", "-v", "python3"}, Result: Result{ExitCode: 1},
+	}})
+	got, err = EvaluatePreconditions(context.Background(), missing, []domain.Precondition{{
+		Kind: "executable", Target: "python3", Expected: ExpectedMissing,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got[0].OK {
+		t.Fatalf("missing interpreter precondition = %+v", got[0])
+	}
+}
+
 func TestEvaluatePreconditionsTimeoutIsNotMissing(t *testing.T) {
 	path := "/opt/app/new.conf"
 	s := NewScripted([]ScriptedEntry{

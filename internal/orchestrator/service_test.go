@@ -886,8 +886,7 @@ func TestFullLifecycleJournalAndVerdict(t *testing.T) {
 
 func TestEventsStreamStateAndCloseOnTerminal(t *testing.T) {
 	h := newServiceHarness(t, nil)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	id, err := h.svc.Create(context.Background(), "fix")
 	if err != nil {
 		t.Fatal(err)

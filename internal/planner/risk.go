@@ -128,7 +128,7 @@ func planRisk(actions []domain.Action) domain.Risk {
 	for _, action := range actions {
 		for _, tag := range action.Preview.RiskTags {
 			switch tag {
-			case "service_restart", "data_write":
+			case "service_restart", "data_write", "target_script":
 				return domain.RiskHigh
 			case "config_write", "file_overwrite", "new_file", "package_install":
 				risk = domain.RiskMedium

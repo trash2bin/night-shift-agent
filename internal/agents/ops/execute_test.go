@@ -14,6 +14,7 @@ import (
 
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/executor"
+	"github.com/trash2bin/night-shift-agent/internal/journal"
 	"github.com/trash2bin/night-shift-agent/internal/target"
 )
 
@@ -367,5 +368,130 @@ func TestExecutePlanActionRefusalDoesNotAddFact(t *testing.T) {
 	}
 	if len(task.Executions) != 0 {
 		t.Fatalf("executions after refusal = %+v", task.Executions)
+	}
+}
+
+func TestExecuteFileWriteFailureDoesNotTrackWrittenPath(t *testing.T) {
+	const filePath = "/tmp/failed-write"
+	h := newHarness(t,
+		target.ScriptedEntry{Argv: []string{"stat", "-c", "%F", "--", filePath}, Result: target.Result{ExitCode: 1, Stderr: []byte("stat: cannot stat '" + filePath + "': No such file or directory\n")}},
+		target.ScriptedEntry{Argv: []string{"stat", "-c", "%F", "--", "/tmp"}, Result: target.Result{ExitCode: 0, Stdout: []byte("directory\n")}},
+		target.ScriptedEntry{Argv: []string{"readlink", "-f", "--", filePath}, Result: target.Result{ExitCode: 0, Stdout: []byte(filePath + "\n")}},
+		target.ScriptedEntry{Argv: []string{"/bin/bash", "-c", `cat > "$1"`, "_", filePath}, Result: target.Result{ExitCode: 1, Stderr: []byte("disk full\n")}},
+	)
+	task := preparePlan(t, h, `[{"kind":"file_write","file":{"path":"`+filePath+`","content":"x=1\n"}}]`)
+	approveTask(t, h, task, false)
+	out, err := h.call(t, "execute_plan_action", `{"plan_id":"7-1","index":1}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res executor.ExecutionResult
+	if err := json.Unmarshal(out, &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.ExitCode != 1 || res.Kind != domain.ActionKindFileWrite {
+		t.Fatalf("failed file_write result = %+v", res)
+	}
+	task, err = h.repo.Get("7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(task.WrittenPaths) != 0 {
+		t.Fatalf("written paths after failed file_write = %v, want empty", task.WrittenPaths)
+	}
+	if len(task.Executions) != 1 || task.Executions[0].ExitCode != 1 || task.Executions[0].File == nil {
+		t.Fatalf("executions after failed file_write = %+v", task.Executions)
+	}
+}
+
+func TestAppendUniquePathDeduplicates(t *testing.T) {
+	got := appendUniquePath(nil, "/tmp/a")
+	got = appendUniquePath(got, "/tmp/b")
+	got = appendUniquePath(got, "/tmp/a")
+	if len(got) != 2 || got[0] != "/tmp/a" || got[1] != "/tmp/b" {
+		t.Fatalf("paths = %v", got)
+	}
+}
+
+func TestExecuteScriptActionEchoCountersAndJournal(t *testing.T) {
+	const content = "set -eu\necho script-ok\n"
+	h := newHarness(t,
+		target.ScriptedEntry{Argv: []string{"command", "-v", "bash"}, Result: target.Result{ExitCode: 0, Stdout: []byte("/usr/bin/bash\n")}},
+		target.ScriptedEntry{Argv: []string{"bash", "-s"}, Result: target.Result{ExitCode: 0, Stdout: []byte("script-ok\n")}},
+	)
+	task := preparePlan(t, h, `[{"kind":"script","script":{"interpreter":"bash","content":"set -eu\necho script-ok\n"},"reason":"probe","repeat":2}]`)
+	approveTask(t, h, task, false)
+	out, err := h.call(t, "execute_plan_action", `{"plan_id":"7-1","index":1}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res executor.ExecutionResult
+	if err := json.Unmarshal(out, &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Kind != domain.ActionKindScript || res.Action.Script == nil ||
+		res.Action.Script.Interpreter != "bash" || res.Action.Script.Size != len(content) ||
+		res.ExitCode != 0 || res.Stdout != "script-ok\n" || res.ExecutionsUsed != 1 || res.ExecutionsLimit != 2 {
+		t.Fatalf("script execution result = %+v", res)
+	}
+	events := h.journalEvents(t)
+	var scriptEvent *journal.Event
+	for i := range events {
+		if events[i].Type == "command" && strings.HasPrefix(events[i].Content, "script bash sha256=") {
+			scriptEvent = &events[i]
+		}
+	}
+	if scriptEvent == nil || scriptEvent.Actor != "ops" || scriptEvent.ExitCode == nil || *scriptEvent.ExitCode != 0 ||
+		scriptEvent.OutputFile == "" {
+		t.Fatalf("script journal event missing: %+v", events)
+	}
+	var sawStdin bool
+	for _, call := range h.scripted.Calls() {
+		if call.Argv[0] == "bash" && call.Argv[1] == "-s" {
+			sawStdin = string(call.Stdin) == content
+		}
+	}
+	if !sawStdin {
+		t.Fatal("script content was not passed via stdin")
+	}
+}
+
+func TestExecuteFileWriteTracksWrittenPathAndRejectsCommand(t *testing.T) {
+	const filePath = "/tmp/created-by-agent"
+	h := newHarness(t,
+		target.ScriptedEntry{Argv: []string{"stat", "-c", "%F", "--", filePath}, Result: target.Result{ExitCode: 1, Stderr: []byte("stat: cannot stat '/tmp/created-by-agent': No such file or directory\n")}},
+		target.ScriptedEntry{Argv: []string{"stat", "-c", "%F", "--", "/tmp"}, Result: target.Result{ExitCode: 0, Stdout: []byte("directory\n")}},
+		target.ScriptedEntry{Argv: []string{"readlink", "-f", "--", filePath}, Result: target.Result{ExitCode: 0, Stdout: []byte(filePath + "\n")}},
+		target.ScriptedEntry{Argv: []string{"/bin/bash", "-c", `cat > "$1"`, "_", filePath}, Result: target.Result{ExitCode: 0}},
+	)
+	task := preparePlan(t, h, `[{"kind":"file_write","file":{"path":"`+filePath+`","content":"x=1\n"}}]`)
+	approveTask(t, h, task, false)
+	if _, err := h.call(t, "execute_plan_action", `{"plan_id":"7-1","index":1}`); err != nil {
+		t.Fatal(err)
+	}
+	task, err := h.repo.Get("7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(task.WrittenPaths) != 1 || task.WrittenPaths[0] != filePath {
+		t.Fatalf("written paths = %v, want [%s]", task.WrittenPaths, filePath)
+	}
+	beforeCalls := len(h.scripted.Calls())
+	if _, err := h.call(t, "start_plan", `{"title":"follow-up"}`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.call(t, "add_actions", `{"actions":[{"kind":"command","command":{"argv":["`+filePath+`"]}}]}`)
+	if err == nil || !strings.Contains(err.Error(), "script_action_required") {
+		t.Fatalf("command on written path = %v, want script_action_required", err)
+	}
+	if got := len(h.scripted.Calls()); got != beforeCalls {
+		t.Fatalf("written path check touched target: calls %d -> %d", beforeCalls, got)
+	}
+	task, err = h.repo.Get("7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.Draft == nil || len(task.Draft.Actions) != 0 || task.Draft.AddCalls != 0 {
+		t.Fatalf("draft after written path refusal = %+v", task.Draft)
 	}
 }

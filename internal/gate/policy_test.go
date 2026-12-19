@@ -77,6 +77,21 @@ func TestPolicyValidationRejects(t *testing.T) {
 	}
 }
 
+func TestPolicyWithoutOptionalWrappersStillValid(t *testing.T) {
+	policy, err := parsePolicy(mutatePolicyJSON(t, func(doc map[string]any) {
+		wrappers := doc["wrappers"].(map[string]any)
+		for _, name := range []string{"nohup", "setsid", "stdbuf", "ionice", "time"} {
+			delete(wrappers, name)
+		}
+	}))
+	if err != nil {
+		t.Fatalf("parsePolicy without optional wrappers: %v", err)
+	}
+	if got := policy.Wrappers.Nohup.Command; got != "" {
+		t.Fatalf("absent nohup wrapper command = %q", got)
+	}
+}
+
 func TestPolicyFullOverride(t *testing.T) {
 	policy, err := parsePolicy(mutatePolicyJSON(t, func(doc map[string]any) {
 		doc["wrappers"].(map[string]any)["max_depth"] = 2

@@ -120,10 +120,18 @@
           </div>
           {{end}}
 
+          {{if .Script}}
+          <div class="command-block script-block">
+            <p class="field-label" data-i18n="action.script">script</p>
+            <p class="script-interpreter"><span class="field-label" data-i18n="action.interpreter">interpreter</span> <code>{{.Script.Interpreter}}</code></p>
+            <pre class="script-code">{{.Script.Content}}</pre>
+          </div>
+          {{end}}
+
           {{if .Preview.RiskTags}}
           <div class="meta-line">
             <span class="field-label" data-i18n="action.riskTags">risk_tags</span>
-            <ul class="risk-tags">{{range .Preview.RiskTags}}<li class="tag">{{.}}</li>{{end}}</ul>
+            <ul class="risk-tags">{{range .Preview.RiskTags}}<li class="tag"{{if eq . "target_script"}} data-i18n="risk.target_script"{{end}}>{{.}}</li>{{end}}</ul>
           </div>
           {{end}}
 

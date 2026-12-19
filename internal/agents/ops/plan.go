@@ -33,9 +33,10 @@ type AddActionsInput struct {
 
 // одно действие в пачке add_actions.
 type ActionRequest struct {
-	Kind    string          `json:"kind" jsonschema:"enum=command,enum=file_write"`
+	Kind    string          `json:"kind" jsonschema:"enum=command,enum=file_write,enum=script"`
 	Command *CommandRequest `json:"command,omitempty"`
 	File    *FileRequest    `json:"file,omitempty"`
+	Script  *ScriptRequest  `json:"script,omitempty"`
 	Reason  string          `json:"reason,omitempty"`
 	Repeat  *int            `json:"repeat,omitempty"`
 }
@@ -50,6 +51,12 @@ type CommandRequest struct {
 type FileRequest struct {
 	Path    string `json:"path" jsonschema:"minLength=1"`
 	Content string `json:"content"`
+}
+
+// явный скрипт на target: интерпретатор и полное содержимое.
+type ScriptRequest struct {
+	Interpreter string `json:"interpreter" jsonschema:"enum=bash,enum=python3"`
+	Content     string `json:"content" jsonschema:"minLength=1"`
 }
 
 // аргументы finish_plan.
@@ -91,21 +98,37 @@ func (t *Toolbox) addActions(ctx context.Context, _ string, in AddActionsInput) 
 	if err != nil {
 		return planner.AddResult{}, err
 	}
-	var result planner.AddResult
-	var ruleErr *planner.RuleError
-	_, err = t.mutateActive(ctx, "", func(task *domain.Task) error {
-		added, addErr := t.planner.AddActions(task.Draft, raw)
-		if addErr != nil {
-			ruleErr, _ = errors.AsType[*planner.RuleError](addErr)
-			return addErr
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	task, err := t.requireActive(ctx)
+	if err != nil {
+		return planner.AddResult{}, err
+	}
+	if task.Draft == nil {
+		return planner.AddResult{}, errors.New("no_open_draft: plan draft is not open")
+	}
+	orig := *task.Draft
+	next := orig
+	next.Actions = append([]domain.Action(nil), orig.Actions...)
+	result, addErr := t.planner.AddActions(ctx, task.ID, &next, task.WrittenPaths, raw)
+	if addErr != nil {
+		if ruleErr, ok := errors.AsType[*planner.RuleError](addErr); ok {
+			t.noteCode("gate refused plan action: " + shared.TruncateRunes(ruleErr.Error(), 300))
 		}
-		result = added
+		return planner.AddResult{}, addErr
+	}
+	_, err = t.mutateActive(ctx, "", func(cur *domain.Task) error {
+		if cur.Draft == nil {
+			return errors.New("no_open_draft: plan draft is not open")
+		}
+		if cur.Draft.AddCalls != orig.AddCalls || len(cur.Draft.Actions) != len(orig.Actions) || cur.Draft.Title != orig.Title {
+			return errors.New("plan_stale: draft changed while adding actions")
+		}
+		copyDraft := next
+		cur.Draft = &copyDraft
 		return nil
 	})
 	if err != nil {
-		if ruleErr != nil {
-			t.noteCode("gate refused plan action: " + shared.TruncateRunes(ruleErr.Error(), 300))
-		}
 		return planner.AddResult{}, err
 	}
 	return result, nil

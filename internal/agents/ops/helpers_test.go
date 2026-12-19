@@ -94,6 +94,9 @@ func (defaultClassifier) ClassifyFileWritePath(raw string) gate.Result {
 func (defaultClassifier) EffectiveArgv(argv []string) ([]string, bool) {
 	return gate.ClassifyEffectiveArgv(argv)
 }
+func (defaultClassifier) IsScriptCommand(argv []string) bool {
+	return gate.IsScriptCommand(argv)
+}
 
 type fakeSandbox struct {
 	mu     sync.Mutex

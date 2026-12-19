@@ -119,6 +119,15 @@ func (r *Reloader) EffectiveArgv(argv []string) ([]string, bool) {
 	return engine.EffectiveArgv(argv)
 }
 
+// IsScriptCommand сообщает, что argv запускает оболочку или интерпретатор из политики.
+func (r *Reloader) IsScriptCommand(argv []string) bool {
+	r.mu.Lock()
+	r.reloadIfChangedLocked()
+	engine := r.engine
+	r.mu.Unlock()
+	return engine.IsScriptCommand(argv)
+}
+
 // Engine возвращает текущий неизменяемый снимок движка.
 func (r *Reloader) Engine() *Engine {
 	r.mu.Lock()

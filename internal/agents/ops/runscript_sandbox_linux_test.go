@@ -67,7 +67,7 @@ open("marker.txt", "w").write("ok")
 		t.Fatalf("run_script output = %+v", out)
 	}
 	cwd := ""
-	for _, line := range strings.Split(out.Stdout, "\n") {
+	for line := range strings.SplitSeq(out.Stdout, "\n") {
 		if path, ok := strings.CutPrefix(line, "cwd="); ok {
 			cwd = strings.TrimSpace(path)
 		}

@@ -3,6 +3,7 @@ package orchestrator
 
 import (
 	"log/slog"
+	"maps"
 
 	"github.com/trash2bin/night-shift-agent/internal/config"
 	"github.com/trash2bin/night-shift-agent/internal/sandbox"
@@ -12,9 +13,7 @@ import (
 func SandboxLauncherOptions(cfg config.Config, logger *slog.Logger) sandbox.LauncherOptions {
 	s := cfg.Sandbox
 	env := make(map[string]string, len(s.Env))
-	for key, value := range s.Env {
-		env[key] = value
-	}
+	maps.Copy(env, s.Env)
 	return sandbox.LauncherOptions{
 		Interpreter:   s.Python,
 		WorkspaceRoot: s.WorkspaceRoot,

@@ -1,0 +1,20 @@
+# compose.yaml: компонентный стенд слоя 2 — контейнер с sshd и пользователем ops для тестов без модели.
+services:
+  target:
+    image: night-shift-stand-target:latest
+    build:
+      context: ../../lab/target
+      dockerfile: Dockerfile
+    hostname: component-target
+    entrypoint: ["/bin/sh", "/opt/component/entrypoint.sh"]
+    ports:
+      - "127.0.0.1:${COMPONENT_SSH_PORT:-2222}:22"
+    volumes:
+      - type: bind
+        source: ./entrypoint.sh
+        target: /opt/component/entrypoint.sh
+        read_only: true
+      - type: bind
+        source: ${STAND_LAB_SSH_PUBKEY_HOST:-../../secrets/lab_key.pub}
+        target: /run/component/authorized_keys
+        read_only: true

@@ -5,11 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -643,5 +645,230 @@ func TestExecuteTimeoutErrorMapsTo124(t *testing.T) {
 	}
 	if len(events) != 1 || events[0].ExitCode == nil || *events[0].ExitCode != 124 {
 		t.Fatalf("timeout journal = %+v", events)
+	}
+}
+
+func scriptAction(index int, interpreter, content string, repeat int, pre ...domain.Precondition) domain.Action {
+	return domain.Action{
+		Index:   index,
+		Kind:    domain.ActionKindScript,
+		Script:  &domain.ScriptAction{Interpreter: interpreter, Content: content},
+		Reason:  "script action",
+		Repeat:  repeat,
+		Preview: domain.Preview{Preconditions: pre, RiskTags: []string{"target_script"}},
+	}
+}
+
+func TestExecuteScriptBashAndPythonUseStdinAndJournal(t *testing.T) {
+	const bashCode = "echo from-bash\n"
+	const pyCode = "print('from-python')\n"
+	h := newExecHarness(t, []target.ScriptedEntry{
+		{Argv: []string{"command", "-v", "bash"}, Result: target.Result{ExitCode: 0, Stdout: []byte("/usr/bin/bash\n")}},
+		{Argv: []string{"command", "-v", "python3"}, Result: target.Result{ExitCode: 0, Stdout: []byte("/usr/bin/python3\n")}},
+		{Argv: []string{"bash", "-s"}, Result: target.Result{ExitCode: 0, Stdout: []byte("from-bash\n")}},
+		{Argv: []string{"python3", "-"}, Result: target.Result{ExitCode: 0, Stdout: []byte("from-python\n")}},
+	})
+	preBash := domain.Precondition{Kind: "executable", Target: "bash", Expected: "exists", OK: true}
+	prePython := domain.Precondition{Kind: "executable", Target: "python3", Expected: "exists", OK: true}
+	task := newApprovedTask(t, "7", []domain.Action{
+		scriptAction(1, "bash", bashCode, 2, preBash),
+		scriptAction(2, "python3", pyCode, 1, prePython),
+	})
+
+	res, err := h.exec.ExecuteAction(context.Background(), &task, "7-1", 1)
+	if err != nil {
+		t.Fatalf("bash script: %v", err)
+	}
+	if res.Kind != domain.ActionKindScript || res.Action.Script == nil ||
+		res.Action.Script.Interpreter != "bash" || res.Action.Script.Size != len(bashCode) {
+		t.Fatalf("bash echo = %+v", res.Action)
+	}
+	bashSum := sha256.Sum256([]byte(bashCode))
+	if res.Action.Script.SHA256 != hex.EncodeToString(bashSum[:]) {
+		t.Fatalf("bash echo sha = %s", res.Action.Script.SHA256)
+	}
+	if res.ExitCode != 0 || res.Stdout != "from-bash\n" || res.ExecutionsUsed != 1 {
+		t.Fatalf("bash res = %+v", res)
+	}
+	if res, err = h.exec.ExecuteAction(context.Background(), &task, "7-1", 1); err != nil || res.ExecutionsUsed != 2 {
+		t.Fatalf("bash repeat res=%+v err=%v", res, err)
+	}
+	if _, err := h.exec.ExecuteAction(context.Background(), &task, "7-1", 1); !errors.Is(err, ErrActionExhausted) {
+		t.Fatalf("bash third err = %v, want exhausted", err)
+	}
+
+	res, err = h.exec.ExecuteAction(context.Background(), &task, "7-1", 2)
+	if err != nil || res.ExitCode != 0 || res.Stdout != "from-python\n" || res.Action.Script.Interpreter != "python3" {
+		t.Fatalf("python script res=%+v err=%v", res, err)
+	}
+
+	var bashCalls, pyCalls int
+	for _, call := range h.stub.Calls() {
+		switch call.Argv[0] {
+		case "bash":
+			bashCalls++
+			if string(call.Stdin) != bashCode || call.Argv[1] != "-s" {
+				t.Fatalf("bash call = %+v", call)
+			}
+		case "python3":
+			pyCalls++
+			if string(call.Stdin) != pyCode || call.Argv[1] != "-" {
+				t.Fatalf("python call = %+v", call)
+			}
+		}
+	}
+	if bashCalls != 2 || pyCalls != 1 {
+		t.Fatalf("script calls bash=%d python=%d, want 2 and 1", bashCalls, pyCalls)
+	}
+
+	events, err := journal.Read(h.journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var scriptEvents []journal.Event
+	for _, ev := range events {
+		if strings.HasPrefix(ev.Content, "script ") {
+			scriptEvents = append(scriptEvents, ev)
+		}
+	}
+	if len(scriptEvents) != 3 {
+		t.Fatalf("script events = %+v", scriptEvents)
+	}
+	bashLabel := "script bash sha256=" + hex.EncodeToString(bashSum[:])
+	if scriptEvents[0].Content != bashLabel || scriptEvents[0].Actor != journal.ActorOps ||
+		scriptEvents[0].ExitCode == nil || *scriptEvents[0].ExitCode != 0 || scriptEvents[0].OutputFile == "" {
+		t.Fatalf("bash journal event = %+v", scriptEvents[0])
+	}
+	if _, err := os.Stat(scriptEvents[0].OutputFile); err != nil {
+		t.Fatalf("script output artifact missing: %v", err)
+	}
+}
+
+func TestExecuteScriptTimeoutTransportAndStaleInterpreter(t *testing.T) {
+	h := newExecHarness(t, []target.ScriptedEntry{
+		{Argv: []string{"command", "-v", "bash"}, Result: target.Result{ExitCode: 0, Stdout: []byte("/usr/bin/bash\n")}},
+		{Argv: []string{"command", "-v", "python3"}, Result: target.Result{ExitCode: 1}},
+		{Argv: []string{"bash", "-s"}, Result: target.Result{TimedOut: true, ExitCode: target.TimeoutExitCode}},
+		{Argv: []string{"python3", "-"}, Err: errors.New("ssh down")},
+	})
+	preBash := domain.Precondition{Kind: "executable", Target: "bash", Expected: "exists", OK: true}
+	prePython := domain.Precondition{Kind: "executable", Target: "python3", Expected: "exists", OK: true}
+	task := newApprovedTask(t, "7", []domain.Action{
+		scriptAction(1, "bash", "sleep 9\n", 1, preBash),
+		scriptAction(2, "python3", "print(1)\n", 1, prePython),
+	})
+	res, err := h.exec.ExecuteAction(context.Background(), &task, "7-1", 1)
+	if err != nil {
+		t.Fatalf("timeout script: %v", err)
+	}
+	if !res.TimedOut || res.ExitCode != target.TimeoutExitCode {
+		t.Fatalf("timeout res = %+v", res)
+	}
+	if _, err := h.exec.ExecuteAction(context.Background(), &task, "7-1", 2); !errors.Is(err, ErrPlanStale) {
+		t.Fatalf("missing interpreter err = %v, want ErrPlanStale", err)
+	}
+
+	h2 := newExecHarness(t, []target.ScriptedEntry{
+		{Argv: []string{"python3", "-"}, Err: errors.New("ssh down")},
+	})
+	task2 := newApprovedTask(t, "8", []domain.Action{scriptAction(1, "python3", "print(2)\n", 1)})
+	res, err = h2.exec.ExecuteAction(context.Background(), &task2, "8-1", 1)
+	if err != nil {
+		t.Fatalf("transport script: %v", err)
+	}
+	if res.ExitCode != target.TransportExitCode || res.TimedOut || !strings.Contains(res.Stderr, "ssh down") {
+		t.Fatalf("transport res = %+v", res)
+	}
+	events, err := journal.Read(h2.journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].ExitCode == nil || *events[0].ExitCode != target.TransportExitCode ||
+		!strings.HasPrefix(events[0].Content, "script python3 sha256=") {
+		t.Fatalf("transport journal = %+v", events)
+	}
+}
+
+func TestExecuteScriptMissingScriptDoesNotPanicOrExecute(t *testing.T) {
+	h := newExecHarness(t, nil)
+	task := newApprovedTask(t, "7", []domain.Action{{
+		Index: 1, Kind: domain.ActionKindScript, Reason: "broken", Repeat: 1,
+	}})
+	if _, err := h.exec.ExecuteAction(context.Background(), &task, "7-1", 1); err == nil ||
+		!strings.Contains(err.Error(), "missing script") {
+		t.Fatalf("err = %v, want missing script", err)
+	}
+	if calls := h.stub.Calls(); len(calls) != 0 {
+		t.Fatalf("target calls = %+v, want none", calls)
+	}
+	if task.Pool[0].ExecutionsUsed != 0 {
+		t.Fatalf("executions used = %d, want 0", task.Pool[0].ExecutionsUsed)
+	}
+	if _, err := actionEcho(domain.Action{Kind: domain.ActionKindScript}); err == nil {
+		t.Fatal("actionEcho must reject script action without script field")
+	}
+}
+
+func TestExecuteScriptEchoCarriesHashWithoutContent(t *testing.T) {
+	const code = "echo secret-marker\n"
+	h := newExecHarness(t, []target.ScriptedEntry{
+		{Argv: []string{"bash", "-s"}, Result: target.Result{ExitCode: 0}},
+	})
+	task := newApprovedTask(t, "7", []domain.Action{scriptAction(1, "bash", code, 1)})
+	res, err := h.exec.ExecuteAction(context.Background(), &task, "7-1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "secret-marker") || strings.Contains(string(raw), "content") {
+		t.Fatalf("script echo leaked content: %s", raw)
+	}
+	sum := sha256.Sum256([]byte(code))
+	want := `"script":{"interpreter":"bash","size":` + strconv.Itoa(len(code)) +
+		`,"sha256":"` + hex.EncodeToString(sum[:]) + `"}`
+	if !strings.Contains(string(raw), want) {
+		t.Fatalf("echo = %s, want %s", raw, want)
+	}
+}
+
+func TestExecuteFileWriteReturnsWrittenPath(t *testing.T) {
+	const requested = "/opt/app/link"
+	const resolved = "/opt/app/real.conf"
+	h := newExecHarness(t, []target.ScriptedEntry{
+		{Argv: []string{"readlink", "-f", "--", requested}, Result: target.Result{ExitCode: 0, Stdout: []byte(resolved + "\n")}},
+		{Argv: []string{"/bin/bash", "-c", `cat > "$1"`, "_", resolved}, Result: target.Result{ExitCode: 0}},
+	})
+	task := newApprovedTask(t, "7", []domain.Action{fileAction(1, requested, "x=1\n")})
+	res, err := h.exec.ExecuteAction(context.Background(), &task, "7-1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.WrittenPath != resolved {
+		t.Fatalf("written path = %q, want %q", res.WrittenPath, resolved)
+	}
+}
+
+func TestExecuteScriptRejectsUnsupportedInterpreterAndEmptyContent(t *testing.T) {
+	h := newExecHarness(t, nil)
+	task := newApprovedTask(t, "7", []domain.Action{
+		scriptAction(1, "ruby", "puts 1\n", 1),
+		scriptAction(2, "bash", "  \n", 1),
+	})
+	for _, index := range []int{1, 2} {
+		if _, err := h.exec.ExecuteAction(context.Background(), &task, "7-1", index); err == nil {
+			t.Fatalf("script action %d accepted", index)
+		}
+	}
+	if calls := h.stub.Calls(); len(calls) != 0 {
+		t.Fatalf("rejected scripts reached target: %+v", calls)
+	}
+	if task.Pool[0].ExecutionsUsed != 0 || task.Pool[1].ExecutionsUsed != 0 {
+		t.Fatalf("rejected scripts moved counters: %+v", task.Pool)
+	}
+	if err := h.exec.ReleaseLock("7"); err != nil {
+		t.Fatal(err)
 	}
 }

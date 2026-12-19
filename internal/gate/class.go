@@ -66,3 +66,8 @@ func (e *Engine) classifyCommand(command string, ctx callContext) Result {
 func ClassifyEffectiveArgv(argv []string) ([]string, bool) {
 	return defaultEngine.EffectiveArgv(argv)
 }
+
+// IsScriptCommand сообщает, что argv запускает оболочку или интерпретатор (встроенная политика).
+func IsScriptCommand(argv []string) bool {
+	return defaultEngine.IsScriptCommand(argv)
+}

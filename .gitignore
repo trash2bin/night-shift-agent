@@ -4,3 +4,6 @@ go.work
 go.work.sum
 .env
 secrets/
+test/stands/*/.state/
+__pycache__/
+*.pyc

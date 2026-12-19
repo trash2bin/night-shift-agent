@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/trash2bin/night-shift-agent/internal/domain"
@@ -94,10 +95,18 @@ type FileEcho struct {
 	SHA256 string `json:"sha256"`
 }
 
+// Эхо скрипта в результате: интерпретатор, размер и sha256 содержимого.
+type ScriptEcho struct {
+	Interpreter string `json:"interpreter"`
+	Size        int    `json:"size"`
+	SHA256      string `json:"sha256"`
+}
+
 // Эхо исполненного действия для модели.
 type ActionEcho struct {
 	Command *domain.CommandAction `json:"command,omitempty"`
 	File    *FileEcho             `json:"file,omitempty"`
+	Script  *ScriptEcho           `json:"script,omitempty"`
 	Reason  string                `json:"reason,omitempty"`
 	Repeat  int                   `json:"repeat"`
 }
@@ -116,6 +125,7 @@ type ExecutionResult struct {
 	DurationMS      int        `json:"duration_ms"`
 	ExecutionsUsed  int        `json:"executions_used"`
 	ExecutionsLimit int        `json:"executions_limit"`
+	WrittenPath     string     `json:"-"`
 }
 
 func locateAction(task *domain.Task, planID string, index int) (*domain.ApprovedAction, error) {
@@ -185,7 +195,7 @@ func (e *Executor) ExecuteAction(ctx context.Context, task *domain.Task, planID 
 
 	action := entry.Action
 	start := time.Now()
-	res, exitCode, execErr := e.execute(ctx, task.ID, action)
+	res, exitCode, writtenPath, execErr := e.execute(ctx, task.ID, action)
 	duration := time.Since(start)
 	if execErr != nil {
 		return ExecutionResult{}, execErr
@@ -209,6 +219,7 @@ func (e *Executor) ExecuteAction(ctx context.Context, task *domain.Task, planID 
 		DurationMS:      int(duration.Milliseconds()),
 		ExecutionsUsed:  entry.ExecutionsUsed,
 		ExecutionsLimit: entry.Repeat,
+		WrittenPath:     writtenPath,
 	}, nil
 }
 
@@ -228,14 +239,20 @@ func (e *Executor) LockHolder() (domain.TaskID, bool) {
 	return e.lock.Holder(e.host)
 }
 
-func (e *Executor) execute(ctx context.Context, taskID domain.TaskID, action domain.Action) (target.Result, int, error) {
+func (e *Executor) execute(
+	ctx context.Context,
+	taskID domain.TaskID,
+	action domain.Action,
+) (target.Result, int, string, error) {
 	switch action.Kind {
 	case domain.ActionKindCommand:
 		return e.executeCommand(ctx, taskID, action)
 	case domain.ActionKindFileWrite:
 		return e.executeFileWrite(ctx, taskID, action)
+	case domain.ActionKindScript:
+		return e.executeScript(ctx, taskID, action)
 	default:
-		return target.Result{}, 0, fmt.Errorf("executor: unknown action kind %q", action.Kind)
+		return target.Result{}, 0, "", fmt.Errorf("executor: unknown action kind %q", action.Kind)
 	}
 }
 
@@ -243,12 +260,48 @@ func (e *Executor) executeCommand(
 	ctx context.Context,
 	taskID domain.TaskID,
 	action domain.Action,
-) (target.Result, int, error) {
+) (target.Result, int, string, error) {
 	execCtx, cancel := context.WithTimeout(ctx, e.commandTimeout)
 	defer cancel()
 	journaled := &JournaledExecutor{Executor: e.executor, Recorder: e.recorder, Task: taskID, Actor: journal.ActorOps}
 	cmd := target.Command{Argv: action.Command.Argv, Stdin: []byte(action.Command.Stdin)}
 	res, err := journaled.Exec(execCtx, cmd)
+	res = mapExecutionResult(res, err)
+	return res, res.ExitCode, "", nil
+}
+
+func (e *Executor) executeScript(
+	ctx context.Context,
+	taskID domain.TaskID,
+	action domain.Action,
+) (target.Result, int, string, error) {
+	if action.Script == nil {
+		return target.Result{}, 0, "", errors.New("executor: script action is missing script")
+	}
+	interpreter := action.Script.Interpreter
+	var argv []string
+	switch interpreter {
+	case "bash":
+		argv = []string{interpreter, "-s"}
+	case "python3":
+		argv = []string{interpreter, "-"}
+	default:
+		return target.Result{}, 0, "", fmt.Errorf("executor: unsupported script interpreter %q", interpreter)
+	}
+	if strings.TrimSpace(action.Script.Content) == "" {
+		return target.Result{}, 0, "", errors.New("executor: script content is empty")
+	}
+	execCtx, cancel := context.WithTimeout(ctx, e.commandTimeout)
+	defer cancel()
+	sum := sha256.Sum256([]byte(action.Script.Content))
+	label := fmt.Sprintf("script %s sha256=%s", interpreter, hex.EncodeToString(sum[:]))
+	journaled := &JournaledExecutor{Executor: e.executor, Recorder: e.recorder, Task: taskID, Actor: journal.ActorOps}
+	res, err := journaled.ExecLabeled(execCtx, target.Command{Argv: argv, Stdin: []byte(action.Script.Content)}, label)
+	res = mapExecutionResult(res, err)
+	return res, res.ExitCode, "", nil
+}
+
+func mapExecutionResult(res target.Result, err error) target.Result {
 	switch {
 	case res.TimedOut:
 		res.ExitCode = target.TimeoutExitCode
@@ -260,14 +313,14 @@ func (e *Executor) executeCommand(
 		res.ExitCode = target.TransportExitCode
 		appendStderr(&res, err)
 	}
-	return res, res.ExitCode, nil
+	return res
 }
 
 func (e *Executor) executeFileWrite(
 	ctx context.Context,
 	taskID domain.TaskID,
 	action domain.Action,
-) (target.Result, int, error) {
+) (target.Result, int, string, error) {
 	execCtx, cancel := context.WithTimeout(ctx, e.commandTimeout)
 	defer cancel()
 	filePath := action.File.Path
@@ -276,9 +329,9 @@ func (e *Executor) executeFileWrite(
 	if resolveErr != nil {
 		res := failureResult(resolveErr)
 		if err := e.recordFileWrite(taskID, filePath, 1, res); err != nil {
-			return target.Result{}, 0, err
+			return target.Result{}, 0, "", err
 		}
-		return res, 1, nil
+		return res, 1, "", nil
 	}
 	if resolveRes.ExitCode != 0 || len(resolveRes.Stdout) == 0 {
 		res := target.Result{ExitCode: 1, TimedOut: resolveRes.TimedOut}
@@ -287,16 +340,16 @@ func (e *Executor) executeFileWrite(
 			res.Stderr = fmt.Appendf(nil, "cannot resolve path %s", filePath)
 		}
 		if err := e.recordFileWrite(taskID, filePath, 1, res); err != nil {
-			return target.Result{}, 0, err
+			return target.Result{}, 0, "", err
 		}
-		return res, 1, nil
+		return res, 1, "", nil
 	}
 	resolved := string(resolveRes.Stdout)
 	if len(resolved) > 0 && resolved[len(resolved)-1] == '\n' {
 		resolved = resolved[:len(resolved)-1]
 	}
 	if gateRes := gate.ClassifyFileWritePath(resolved); gateRes.Class != gate.Mutate {
-		return target.Result{}, 0, fmt.Errorf("%w: file_write path %s resolves to %s denied by rule %s",
+		return target.Result{}, 0, "", fmt.Errorf("%w: file_write path %s resolves to %s denied by rule %s",
 			ErrPlanStale, filePath, resolved, gateRes.Rule)
 	}
 
@@ -318,9 +371,12 @@ func (e *Executor) executeFileWrite(
 		res.ExitCode = 1
 	}
 	if recErr := e.recordFileWrite(taskID, filePath, exitCode, res); recErr != nil {
-		return target.Result{}, 0, recErr
+		return target.Result{}, 0, "", recErr
 	}
-	return res, exitCode, nil
+	if exitCode != 0 {
+		return res, exitCode, "", nil
+	}
+	return res, exitCode, resolved, nil
 }
 
 func (e *Executor) recordFileWrite(taskID domain.TaskID, filePath string, exitCode int, res target.Result) error {
@@ -371,6 +427,16 @@ func actionEcho(action domain.Action) (ActionEcho, error) {
 			Path:   action.File.Path,
 			Size:   len(action.File.Content),
 			SHA256: hex.EncodeToString(sum[:]),
+		}
+	case domain.ActionKindScript:
+		if action.Script == nil {
+			return ActionEcho{}, errors.New("executor: script action is missing script")
+		}
+		sum := sha256.Sum256([]byte(action.Script.Content))
+		echo.Script = &ScriptEcho{
+			Interpreter: action.Script.Interpreter,
+			Size:        len(action.Script.Content),
+			SHA256:      hex.EncodeToString(sum[:]),
 		}
 	default:
 		return ActionEcho{}, fmt.Errorf("executor: unknown action kind %q", action.Kind)

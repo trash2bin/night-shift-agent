@@ -287,7 +287,10 @@ start_plan            args {"title"?: string}
 add_actions           args {"actions": [{"kind": "command", "command": {"argv": [...], "stdin": "..."},
                                           "reason"?: string, "repeat"?: int},
                                          {"kind": "file_write", "file": {"path": "/...", "content": "..."},
-                                          "reason"?: string}]}
+                                          "reason"?: string},
+                                         {"kind": "script", "script": {"interpreter": "bash"|"python3",
+                                                                     "content": "..."},
+                                          "reason"?: string, "repeat"?: int}]}
                       result {"added": int, "actions": int, "limit": int, "add_calls_left": int}
 finish_plan           args {"summary"?: string}
                       result (после решения человека) {"decision": "approve"|"reject",
@@ -296,6 +299,7 @@ execute_plan_action   args {"plan_id": string, "index": int}
                       result {"plan_id": string, "index": int, "kind": string,
                               "action": {"command"?: {"argv": [...], "stdin": "..."},
                                          "file"?: {"path": string, "size": int, "sha256": string},
+                                         "script"?: {"interpreter": string, "size": int, "sha256": string},
                                          "reason"?: string, "repeat": int},
                               "exit_code": int, "stdout": string, "stderr": string,
                               "truncated": bool, "timed_out": bool, "duration_ms": int,
@@ -332,11 +336,21 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   вложенный атом), `read`-действия не запрещаются; план с ними всё равно требует одобрения.
   `reason` — зачем действие (необязательное, обрезается до 500 символов). `repeat` — сколько раз
   действие разрешено исполнить, по умолчанию 1, от 1 до `plan_action_repeat_max`; у `file_write`
-  `repeat` не принимается. Лимиты: размер пачки `plan_add_batch_max`, общее число действий
-  `plan_max_actions`, число вызовов на черновик `plan_add_calls_max`. При превышении пачка
-  отклоняется целиком, черновик сохраняется, ошибка называет текущее число и лимит
-  (`add_limit:`/`plan_limit:`), а модель видит лимиты в описании тула и в результате успешного
-  `add_actions` (`add_calls_left: -1` при `plan_add_calls_max: -1`).
+  `repeat` не принимается. `script` требует только `script.interpreter` (`bash` или `python3`) и
+  непустой `script.content`; лишние поля отклоняются, `repeat` принимается как у `command`.
+  `file_write` с содержимым, начинающимся с `#!` (с точностью до ведущих пробелов/BOM), или с
+  NUL, `script` с NUL и `command`, который после снятия обёрток запускает оболочку/интерпретатор
+  (`bash`/`sh`/`python3` и аналогичные из политики), неразобранную обёртку, либо абсолютный
+  `argv[0]` вне ELF (отсутствующий/не регулярный файл, shebang, текст без shebang) или путь из
+  `Task.WrittenPaths`/`file_write` этого же черновика (включая совпадение basename и разрешённый
+  симлинк), отклоняются ошибкой `script_action_required` с подсказкой оформить `script`-действие.
+  Проверка пути читает target через `readlink -f`, `stat -c %F`, `head -c 4` (требуется ELF-магия)
+  и журналируется `command` с `actor: ops` до одобрения; `finish_plan` повторяет проверку команд
+  против путей файлов черновика. Лимиты: размер пачки `plan_add_batch_max`, общее число действий `plan_max_actions`,
+  число вызовов на черновик `plan_add_calls_max`. При превышении пачка отклоняется целиком,
+  черновик сохраняется, ошибка называет текущее число и лимит (`add_limit:`/`plan_limit:`), а
+  модель видит лимиты в описании тула и в результате успешного `add_actions` (`add_calls_left: -1`
+  при `plan_add_calls_max: -1`).
 - `finish_plan`: закрывает черновик — требует непустой черновик; прогоняет проверку схемы и
   гейта, считает предпросмотр, риск, `plan_id`, `plan_hash`, сохраняет план, очищает черновик и
   паркует сессию через `tools.Park` с видом `approval` и планом в полезной нагрузке. `summary`
@@ -361,10 +375,14 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   эхо действия (`command` с `argv`/`stdin` или `file` с `path`/`size`/`sha256`, `reason`,
   `repeat`), код возврата, оба потока в пределах `read_output_cap`, признаки обрезки и таймаута,
   длительность и счётчики `executions_used`/`executions_limit` — чтобы модель видела, что именно
-  исполнилось, даже если её контекст сдвинулся. Содержимое `file_write` в эхо не возвращается:
-  только `path`/`size`/`sha256` (контент модель уже передала в `add_actions`). Каждое исполнение
-  пишется в журнал `command` с
-  `exit_code`; `file_write` — `content: "file_write <path>"` и `output_file`.
+  исполнилось, даже если её контекст сдвинулся. Содержимое `file_write` и `script` в эхо не
+  возвращается: только `path`/`size`/`sha256` или `interpreter`/`size`/`sha256` (контент модель
+  уже передала в `add_actions`). `script` исполняется через stdin (`bash -s` или `python3 -`) без
+  файла на target; перед каждым запуском проверяется `executable`-предусловие. Каждое исполнение
+  пишется в журнал `command` с `exit_code`; `file_write` — `content: "file_write <path>"`,
+  `script` — `content: "script <interpreter> sha256=<hex>"`, у обоих есть `output_file`.
+  Успешно исполненный `file_write` дописывает разрешённый путь в `Task.WrittenPaths`
+  (`written_paths`, omitempty) той же записью состояния, что и факт исполнения.
 - `ask_user` — встроенный тул ядра, ответ по правилу одного исхода `core.Reply` (ниже).
 - `run_script`: лимит строк `script_max_lines`, лимит вывода `script_output_cap`; stateless
   (временный каталог удаляется).
@@ -408,12 +426,18 @@ type Plan struct {
 
 type Action struct {
 	Index   int            `json:"index"`             // 1-based внутри плана
-	Kind    string         `json:"kind"`              // command | file_write | (фаза 2) sql_exec
+	Kind    string         `json:"kind"`              // command | file_write | script | (фаза 2) sql_exec
 	Command *CommandAction `json:"command,omitempty"` // {argv, stdin?}
 	File    *FileAction    `json:"file,omitempty"`    // {path, content}
+	Script  *ScriptAction  `json:"script,omitempty"`  // {interpreter, content}
 	Reason  string         `json:"reason,omitempty"`  // зачем действие, из add_actions; входит в хэш
 	Repeat  int            `json:"repeat"`            // сколько раз разрешено исполнить, 1..plan_action_repeat_max; входит в хэш
 	Preview Preview        `json:"preview,omitempty"` // считается кодом, не моделью; в хэш не входит
+}
+
+type ScriptAction struct {
+	Interpreter string `json:"interpreter"` // bash | python3
+	Content     string `json:"content"`
 }
 
 type Preview struct {
@@ -429,7 +453,7 @@ type Preview struct {
 }
 
 type Precondition struct {
-	Kind     string `json:"kind"`     // unit | dir | file | content_sha256
+	Kind     string `json:"kind"`     // unit | dir | file | content_sha256 | executable
 	Target   string `json:"target"`
 	Expected string `json:"expected"`
 	OK       bool   `json:"ok"`
@@ -448,10 +472,10 @@ type Precondition struct {
 - `plan_id` = `"<task>-<n>"`, `n` — 1-based счётчик **принятых** планов задачи: план, отвергнутый
   планировщиком, счётчик не двигает; отклонённый человеком план — двигает.
 - `plan_hash` = `hex(sha256(json.Marshal(actions)))`: действия маршалятся полями структуры в их
-  порядке (`index`, `kind`, `command`, `file`, `reason`, `repeat`), пустые необязательные поля
-  (`command`, `file`, `stdin`, `reason`) опущены; `summary` и `preview` в хэш не входят (`preview`
-  с тегом `omitempty` обнуляется перед маршалингом). Имя ключа — `plan_hash` везде: в плане,
-  решении, `TaskView` и журнале (`hash` не используется).
+  порядке (`index`, `kind`, `command`, `file`, `script`, `reason`, `repeat`), пустые
+  необязательные поля (`command`, `file`, `script`, `stdin`, `reason`) опущены; `summary` и
+  `preview` в хэш не входят (`preview` с тегом `omitempty` обнуляется перед маршалингом). Имя
+  ключа — `plan_hash` везде: в плане, решении, `TaskView` и журнале (`hash` не используется).
 - **Пул одобренных действий.** У задачи есть пул записей из одобренных планов: ключ
   `(plan_id, index)`, внутри — замороженное действие, его `preview`/предусловия, счётчик
   `executions_used` (стартует с 0) и предел `repeat` из действия. При одобрении плана: если
@@ -490,10 +514,11 @@ type Precondition struct {
 | `config_write` | `file_write` в `/etc`, `/lib/systemd/system`, `/usr/lib/systemd/system` |
 | `file_overwrite` | `file_write` в существующий файл |
 | `new_file` | `file_write` в отсутствующий файл |
+| `target_script` | действие `script` (явный скрипт на target) |
 | `data_write` | действие `sql_exec` (фаза 2); в первой поставке не встречается |
 
-  Уровень: `high` — есть `service_restart` или `data_write`; `medium` — есть любая запись
-  (`config_write`, `file_overwrite`, `new_file`, `package_install`); иначе `low`.
+  Уровень: `high` — есть `service_restart`, `target_script` или `data_write`; `medium` — есть
+  любая запись (`config_write`, `file_overwrite`, `new_file`, `package_install`); иначе `low`.
   Теги риска и предусловия `command` считаются по эффективному argv после снятия обёрток
   (`sudo`/`env`/`nice`/`timeout`/присваивания окружения) политикой гейта; если обёртка не
   разобрана, используется исходный argv.
@@ -503,9 +528,11 @@ type Precondition struct {
   `exit_code` `0`/`1`, `output: "size=<n> sha256=<hex>"`; предпросмотр проверяет, что бэкап читается.
 - Предусловия: `unit` — `Expected: "exists"` (проверка `systemctl cat <unit>`, при отсутствии —
   `missing`); `dir`/`file` — фактический тип из `stat -c %F` (`directory`, `regular file`) либо
-  `missing`; `content_sha256` — hex sha256 содержимого файла либо `missing`. Для `file_write`
-  планировщик ставит `dir` родительского каталога (`directory`), `file` (`missing`) для нового
-  файла или `content_sha256` для существующего.
+  `missing`; `content_sha256` — hex sha256 содержимого файла либо `missing`; `executable` —
+  `Target: <interpreter>`, `Expected: "exists"`, проверка `command -v <interpreter>` (`exists`
+  при непустом выводе, иначе `missing`). Для `file_write` планировщик ставит `dir` родительского
+  каталога (`directory`), `file` (`missing`) для нового файла или `content_sha256` для
+  существующего; для `script` — `executable` выбранного интерпретатора.
 - Запись решения: `{"plan_id", "plan_hash", "decision", "note"}`, `decision` — `approve` или `reject`
   строчными; `actor` и `ts` живут в журнале, а не в записи решения. Решение возвращается модели
   результатом `finish_plan`.
@@ -514,8 +541,14 @@ type Precondition struct {
 - Откат: для `file_write` — `restore <path> from backup <backup>` (существующий файл) или
   `remove created file <path>` (новый файл); для `command`, где обратная команда неоднозначна,
   `Preview.rollback` говорит это прямо: `no automatic rollback: command actions are not reversed;
+  propose a new plan`; для `script` — `no automatic rollback: script actions are not reversed;
   propose a new plan`; для симметричных `systemctl start`/`stop` — `reverse command: <argv>`.
   Откат — отдельный план с новым одобрением.
+- `Task.WrittenPaths` (`written_paths`, omitempty) хранит разрешённые пути успешно исполненных
+  `file_write`; `command`, ссылающийся на путь списка (по абсолютному пути, разрешённому
+  симлинку или basename), и `command`, запускающий оболочку/интерпретатор, отклоняются
+  планировщиком как `script_action_required`. Код на target исполняется только явным действием
+  `script`, либо штатными системными бинарниками (ELF).
 - Постоянный запретный набор распространяется и на `file_write`: путь нормализуется (абсолютный,
   без `..` и обхода через симлинки) и запись в `sudoers`/`sudoers.d`, `authorized_keys`,
   `/etc/shadow`, `sshd_config` (и `sshd_config.d`) отклоняется уже на `add_actions` с именем
@@ -554,7 +587,7 @@ type Event struct {
 | `rejection` | `human` | тот же JSON с `"decision":"reject"`, причина — в `note` |
 | `question` | `ops` | текст вопроса одной строкой |
 | `reply` | `human` | текст ответа или заметки одной строкой |
-| `command` | `ops` или `verify` | команда одной строкой; `file_write <path>`; `backup <path>` (в `output` — `size=<n> sha256=<hex>`); `exit_code` — код возврата |
+| `command` | `ops` или `verify` | команда одной строкой; `file_write <path>`; `script <interpreter> sha256=<hex>`; `backup <path>` (в `output` — `size=<n> sha256=<hex>`); `exit_code` — код возврата |
 | `verify` | `verify` | компактный JSON `{"round":1,"ok":false,"failed_checks":1,"remarks":"..."}` |
 | `result` | `system` | компактный JSON `{"state":"done"}` или `{"state":"failed","reason":"<код>"}` |
 
@@ -564,7 +597,8 @@ type Event struct {
   идут в `slog`, не в журнал. Запись `command` есть и у команды, не доехавшей до сервера, с файлом
   вывода, как у всех команд.
 - `file_write` при исполнении журналируется как `command`: `actor: ops`, `content: "file_write <path>"`,
-  `exit_code` `0` или `1`, плюс `output_file`.
+  `exit_code` `0` или `1`, плюс `output_file`. `script` журналируется так же с
+  `content: "script <interpreter> sha256=<hex>"`.
 - Чтения планировщика (текущее содержимое файла, наличие юнита) — `command` с `actor: ops` до одобрения.
 - Полный вывод: файл `/var/lib/agent/outputs/<task>/<seq>.out` (абсолютный путь в `output_file`),
   содержимое — stdout + `\n--stderr--\n` + stderr. `<seq>` — 1-based монотонный счётчик задачи,
@@ -668,8 +702,9 @@ GET  /static/tokens.css, app.css, i18n.js, theme.js, list.js, app.js, trace.js, 
 панелью live-наблюдения: вверху исходная просьба, состояние и полоса стадий
 `Investigate → Plan approval → Execute → Verify → Done` с крупной подписью текущей стадии,
 подсветкой и пульсацией активной стадии и подсказкой следующего шага; ниже план, решение, вопрос
-и проверка. Действия плана — карточки, а не таблицы: `reason` и команда/файл показаны крупно и
-переносимыми блоками, `risk_tags`, `rollback` и предупреждения видны сразу, `preview` (`new_file`,
+и проверка. Действия плана — карточки, а не таблицы: `reason` и команда/файл/скрипт показаны крупно и
+переносимыми блоками, для `script` в основном блоке действия выводятся интерпретатор и полное
+экранированное содержимое, `risk_tags`, `rollback` и предупреждения видны сразу, `preview` (`new_file`,
 `size_before`, `sha256_before`, `backup`, `preconditions`, `diff`, `model_claims_mismatch`) и
 `plan_hash` убраны в раскрывающиеся детали. Состояния, решения и короткие итоги локализуются в
 интерфейсе, а машинные значения остаются в API; идентификаторы плана доступны в раскрывающихся
@@ -777,8 +812,10 @@ error     {"id": int, "error": string}
 Снятие обёрток (`wrapper-*`):
 
 - Обязательные обёртки: `sudo`, `env`, `nice`, `timeout`; также снимаются `command`, `exec`,
-  `builtin` и `busybox <applet>`. Имена команд, флаги-значения, булевы флаги и действия обёрток
-  задаются секциями `wrappers.*` JSON-политики; вложенные вызовы рекурсивны до `max_depth`.
+  `builtin`, `busybox <applet>`, `nohup`, `setsid`, `stdbuf`, `ionice` и `time`. Имена команд,
+  флаги-значения, булевы флаги и действия обёрток задаются секциями `wrappers.*` JSON-политики
+  (новые секции необязательны для старых внешних политик); вложенные вызовы рекурсивны до
+  `max_depth`.
 - `sudo -i`, `sudo -s`, `sudo --login`, `sudo --shell` дают `wrapper-sudo-interactive`;
   `sudo -e`/`--edit` дают `wrapper-sudo-edit`; оболочка или `su` под `sudo` дают
   `wrapper-sudo-shell`; `sudo -b` добавляет `mutate` с правилом `wrapper-sudo-background`.
@@ -800,12 +837,16 @@ error     {"id": int, "error": string}
 - Оболочки `bash`/`sh`/`dash`/`zsh`/`ksh`/`ash`/`mksh`: разрешена только форма `-c <литеральное
   тело>`; тело разбирается и классифицируется как отдельная команда. Любые другие флаги
   (`-l`, `-i`, `-o`, `-O`, `--rcfile`, `--init-file`) дают `unprovable-shell-flags`; запуск без
-  `-c` (файл, stdin, heredoc, пайп) даёт `unprovable-shell-script`; нелитеральное тело даёт
-  `unprovable-shell-body`.
+  `-c` (файл любого имени и расширения, stdin, heredoc, пайп) даёт `unprovable-shell-script`;
+  нелитеральное тело даёт `unprovable-shell-body`.
 - Интерпретаторы `python`, `python2*`, `python3*`, `node`, `nodejs`, `perl`, `ruby`, `php`, `lua`
-  запрещены целиком (`unprovable-interpreter`), включая `-c`/`-e`/`-r` и запуск файла.
+  запрещены целиком (`unprovable-interpreter`), включая `-c`/`-e`/`-r` и запуск файла любого
+  имени и расширения.
 - Скрипты с путём `./...`, `../...` и расширениями `.sh`, `.bash`, `.py`, `.pl`, `.rb`, `.js`,
-  `.lua` дают `unprovable-script`; `hash -p`/`--path` даёт `unprovable-hash`.
+  `.lua` дают `unprovable-script`; абсолютный путь к неизвестной команде без расширения даёт
+  `mutate`/`unknown-command` — планировщик читает его до одобрения (`readlink`/`stat`/`head -c 4`),
+  требует ELF-магию и отклоняет скрипты/текст как `script_action_required`; `finish_plan`
+  повторяет проверку; `hash -p`/`--path` даёт `unprovable-hash`.
 - `find` с любым динамическим аргументом или с `-exec`/`-execdir`/`-ok`/`-okdir`/`-delete` даёт
   `unprovable-find`; `ip -batch`/`--batch`/`-b` и `ip netns exec` дают `unprovable-ip`;
   `nginx -c`/`-g`/`-e` или динамический аргумент дают `unprovable-nginx-config`;
@@ -862,7 +903,9 @@ error     {"id": int, "error": string}
   с не-fd словом; `2>&1`, `>&2`, `>&-` это дублирование/закрытие fd. Запись в `/dev/null` не
   считается файловой; остальные пути `/dev/*` считаются устройствами.
 
-Действие плана `file_write` проверяется `gate.ClassifyFileWritePath(path)`: путь обязан быть
+Действие плана `file_write` дополнительно отклоняется планировщиком, если содержимое после
+ведущих пробелов/BOM начинается с `#!` или содержит NUL (`script_action_required`/`schema_error`):
+скрипт оформляется только явным действием `script`. Действие плана `file_write` проверяется `gate.ClassifyFileWritePath(path)`: путь обязан быть
 абсолютным, без `NUL`, `..` и glob/brace; защищённые пути, устройства и `/dev/tcp` дают `forbidden`
 с именем `invalid-write-path`, `forbidden-write-*`, `forbidden-network-device` или
 `forbidden-write-device`; разрешённый путь даёт `mutate` с правилом `file-write`. `Result.Cause`
@@ -892,8 +935,9 @@ error     {"id": int, "error": string}
 - `ssh`: команды `systemctl`/`service`, действия, units, value-флаги, `kill_contains`, `help_*`.
 - `firewall`: команды, флаги, слова `nft` и действия `ufw`.
 - `writes`: `rm_command`, `tee_command`, `copy_like`, `simple_writers`, `sed`, `permissions`.
-- `wrappers`: `max_depth` и секции `sudo`/`env`/`nice`/`timeout`/`command`/`exec`/`builtin`/`busybox`
-  с `command`, `value_flags`, `optional_value_flags`, `bool_flags`, `actions`.
+- `wrappers`: `max_depth` и секции `sudo`/`env`/`nice`/`timeout`/`command`/`exec`/`builtin`/`busybox`,
+  а также необязательные `nohup`/`setsid`/`stdbuf`/`ionice`/`time` с `command`, `value_flags`,
+  `optional_value_flags`, `bool_flags`, `actions`.
 
 Формат файлов гейта:
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
@@ -86,12 +87,22 @@ func (t *Toolbox) executePlanAction(
 			Path: res.Action.File.Path, Size: res.Action.File.Size, SHA256: res.Action.File.SHA256,
 		}
 	}
+	if res.Action.Script != nil {
+		fact.Script = &domain.ExecutionScriptEcho{
+			Interpreter: res.Action.Script.Interpreter,
+			Size:        res.Action.Script.Size,
+			SHA256:      res.Action.Script.SHA256,
+		}
+	}
 	res.Stdout, res.Truncated = shared.CapString(res.Stdout, t.limits.ReadOutputCap, res.Truncated)
 	res.Stderr, res.Truncated = shared.CapString(res.Stderr, t.limits.ReadOutputCap, res.Truncated)
 	key := executionKey(in.PlanID, in.Index)
 	t.executed[key] = max(t.executed[key], res.ExecutionsUsed)
 	if _, err := t.coordinator.Mutate(ctx, "", func(cur *domain.Task) error {
 		setExecutionsUsed(cur, in.PlanID, in.Index, res.ExecutionsUsed)
+		if res.WrittenPath != "" {
+			cur.WrittenPaths = appendUniquePath(cur.WrittenPaths, res.WrittenPath)
+		}
 		cur.Executions = append(cur.Executions, fact)
 		cur.Message = ""
 		return nil
@@ -172,5 +183,15 @@ func actionSummary(res executor.ExecutionResult) string {
 	if res.Action.File != nil {
 		return "file_write " + res.Action.File.Path
 	}
+	if res.Action.Script != nil {
+		return "script " + res.Action.Script.Interpreter + " sha256=" + res.Action.Script.SHA256
+	}
 	return res.Kind
+}
+
+func appendUniquePath(paths []string, path string) []string {
+	if slices.Contains(paths, path) {
+		return paths
+	}
+	return append(paths, path)
 }

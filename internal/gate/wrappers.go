@@ -152,8 +152,37 @@ func (e *Engine) classifyWrapper(first, base string, rest []arg, ctx callContext
 		return pathPenalty(e.classifyBuiltin(rest, ctx), penalize), true
 	case wrappers.Busybox.Command:
 		return pathPenalty(e.classifyBusybox(rest, ctx), penalize), true
+	case wrappers.Nohup.Command:
+		return pathPenalty(e.classifySimpleWrapper("nohup", wrappers.Nohup, rest, ctx), penalize), true
+	case wrappers.Setsid.Command:
+		return pathPenalty(e.classifySimpleWrapper("setsid", wrappers.Setsid, rest, ctx), penalize), true
+	case wrappers.Stdbuf.Command:
+		return pathPenalty(e.classifySimpleWrapper("stdbuf", wrappers.Stdbuf, rest, ctx), penalize), true
+	case wrappers.Ionice.Command:
+		return pathPenalty(e.classifySimpleWrapper("ionice", wrappers.Ionice, rest, ctx), penalize), true
+	case wrappers.Time.Command:
+		return pathPenalty(e.classifySimpleWrapper("time", wrappers.Time, rest, ctx), penalize), true
 	}
 	return Result{}, false
+}
+
+func (e *Engine) classifySimpleWrapper(
+	name string,
+	spec OptionPolicy,
+	rest []arg,
+	ctx callContext,
+) Result {
+	index, actions, errKind := scanOptions(rest, spec)
+	if errKind != "" {
+		return wrapperError(name, errKind)
+	}
+	if len(actions) != 0 {
+		return Result{Class: Forbidden, Rule: "wrapper-" + name + "-flag"}
+	}
+	if index >= len(rest) {
+		return Result{Class: Forbidden, Rule: "wrapper-" + name + "-no-command"}
+	}
+	return e.classifyArgs(rest[index:], ctx)
 }
 
 func wrapperError(prefix, kind string) Result {
@@ -478,6 +507,21 @@ func (e *Engine) classifyBusybox(rest []arg, ctx callContext) Result {
 	return e.classifyArgs(rest, ctx)
 }
 
+// IsScriptCommand сообщает, что argv запускает оболочку или интерпретатор из политики.
+// Планировщик не допускает такие command-действия: код на target идёт только через script.
+func (e *Engine) IsScriptCommand(argv []string) bool {
+	if len(argv) == 0 {
+		return false
+	}
+	base := path.Base(argv[0])
+	unprovable := &e.policy.Unprovable
+	return slices.Contains(unprovable.Shells, base) ||
+		slices.Contains(unprovable.Interpreters, base) ||
+		slices.ContainsFunc(unprovable.InterpreterPrefixes, func(prefix string) bool {
+			return strings.HasPrefix(base, prefix)
+		})
+}
+
 // EffectiveArgv снимает ведущие обёртки и присваивания окружения по текущей политике и
 // возвращает эффективный argv для планировщика (теги риска, предусловия). Второе значение
 // false, если обёртка разобрана не до конца: вызывающий остаётся на исходном argv.
@@ -525,6 +569,16 @@ func (e *Engine) stripWrappers(args []arg, depth int) ([]arg, bool) {
 		spec = &wrappers.Builtin
 	case wrappers.Busybox.Command:
 		spec = &wrappers.Busybox
+	case wrappers.Nohup.Command:
+		spec = &wrappers.Nohup
+	case wrappers.Setsid.Command:
+		spec = &wrappers.Setsid
+	case wrappers.Stdbuf.Command:
+		spec = &wrappers.Stdbuf
+	case wrappers.Ionice.Command:
+		spec = &wrappers.Ionice
+	case wrappers.Time.Command:
+		spec = &wrappers.Time
 	default:
 		return args, true
 	}

@@ -18,6 +18,11 @@ func TestEffectiveArgvStripsWrappers(t *testing.T) {
 		{"sudo flags", []string{"sudo", "-n", "-u", "root", "systemctl", "restart", "nginx"}, []string{"systemctl", "restart", "nginx"}, true},
 		{"nested", []string{"env", "LANG=C", "nice", "-n", "5", "timeout", "10", "systemctl", "restart", "nginx"}, []string{"systemctl", "restart", "nginx"}, true},
 		{"wrapper without command", []string{"sudo", "-n"}, nil, false},
+		{"nohup", []string{"nohup", "/usr/local/bin/tool"}, []string{"/usr/local/bin/tool"}, true},
+		{"setsid", []string{"setsid", "--wait", "/usr/local/bin/tool"}, []string{"/usr/local/bin/tool"}, true},
+		{"stdbuf", []string{"stdbuf", "-oL", "/usr/local/bin/tool"}, []string{"/usr/local/bin/tool"}, true},
+		{"ionice", []string{"ionice", "-c", "3", "/usr/local/bin/tool"}, []string{"/usr/local/bin/tool"}, true},
+		{"time", []string{"/usr/bin/time", "-p", "/usr/local/bin/tool"}, []string{"/usr/local/bin/tool"}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

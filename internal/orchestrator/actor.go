@@ -289,10 +289,7 @@ func (a *taskActor) syncTimer() {
 	if !a.task.State.Active() {
 		return
 	}
-	remaining := remainingActive(a.task, a.svc.now().UTC(), a.svc.limits.TaskTimeout)
-	if remaining < 0 {
-		remaining = 0
-	}
+	remaining := max(remainingActive(a.task, a.svc.now().UTC(), a.svc.limits.TaskTimeout), 0)
 	a.timerC, a.timerStop = a.svc.afterFn(remaining)
 }
 

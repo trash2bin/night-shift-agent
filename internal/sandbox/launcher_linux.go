@@ -208,10 +208,7 @@ type cappedBuffer struct {
 func (b *cappedBuffer) write(chunk []byte) {
 	remaining := b.limit - b.buf.Len()
 	if remaining > 0 {
-		take := len(chunk)
-		if take > remaining {
-			take = remaining
-		}
+		take := min(len(chunk), remaining)
 		_, _ = b.buf.Write(chunk[:take])
 	}
 	if len(chunk) > remaining && b.truncated.CompareAndSwap(false, true) && b.overflow != nil {

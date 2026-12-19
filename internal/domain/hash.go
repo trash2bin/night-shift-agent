@@ -14,6 +14,7 @@ type hashAction struct {
 	Kind    string         `json:"kind"`
 	Command *CommandAction `json:"command,omitempty"`
 	File    *FileAction    `json:"file,omitempty"`
+	Script  *ScriptAction  `json:"script,omitempty"`
 	Reason  string         `json:"reason,omitempty"`
 	Repeat  int            `json:"repeat"`
 }
@@ -27,6 +28,7 @@ func HashActions(actions []Action) string {
 			Kind:    a.Kind,
 			Command: a.Command,
 			File:    a.File,
+			Script:  a.Script,
 			Reason:  a.Reason,
 			Repeat:  a.Repeat,
 		}

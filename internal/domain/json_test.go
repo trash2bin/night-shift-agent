@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -184,6 +185,76 @@ func TestHashActionsCoversContractFieldsOnly(t *testing.T) {
 	}
 	if PlanID("7", 2) != "7-2" {
 		t.Fatalf("plan id = %s", PlanID("7", 2))
+	}
+}
+
+func TestScriptActionJSONHashAndOldTask(t *testing.T) {
+	action := Action{
+		Index:  1,
+		Kind:   ActionKindScript,
+		Script: &ScriptAction{Interpreter: "bash", Content: "uptime\n"},
+		Reason: "check host",
+		Repeat: 2,
+	}
+	assertJSON(t, action, `{"index":1,"kind":"script","script":{"interpreter":"bash","content":"uptime\n"},"reason":"check host","repeat":2,"preview":{"diff":"","new_file":false,"size_before":0,"sha256_before":"","backup":"","rollback":"","risk_tags":null,"preconditions":null,"model_claims_mismatch":null}}`)
+
+	base := HashActions([]Action{action})
+	want := sha256.Sum256([]byte(`[{"index":1,"kind":"script","script":{"interpreter":"bash","content":"uptime\n"},"reason":"check host","repeat":2}]`))
+	if base != hex.EncodeToString(want[:]) {
+		t.Fatalf("script hash = %s, want %s", base, hex.EncodeToString(want[:]))
+	}
+	for _, changed := range []Action{
+		func(a Action) Action { a.Script = &ScriptAction{Interpreter: "python3", Content: "update"}; return a }(action),
+		func(a Action) Action { a.Script = &ScriptAction{Interpreter: "bash", Content: "date\n"}; return a }(action),
+	} {
+		if HashActions([]Action{changed}) == base {
+			t.Fatal("script content/interpreter change must change plan_hash")
+		}
+	}
+
+	var old Task
+	if err := json.Unmarshal([]byte(`{"id":"7","text":"t","state":"investigating","message":"Investigating"}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	if len(old.WrittenPaths) != 0 {
+		t.Fatalf("old task written_paths = %v", old.WrittenPaths)
+	}
+	withPaths := Task{ID: "7", WrittenPaths: []string{"/tmp/x"}}
+	data, err := json.Marshal(withPaths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"written_paths":["/tmp/x"]`) {
+		t.Fatalf("task json = %s", data)
+	}
+}
+
+func TestExecutionFactScriptEchoJSON(t *testing.T) {
+	assertJSON(t, ExecutionFact{
+		PlanID: "7-1", Index: 1, Kind: ActionKindScript,
+		Script: &ExecutionScriptEcho{Interpreter: "bash", Size: 9, SHA256: "abc"},
+		Repeat: 1, ExecutionsLimit: 1,
+	}, `{"plan_id":"7-1","index":1,"kind":"script","script":{"interpreter":"bash","size":9,"sha256":"abc"},"repeat":1,"exit_code":0,"duration_ms":0,"executions_used":0,"executions_limit":1}`)
+
+	commandFact := ExecutionFact{
+		PlanID: "7-1", Index: 2, Kind: ActionKindCommand,
+		Command: &CommandAction{Argv: []string{"ls"}},
+		Repeat:  1, ExecutionsLimit: 1,
+	}
+	data, err := json.Marshal(commandFact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"script"`) {
+		t.Fatalf("command fact must omit script echo: %s", data)
+	}
+
+	var old ExecutionFact
+	if err := json.Unmarshal([]byte(`{"plan_id":"7-1","index":1,"kind":"script","repeat":1,"exit_code":0}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	if old.Script != nil || old.Kind != ActionKindScript {
+		t.Fatalf("old execution fact = %+v", old)
 	}
 }
 

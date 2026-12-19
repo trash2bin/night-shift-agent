@@ -221,6 +221,11 @@ type WrappersPolicy struct {
 	Exec     OptionPolicy `json:"exec"`
 	Builtin  OptionPolicy `json:"builtin"`
 	Busybox  OptionPolicy `json:"busybox"`
+	Nohup    OptionPolicy `json:"nohup"`
+	Setsid   OptionPolicy `json:"setsid"`
+	Stdbuf   OptionPolicy `json:"stdbuf"`
+	Ionice   OptionPolicy `json:"ionice"`
+	Time     OptionPolicy `json:"time"`
 }
 
 // OptionPolicy описывает флаги и действия обёртки.
@@ -572,6 +577,17 @@ func (p *WrappersPolicy) validate() error {
 		"sudo": p.Sudo, "env": p.Env, "nice": p.Nice, "timeout": p.Timeout,
 		"command": p.Command, "exec": p.Exec, "builtin": p.Builtin, "busybox": p.Busybox,
 	} {
+		if err := spec.validate("wrappers." + name); err != nil {
+			return err
+		}
+	}
+	for name, spec := range map[string]OptionPolicy{
+		"nohup": p.Nohup, "setsid": p.Setsid, "stdbuf": p.Stdbuf,
+		"ionice": p.Ionice, "time": p.Time,
+	} {
+		if spec.Command == "" {
+			continue
+		}
 		if err := spec.validate("wrappers." + name); err != nil {
 			return err
 		}

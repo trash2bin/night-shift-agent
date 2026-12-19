@@ -1,0 +1,16 @@
+[Unit]
+Description=Storefront web application
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=storeapp
+Group=storeapp
+EnvironmentFile=/etc/store-app/store-app.env
+ExecStart=/usr/bin/python3 /opt/store-app/store_app.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

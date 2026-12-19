@@ -484,8 +484,7 @@ func runSessionCommand(ctx context.Context, ch ssh.Channel, command string) {
 	err := cmd.Run()
 	status := 0
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			status = exitErr.ExitCode()
 		} else {
 			status = 1

@@ -1020,6 +1020,92 @@
       "value_flags": [],
       "bool_flags": [],
       "actions": []
+    },
+    "nohup": {
+      "command": "nohup",
+      "value_flags": [],
+      "bool_flags": [
+        "--help",
+        "--version"
+      ],
+      "actions": []
+    },
+    "setsid": {
+      "command": "setsid",
+      "value_flags": [],
+      "bool_flags": [
+        "-f",
+        "--fork",
+        "-w",
+        "--wait",
+        "-c",
+        "--ctty",
+        "--help",
+        "--version"
+      ],
+      "actions": []
+    },
+    "stdbuf": {
+      "command": "stdbuf",
+      "value_flags": [
+        "-i",
+        "--input",
+        "-o",
+        "--output",
+        "-e",
+        "--error"
+      ],
+      "bool_flags": [
+        "--help",
+        "--version"
+      ],
+      "actions": []
+    },
+    "ionice": {
+      "command": "ionice",
+      "value_flags": [
+        "-c",
+        "--class",
+        "-n",
+        "--classdata",
+        "-p",
+        "--pid",
+        "-P",
+        "--pgid",
+        "-u",
+        "--uid"
+      ],
+      "bool_flags": [
+        "-t",
+        "--ignore",
+        "-h",
+        "--help",
+        "-V",
+        "--version"
+      ],
+      "actions": []
+    },
+    "time": {
+      "command": "time",
+      "value_flags": [
+        "-f",
+        "--format",
+        "-o",
+        "--output"
+      ],
+      "bool_flags": [
+        "-a",
+        "--append",
+        "-p",
+        "--portability",
+        "-v",
+        "--verbose",
+        "-q",
+        "--quiet",
+        "--help",
+        "--version"
+      ],
+      "actions": []
     }
   }
 }

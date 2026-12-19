@@ -1,0 +1,26 @@
+# compose.yaml: реалистичный стенд db-realism с PostgreSQL и приложением без helper-скриптов.
+services:
+  target:
+    image: night-shift-stand-db-realism-target:latest
+    build:
+      context: ./target
+      dockerfile: Dockerfile
+    hostname: target
+    privileged: true
+    cgroup: host
+    stop_signal: SIGRTMIN+3
+    stop_grace_period: 15s
+    command: ["/sbin/init"]
+    secrets:
+      - lab_authorized_key
+    networks:
+      target_net:
+        aliases:
+          - target
+
+networks:
+  target_net:
+
+secrets:
+  lab_authorized_key:
+    file: ${STAND_LAB_SSH_PUBKEY_HOST:-../../../secrets/lab_key.pub}

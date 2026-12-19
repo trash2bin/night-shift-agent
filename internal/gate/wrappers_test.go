@@ -29,6 +29,10 @@ func TestWrappersRead(t *testing.T) {
 		"exec cat /etc/hosts",
 		"busybox cat /etc/hosts",
 		"time -p cat /etc/hosts",
+		"nohup cat /etc/hosts",
+		"setsid cat /etc/hosts",
+		"stdbuf -oL cat /etc/hosts",
+		"ionice -c 3 cat /etc/hosts",
 	}
 	for _, command := range commands {
 		got := Classify(command)
@@ -90,6 +94,15 @@ func TestWrappersForbidden(t *testing.T) {
 		{"nsenter -t 1 -m sh", "unprovable-namespace"},
 		{"chroot /mnt sh", "unprovable-namespace"},
 		{"busybox rm -rf /", "forbidden-rm"},
+		{"nohup", "wrapper-nohup-no-command"},
+		{"setsid", "wrapper-setsid-no-command"},
+		{"stdbuf", "wrapper-stdbuf-no-command"},
+		{"ionice", "wrapper-ionice-no-command"},
+		{"/usr/bin/time", "wrapper-time-no-command"},
+		{"stdbuf -o", "wrapper-stdbuf-value"},
+		{"ionice -c", "wrapper-ionice-value"},
+		{"/usr/bin/time -f", "wrapper-time-value"},
+		{"setsid --unknown cat", "wrapper-setsid-flag"},
 	}
 	for _, tc := range cases {
 		got := Classify(tc.command)
@@ -109,6 +122,7 @@ func TestWrappersMutate(t *testing.T) {
 		{"exec -c cat /etc/hosts", "wrapper-exec-flag"},
 		{"/usr/bin/sudo cat /etc/hosts", "wrapper-path"},
 		{"/bin/bash -c 'cat /etc/hosts'", "wrapper-path"},
+		{"/usr/bin/time -p cat /etc/hosts", "wrapper-path"},
 	}
 	for _, tc := range cases {
 		got := Classify(tc.command)

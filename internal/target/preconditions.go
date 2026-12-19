@@ -74,6 +74,18 @@ func actualPreconditionValue(ctx context.Context, reader Reader, p domain.Precon
 			return ExpectedMissing, nil
 		}
 		return actual, nil
+	case "executable":
+		res, err := reader.Read(ctx, Command{Argv: []string{"command", "-v", p.Target}})
+		if err != nil {
+			return "", fmt.Errorf("precondition executable %s: %w", p.Target, err)
+		}
+		if res.TimedOut {
+			return "", fmt.Errorf("precondition executable %s: command timed out", p.Target)
+		}
+		if res.ExitCode == 0 && len(strings.TrimSpace(string(res.Stdout))) > 0 {
+			return ExpectedExists, nil
+		}
+		return ExpectedMissing, nil
 	case "content_sha256":
 		res, err := reader.Read(ctx, Command{Argv: []string{"cat", "--", p.Target}})
 		if err != nil {

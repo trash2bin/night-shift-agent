@@ -210,7 +210,7 @@ func TestVerifyReadOpsSessionPagingSearchAndTruncation(t *testing.T) {
 	}
 
 	var bulk []core.Message
-	for i := 0; i < 60; i++ {
+	for range 60 {
 		bulk = append(bulk, core.Message{
 			Role: core.RoleUser, Parts: []core.Part{{Kind: "text", Text: "needle"}},
 		})

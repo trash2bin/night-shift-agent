@@ -84,7 +84,7 @@ func TestAddActionsSchemaGateAndLimits(t *testing.T) {
 	}
 
 	longReason := strings.Repeat("я", 600)
-	res, err := p.AddActions(&draft, []byte(`{"actions":[
+	res, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
 		{"kind":"command","command":{"argv":["systemctl","restart","nginx"],"stdin":""},"reason":"`+longReason+`","repeat":2},
 		{"kind":"file_write","file":{"path":"/tmp/demo.conf","content":"x=1\n"},"reason":"write"}
 	]}`))
@@ -125,7 +125,7 @@ func TestAddActionsSchemaGateAndLimits(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := p.AddActions(&draft, []byte(tc.args))
+			_, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(tc.args))
 			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
 				t.Fatalf("err = %v, want %s", err, tc.wantSub)
 			}
@@ -144,7 +144,7 @@ func TestAddActionsSchemaGateAndLimits(t *testing.T) {
 	batch.AddBatchMax = 1
 	tp2 := newTestPlanner(t, nil, batch)
 	d2 := tp2.planner.StartDraft("")
-	_, err = tp2.planner.AddActions(&d2, []byte(`{"actions":[
+	_, err = tp2.planner.AddActions(context.Background(), "7", &d2, nil, []byte(`{"actions":[
 		{"kind":"command","command":{"argv":["ls"]}},
 		{"kind":"command","command":{"argv":["ls"]}}
 	]}`))
@@ -157,11 +157,10 @@ func TestAddActionsSchemaGateAndLimits(t *testing.T) {
 	total.MaxActions = 1
 	tp3 := newTestPlanner(t, nil, total)
 	d3 := tp3.planner.StartDraft("")
-	if _, err := tp3.planner.AddActions(&d3, []byte(`{"actions":[{"kind":"command","command":{"argv":["ls"]}}]}`)); err != nil {
+	if _, err := tp3.planner.AddActions(context.Background(), "7", &d3, nil, []byte(`{"actions":[{"kind":"command","command":{"argv":["ls"]}}]}`)); err != nil {
 		t.Fatal(err)
 	}
-	_, err = tp3.planner.AddActions(
-		&d3,
+	_, err = tp3.planner.AddActions(context.Background(), "7", &d3, nil,
 		[]byte(`{"actions":[{"kind":"command","command":{"argv":["ls"]}}]}`),
 	)
 	if err == nil || !strings.Contains(err.Error(), "plan_limit") {
@@ -176,18 +175,17 @@ func TestAddActionsSchemaGateAndLimits(t *testing.T) {
 	calls.AddCallsMax = 1
 	tp4 := newTestPlanner(t, nil, calls)
 	d4 := tp4.planner.StartDraft("")
-	if _, err := tp4.planner.AddActions(&d4, []byte(`{"actions":[{"kind":"command","command":{"argv":["ls"]}}]}`)); err != nil {
+	if _, err := tp4.planner.AddActions(context.Background(), "7", &d4, nil, []byte(`{"actions":[{"kind":"command","command":{"argv":["ls"]}}]}`)); err != nil {
 		t.Fatal(err)
 	}
-	_, err = tp4.planner.AddActions(
-		&d4,
+	_, err = tp4.planner.AddActions(context.Background(), "7", &d4, nil,
 		[]byte(`{"actions":[{"kind":"command","command":{"argv":["ls"]}}]}`),
 	)
 	if err == nil || !strings.Contains(err.Error(), "add_limit") {
 		t.Fatalf("calls limit err = %v", err)
 	}
 
-	_, err = p.AddActions(
+	_, err = p.AddActions(context.Background(), "7", nil,
 		nil,
 		[]byte(`{"actions":[{"kind":"command","command":{"argv":["ls"]}}]}`),
 	)
@@ -201,7 +199,7 @@ func TestAddActionsUnlimited(t *testing.T) {
 	tp := newTestPlanner(t, nil, limits)
 	p := tp.planner
 	draft := p.StartDraft("")
-	res, err := p.AddActions(&draft, []byte(`{"actions":[
+	res, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
 		{"kind":"command","command":{"argv":["ls"]},"repeat":100},
 		{"kind":"command","command":{"argv":["ls"]},"repeat":100}
 	]}`))
@@ -219,7 +217,7 @@ func TestFinishCommandPreviewRiskAndHash(t *testing.T) {
 	}, defaultLimits())
 	p := tp.planner
 	draft := p.StartDraft("restart nginx")
-	if _, err := p.AddActions(&draft, []byte(`{"actions":[
+	if _, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
 		{"kind":"command","command":{"argv":["systemctl","restart","nginx"]},"reason":"restart service","repeat":2},
 		{"kind":"command","command":{"argv":["apt-get","install","-y","nginx"]}}
 	]}`)); err != nil {
@@ -323,7 +321,7 @@ func TestFinishReverseCommandRollbackAndLowRisk(t *testing.T) {
 	}, defaultLimits())
 	p := tp.planner
 	draft := p.StartDraft("")
-	if _, err := p.AddActions(&draft, []byte(`{"actions":[
+	if _, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
 		{"kind":"command","command":{"argv":["systemctl","start","nginx"]}}
 	]}`)); err != nil {
 		t.Fatal(err)
@@ -341,7 +339,7 @@ func TestFinishReverseCommandRollbackAndLowRisk(t *testing.T) {
 
 	low := newTestPlanner(t, nil, defaultLimits())
 	draft2 := low.planner.StartDraft("")
-	if _, err := low.planner.AddActions(&draft2, []byte(`{"actions":[
+	if _, err := low.planner.AddActions(context.Background(), "7", &draft2, nil, []byte(`{"actions":[
 		{"kind":"command","command":{"argv":["chown","root:root","/tmp/x"]}}
 	]}`)); err != nil {
 		t.Fatal(err)
@@ -408,7 +406,7 @@ func TestFinishPreconditionFailed(t *testing.T) {
 	}, defaultLimits())
 	p := tp.planner
 	draft := p.StartDraft("")
-	if _, err := p.AddActions(&draft, []byte(`{"actions":[
+	if _, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
 		{"kind":"command","command":{"argv":["systemctl","restart","nginx"]}}
 	]}`)); err != nil {
 		t.Fatal(err)
@@ -452,7 +450,7 @@ func TestFinishFileWriteExistingPreviewBackupAndJournal(t *testing.T) {
 		"kind": "file_write",
 		"file": map[string]string{"path": filePath, "content": newContent},
 	}}})
-	if _, err := p.AddActions(&draft, args); err != nil {
+	if _, err := p.AddActions(context.Background(), "7", &draft, nil, args); err != nil {
 		t.Fatal(err)
 	}
 	plan, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{}`))
@@ -541,8 +539,7 @@ func TestFinishFileWriteNewFilePreview(t *testing.T) {
 	}, defaultLimits())
 	p := tp.planner
 	draft := p.StartDraft("")
-	_, err := p.AddActions(
-		&draft,
+	_, err := p.AddActions(context.Background(), "7", &draft, nil,
 		[]byte(`{"actions":[{"kind":"file_write","file":{"path":"/opt/app/new.conf","content":"mode=dev\n"}}]}`),
 	)
 	if err != nil {
@@ -673,8 +670,7 @@ func TestPlanPersistenceAndRefusalDoesNotMoveCounter(t *testing.T) {
 		t.Fatal(err)
 	}
 	draft := p.StartDraft("persist")
-	_, err = p.AddActions(
-		&draft,
+	_, err = p.AddActions(context.Background(), "7", &draft, nil,
 		[]byte(`{"actions":[{"kind":"file_write","file":{"path":"/tmp/persist.conf","content":"x=1\n"}}]}`),
 	)
 	if err != nil {
@@ -726,8 +722,7 @@ func TestPlanPersistenceAndRefusalDoesNotMoveCounter(t *testing.T) {
 	}, defaultLimits())
 	badTask := domain.Task{ID: "8", Text: "x", State: domain.StateInvestigating}
 	badDraft := bad.planner.StartDraft("d")
-	_, err = bad.planner.AddActions(
-		&badDraft,
+	_, err = bad.planner.AddActions(context.Background(), "7", &badDraft, nil,
 		[]byte(`{"actions":[{"kind":"command","command":{"argv":["systemctl","restart","nginx"]}}]}`),
 	)
 	if err != nil {
@@ -774,8 +769,7 @@ func TestFinishFileWriteEmptyExistingFile(t *testing.T) {
 		},
 	}, defaultLimits())
 	draft := tp.planner.StartDraft("")
-	if _, err := tp.planner.AddActions(&draft,
-		[]byte(`{"actions":[{"kind":"file_write","file":{"path":"`+filePath+`","content":"server {}\n"}}]}`)); err != nil {
+	if _, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[{"kind":"file_write","file":{"path":"`+filePath+`","content":"server {}\n"}}]}`)); err != nil {
 		t.Fatal(err)
 	}
 	plan, err := tp.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`))
@@ -809,8 +803,7 @@ func TestFinishFileWriteSymlinkRefused(t *testing.T) {
 		},
 	}, defaultLimits())
 	draft := tp.planner.StartDraft("")
-	if _, err := tp.planner.AddActions(&draft,
-		[]byte(`{"actions":[{"kind":"file_write","file":{"path":"`+filePath+`","content":"x=1\n"}}]}`)); err != nil {
+	if _, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[{"kind":"file_write","file":{"path":"`+filePath+`","content":"x=1\n"}}]}`)); err != nil {
 		t.Fatal(err)
 	}
 	_, err := tp.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`))
@@ -835,8 +828,7 @@ func TestFinishFileWriteTruncatedContentRefused(t *testing.T) {
 		},
 	}, defaultLimits())
 	draft := tp.planner.StartDraft("")
-	if _, err := tp.planner.AddActions(&draft,
-		[]byte(`{"actions":[{"kind":"file_write","file":{"path":"`+filePath+`","content":"x=1\n"}}]}`)); err != nil {
+	if _, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[{"kind":"file_write","file":{"path":"`+filePath+`","content":"x=1\n"}}]}`)); err != nil {
 		t.Fatal(err)
 	}
 	_, err := tp.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`))
@@ -892,8 +884,7 @@ func TestFinishBackupFailureRefusesAndJournalsError(t *testing.T) {
 		t.Fatal(err)
 	}
 	draft := p.StartDraft("")
-	if _, err := p.AddActions(&draft,
-		[]byte(`{"actions":[{"kind":"file_write","file":{"path":"`+filePath+`","content":"new\n"}}]}`)); err != nil {
+	if _, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[{"kind":"file_write","file":{"path":"`+filePath+`","content":"new\n"}}]}`)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{}`)); err == nil {
@@ -919,7 +910,7 @@ func TestFinishWrappedCommandRiskAndPreconditions(t *testing.T) {
 	}, defaultLimits())
 	p := tp.planner
 	draft := p.StartDraft("wrapped")
-	if _, err := p.AddActions(&draft, []byte(`{"actions":[
+	if _, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
 		{"kind":"command","command":{"argv":["sudo","systemctl","restart","nginx"]}}
 	]}`)); err != nil {
 		t.Fatal(err)
@@ -944,7 +935,7 @@ func TestRuleErrorNestedCauseAndReadAction(t *testing.T) {
 
 	draft := p.StartDraft("nested forbidden")
 	before, _ := json.Marshal(draft)
-	_, err := p.AddActions(&draft, []byte(`{"actions":[
+	_, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
 		{"kind":"command","command":{"argv":["sh","-c","ls -la /var/www && rm -rf /"]}}
 	]}`))
 	if err == nil {
@@ -985,7 +976,7 @@ func TestRuleErrorNestedCauseAndReadAction(t *testing.T) {
 	}
 
 	readDraft := p.StartDraft("read diagnostics")
-	if _, err := p.AddActions(&readDraft, []byte(`{"actions":[
+	if _, err := p.AddActions(context.Background(), "7", &readDraft, nil, []byte(`{"actions":[
 		{"kind":"command","command":{"argv":["ls","-la","/var/www"]}}
 	]}`)); err != nil {
 		t.Fatalf("read action rejected: %v", err)
@@ -997,4 +988,512 @@ func TestRuleErrorNestedCauseAndReadAction(t *testing.T) {
 	if len(plan.Actions) != 1 || plan.Actions[0].Kind != domain.ActionKindCommand {
 		t.Fatalf("plan = %+v", plan)
 	}
+}
+
+func TestScriptActionValidationPreviewRiskAndRollback(t *testing.T) {
+	tp := newTestPlanner(t, []target.ScriptedEntry{
+		{Argv: []string{"command", "-v", "bash"}, Result: target.Result{ExitCode: 0, Stdout: []byte("/usr/bin/bash\n")}},
+	}, defaultLimits())
+	p := tp.planner
+	draft := p.StartDraft("script")
+	res, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
+		{"kind":"script","script":{"interpreter":"bash","content":"set -eu\necho ok\n"},"reason":"probe","repeat":2}
+	]}`))
+	if err != nil {
+		t.Fatalf("add script: %v", err)
+	}
+	if res.Added != 1 || len(draft.Actions) != 1 || draft.Actions[0].Kind != domain.ActionKindScript ||
+		draft.Actions[0].Script == nil || draft.Actions[0].Script.Content != "set -eu\necho ok\n" || draft.Actions[0].Repeat != 2 {
+		t.Fatalf("draft = %+v", draft)
+	}
+
+	plan, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{"summary":"run script"}`))
+	if err != nil {
+		t.Fatalf("finish script: %v", err)
+	}
+	action := plan.Actions[0]
+	if plan.Risk != domain.RiskHigh {
+		t.Fatalf("risk = %s, want high", plan.Risk)
+	}
+	if strings.Join(action.Preview.RiskTags, ",") != "target_script" {
+		t.Fatalf("risk tags = %v", action.Preview.RiskTags)
+	}
+	if action.Preview.Rollback != scriptRollback {
+		t.Fatalf("rollback = %q", action.Preview.Rollback)
+	}
+	if len(action.Preview.Preconditions) != 1 || action.Preview.Preconditions[0].Kind != "executable" ||
+		action.Preview.Preconditions[0].Target != "bash" || !action.Preview.Preconditions[0].OK {
+		t.Fatalf("preconditions = %+v", action.Preview.Preconditions)
+	}
+	if plan.PlanHash != domain.HashActions(plan.Actions) {
+		t.Fatal("plan hash mismatch")
+	}
+
+	before, _ := json.Marshal(draft)
+	for _, tc := range []struct {
+		name string
+		args string
+	}{
+		{"unknown interpreter", `{"actions":[{"kind":"script","script":{"interpreter":"ruby","content":"puts 1"}}]}`},
+		{"empty content", `{"actions":[{"kind":"script","script":{"interpreter":"bash","content":"   "}}]}`},
+		{"missing script", `{"actions":[{"kind":"script"}]}`},
+		{"mixed fields", `{"actions":[{"kind":"script","script":{"interpreter":"bash","content":"true"},"command":{"argv":["ls"]}}]}`},
+		{"extra script field", `{"actions":[{"kind":"script","script":{"interpreter":"bash","content":"true","path":"/tmp/x"}}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(tc.args))
+			if err == nil {
+				t.Fatal("invalid script accepted")
+			}
+			after, _ := json.Marshal(draft)
+			if string(after) != string(before) {
+				t.Fatalf("draft changed: %s", after)
+			}
+		})
+	}
+}
+
+func TestScriptPreviewFailsWhenInterpreterMissing(t *testing.T) {
+	tp := newTestPlanner(t, []target.ScriptedEntry{
+		{Argv: []string{"command", "-v", "python3"}, Result: target.Result{ExitCode: 1}},
+	}, defaultLimits())
+	draft := tp.planner.StartDraft("py")
+	if _, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
+		{"kind":"script","script":{"interpreter":"python3","content":"print(1)"}}
+	]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tp.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`)); err == nil ||
+		!strings.HasPrefix(err.Error(), "precondition_failed:") {
+		t.Fatalf("finish err = %v, want precondition_failed", err)
+	}
+}
+
+func TestFileWriteWithShebangRejected(t *testing.T) {
+	tp := newTestPlanner(t, nil, defaultLimits())
+	draft := tp.planner.StartDraft("shebang")
+	before, _ := json.Marshal(draft)
+	_, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
+		{"kind":"file_write","file":{"path":"/tmp/cleanup","content":"#!/bin/sh\necho hi\n"}}
+	]}`))
+	if err == nil || !strings.Contains(err.Error(), "script_action_required") ||
+		!strings.Contains(err.Error(), "use a script action") {
+		t.Fatalf("err = %v", err)
+	}
+	after, _ := json.Marshal(draft)
+	if string(after) != string(before) {
+		t.Fatalf("draft changed: %s", after)
+	}
+}
+
+func TestCommandAbsoluteScriptPathRejectedBeforeApproval(t *testing.T) {
+	const scriptPath = "/usr/local/bin/lab-cleanup-test-users"
+	entries := []target.ScriptedEntry{
+		{Argv: []string{"readlink", "-f", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte(scriptPath + "\n")}},
+		{Argv: []string{"stat", "-c", "%F", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("regular file\n")}},
+		{Argv: []string{"head", "-c", "4", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("#!")}},
+	}
+	tp := newTestPlanner(t, entries, defaultLimits())
+	draft := tp.planner.StartDraft("cleanup")
+	before, _ := json.Marshal(draft)
+	_, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
+		{"kind":"command","command":{"argv":["sudo","-n","-u","postgres","`+scriptPath+`"]}}
+	]}`))
+	if err == nil || !strings.Contains(err.Error(), "script_action_required") {
+		t.Fatalf("err = %v", err)
+	}
+	after, _ := json.Marshal(draft)
+	if string(after) != string(before) {
+		t.Fatalf("draft changed: %s", after)
+	}
+	calls := tp.stub.Calls()
+	if len(calls) != 3 {
+		t.Fatalf("target calls = %d (%+v), want readlink/stat/head reads", len(calls), calls)
+	}
+	journalEvents := readJournal(t, tp.journal)
+	commandEvents := 0
+	for _, ev := range journalEvents {
+		if ev.Type == journal.TypeCommand {
+			commandEvents++
+		}
+	}
+	if commandEvents != 3 {
+		t.Fatalf("journal command events = %d, want 3 reads", commandEvents)
+	}
+}
+
+func TestCommandAbsoluteMissingOrWrittenPathRejected(t *testing.T) {
+	const missing = "/opt/nonexistent-tool"
+	tp := newTestPlanner(t, []target.ScriptedEntry{
+		{Argv: []string{"readlink", "-f", "--", missing}, Result: target.Result{ExitCode: 0, Stdout: []byte(missing + "\n")}},
+		{Argv: []string{"stat", "-c", "%F", "--", missing}, Result: target.Result{ExitCode: 1}},
+	}, defaultLimits())
+	draft := tp.planner.StartDraft("missing")
+	_, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
+		{"kind":"command","command":{"argv":["`+missing+`"]}}
+	]}`))
+	if err == nil || !strings.Contains(err.Error(), "script_action_required") {
+		t.Fatalf("missing path err = %v", err)
+	}
+
+	const written = "/home/ops/tool"
+	tp2 := newTestPlanner(t, nil, defaultLimits())
+	draft2 := tp2.planner.StartDraft("written")
+	_, err = tp2.planner.AddActions(context.Background(), "7", &draft2, []string{written}, []byte(`{"actions":[
+		{"kind":"command","command":{"argv":["sudo","-n","-u","postgres","`+written+`"]}}
+	]}`))
+	if err == nil || !strings.Contains(err.Error(), "script_action_required") {
+		t.Fatalf("written path err = %v", err)
+	}
+	if calls := tp2.stub.Calls(); len(calls) != 0 {
+		t.Fatalf("written path check touched target: %+v", calls)
+	}
+}
+
+func TestScriptActionRepeatBoundsAndFieldConflicts(t *testing.T) {
+	tp := newTestPlanner(t, nil, defaultLimits())
+	p := tp.planner
+	draft := p.StartDraft("bounds")
+	before, _ := json.Marshal(draft)
+	for _, tc := range []struct {
+		name    string
+		args    string
+		wantSub string
+	}{
+		{"repeat zero", `{"actions":[{"kind":"script","script":{"interpreter":"bash","content":"true"},"repeat":0}]}`, "plan_limit"},
+		{"repeat over limit", `{"actions":[{"kind":"script","script":{"interpreter":"python3","content":"print(1)"},"repeat":4}]}`, "plan_limit"},
+		{"unknown interpreter", `{"actions":[{"kind":"script","script":{"interpreter":"node","content":"1"}}]}`, "schema_error"},
+		{"script with file field", `{"actions":[{"kind":"script","script":{"interpreter":"bash","content":"true"},"file":{"path":"/tmp/x","content":"x"}}]}`, "schema_error"},
+		{"command with script field", `{"actions":[{"kind":"command","command":{"argv":["ls"]},"script":{"interpreter":"bash","content":"true"}}]}`, "schema_error"},
+		{"file_write with script field", `{"actions":[{"kind":"file_write","file":{"path":"/tmp/x","content":"x"},"script":{"interpreter":"bash","content":"true"}}]}`, "schema_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(tc.args))
+			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("err = %v, want %s", err, tc.wantSub)
+			}
+			after, _ := json.Marshal(draft)
+			if string(after) != string(before) {
+				t.Fatalf("draft changed: %s", after)
+			}
+		})
+	}
+
+	res, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
+		{"kind":"script","script":{"interpreter":"python3","content":"print(1)"},"repeat":3}
+	]}`))
+	if err != nil {
+		t.Fatalf("max repeat script: %v", err)
+	}
+	if res.Added != 1 || len(draft.Actions) != 1 || draft.Actions[0].Repeat != 3 ||
+		draft.Actions[0].Index != 1 || draft.Actions[0].Script == nil {
+		t.Fatalf("draft = %+v", draft)
+	}
+}
+
+func TestCommandExecutableCheckRejectsWrappersAndSymlinkScripts(t *testing.T) {
+	const scriptPath = "/usr/local/bin/lab-tool"
+	for _, tc := range []struct {
+		name string
+		argv []string
+	}{
+		{"env wrapper", []string{"env", "FOO=1", scriptPath}},
+		{"nice wrapper", []string{"nice", "-n", "5", scriptPath}},
+		{"timeout wrapper", []string{"timeout", "5", scriptPath}},
+		{"sudo wrapper", []string{"sudo", "-n", "-u", "postgres", "--", scriptPath}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tp := newTestPlanner(t, []target.ScriptedEntry{
+				{Argv: []string{"readlink", "-f", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte(scriptPath + "\n")}},
+				{Argv: []string{"stat", "-c", "%F", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("regular file\n")}},
+				{Argv: []string{"head", "-c", "4", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("#!")}},
+			}, defaultLimits())
+			draft := tp.planner.StartDraft("wrapped")
+			args, err := json.Marshal(map[string]any{"actions": []map[string]any{{
+				"kind": "command", "command": map[string]any{"argv": tc.argv},
+			}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = tp.planner.AddActions(context.Background(), "7", &draft, nil, args)
+			if err == nil || !strings.Contains(err.Error(), "script_action_required") {
+				t.Fatalf("err = %v, want script_action_required", err)
+			}
+			if len(draft.Actions) != 0 || draft.AddCalls != 0 {
+				t.Fatalf("draft = %+v", draft)
+			}
+		})
+	}
+
+	const linkPath = "/opt/bin/tool"
+	const targetPath = "/usr/local/lib/tool.sh"
+	tp := newTestPlanner(t, []target.ScriptedEntry{
+		{Argv: []string{"readlink", "-f", "--", linkPath}, Result: target.Result{ExitCode: 0, Stdout: []byte(targetPath + "\n")}},
+		{Argv: []string{"stat", "-c", "%F", "--", targetPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("regular file\n")}},
+		{Argv: []string{"head", "-c", "4", "--", targetPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("#!")}},
+	}, defaultLimits())
+	draft := tp.planner.StartDraft("symlink")
+	_, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
+		{"kind":"command","command":{"argv":["`+linkPath+`"]}}
+	]}`))
+	if err == nil || !strings.Contains(err.Error(), "script_action_required") || !strings.Contains(err.Error(), linkPath) {
+		t.Fatalf("symlink err = %v", err)
+	}
+	if calls := tp.stub.Calls(); len(calls) != 3 {
+		t.Fatalf("target calls = %+v, want readlink/stat/head", calls)
+	}
+}
+
+func TestCommandExecutableCheckFailClosedAndAllowsBinary(t *testing.T) {
+	const tool = "/usr/local/bin/lab-tool"
+	readEntries := func(readlink, stat, head target.Result) []target.ScriptedEntry {
+		return []target.ScriptedEntry{
+			{Argv: []string{"readlink", "-f", "--", tool}, Result: readlink},
+			{Argv: []string{"stat", "-c", "%F", "--", tool}, Result: stat},
+			{Argv: []string{"head", "-c", "4", "--", tool}, Result: head},
+		}
+	}
+	cases := []struct {
+		name    string
+		entries []target.ScriptedEntry
+		wantSub string
+		wantErr bool
+	}{
+		{"readlink failure", readEntries(target.Result{ExitCode: 1}, target.Result{}, target.Result{}), "script_action_required", true},
+		{"stat timeout", readEntries(target.Result{Stdout: []byte(tool + "\n")}, target.Result{TimedOut: true, ExitCode: target.TimeoutExitCode}, target.Result{}), "timed out", true},
+		{"head timeout", readEntries(target.Result{Stdout: []byte(tool + "\n")}, target.Result{Stdout: []byte("regular file\n")}, target.Result{TimedOut: true, ExitCode: target.TimeoutExitCode}), "timed out", true},
+		{"head failure", readEntries(target.Result{Stdout: []byte(tool + "\n")}, target.Result{Stdout: []byte("regular file\n")}, target.Result{ExitCode: 1}), "script_action_required", true},
+		{"readlink transport error", []target.ScriptedEntry{{Argv: []string{"readlink", "-f", "--", tool}, Err: errors.New("ssh down")}}, "planner: resolve command path", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tp := newTestPlanner(t, tc.entries, defaultLimits())
+			draft := tp.planner.StartDraft("fail-closed")
+			_, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
+				{"kind":"command","command":{"argv":["`+tool+`"]}}
+			]}`))
+			if tc.wantErr && err == nil {
+				t.Fatal("command with failed path inspection accepted")
+			}
+			if err != nil && !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("err = %v, want %s", err, tc.wantSub)
+			}
+			if tc.wantSub != "script_action_required" && err != nil && strings.Contains(err.Error(), "script_action_required") {
+				t.Fatalf("read failure must not become script_action_required: %v", err)
+			}
+			if len(draft.Actions) != 0 {
+				t.Fatalf("draft changed: %+v", draft)
+			}
+		})
+	}
+
+	tp := newTestPlanner(t, []target.ScriptedEntry{
+		{Argv: []string{"readlink", "-f", "--", "/usr/bin/ls"}, Result: target.Result{Stdout: []byte("/usr/bin/ls\n")}},
+		{Argv: []string{"stat", "-c", "%F", "--", "/usr/bin/ls"}, Result: target.Result{Stdout: []byte("regular file\n")}},
+		{Argv: []string{"head", "-c", "4", "--", "/usr/bin/ls"}, Result: target.Result{Stdout: []byte("\x7fELF")}},
+	}, defaultLimits())
+	draft := tp.planner.StartDraft("binary")
+	if _, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
+		{"kind":"command","command":{"argv":["/usr/bin/ls","-la"]}}
+	]}`)); err != nil {
+		t.Fatalf("absolute binary rejected: %v", err)
+	}
+	if len(draft.Actions) != 1 || len(tp.stub.Calls()) != 3 {
+		t.Fatalf("draft=%+v calls=%+v", draft, tp.stub.Calls())
+	}
+}
+
+func TestAddActionsScriptRejectionLeavesWholeBatchUnchanged(t *testing.T) {
+	const scriptPath = "/usr/local/bin/lab-tool"
+	tp := newTestPlanner(t, []target.ScriptedEntry{
+		{Argv: []string{"readlink", "-f", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte(scriptPath + "\n")}},
+		{Argv: []string{"stat", "-c", "%F", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("regular file\n")}},
+		{Argv: []string{"head", "-c", "4", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("#!")}},
+	}, defaultLimits())
+	draft := tp.planner.StartDraft("atomic")
+	if res, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
+		{"kind":"script","script":{"interpreter":"bash","content":"uptime\n"}}
+	]}`)); err != nil || res.Added != 1 {
+		t.Fatalf("first batch res=%+v err=%v", res, err)
+	}
+	before, _ := json.Marshal(draft)
+	_, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
+		{"kind":"script","script":{"interpreter":"bash","content":"uptime\n"}},
+		{"kind":"command","command":{"argv":["`+scriptPath+`"]}}
+	]}`))
+	if err == nil || !strings.Contains(err.Error(), "script_action_required") {
+		t.Fatalf("second batch err = %v, want script_action_required", err)
+	}
+	after, _ := json.Marshal(draft)
+	if string(after) != string(before) {
+		t.Fatalf("draft changed after rejected batch: %s", after)
+	}
+	if len(draft.Actions) != 1 || draft.AddCalls != 1 {
+		t.Fatalf("draft counters = %+v", draft)
+	}
+}
+
+func TestCommandScriptInvocationsRejectedInPlan(t *testing.T) {
+	for _, argv := range [][]string{
+		{"/bin/bash", "-c", "cat /etc/hosts"},
+		{"sh", "-c", "systemctl restart nginx"},
+		{"/bin/sh", "-c", "echo hi"},
+		{"bash", "-c", "echo hi"},
+		{"env", "LANG=C", "bash", "-c", "echo hi"},
+	} {
+		tp := newTestPlanner(t, nil, defaultLimits())
+		draft := tp.planner.StartDraft("shell")
+		args, err := json.Marshal(map[string]any{"actions": []map[string]any{{
+			"kind": "command", "command": map[string]any{"argv": argv},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = tp.planner.AddActions(context.Background(), "7", &draft, nil, args)
+		if err == nil || !strings.Contains(err.Error(), "script_action_required") {
+			t.Fatalf("argv %v err = %v, want script_action_required", argv, err)
+		}
+		if len(draft.Actions) != 0 || draft.AddCalls != 0 {
+			t.Fatalf("argv %v draft = %+v", argv, draft)
+		}
+	}
+}
+
+func TestCommandWrappersRejectScriptPath(t *testing.T) {
+	const scriptPath = "/usr/local/bin/lab-tool"
+	for _, argv := range [][]string{
+		{"nohup", scriptPath},
+		{"setsid", "--wait", scriptPath},
+		{"stdbuf", "-oL", scriptPath},
+		{"ionice", "-c", "3", scriptPath},
+		{"/usr/bin/time", "-p", scriptPath},
+	} {
+		entries := []target.ScriptedEntry{
+			{Argv: []string{"readlink", "-f", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte(scriptPath + "\n")}},
+			{Argv: []string{"stat", "-c", "%F", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("regular file\n")}},
+			{Argv: []string{"head", "-c", "4", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("#!")}},
+		}
+		tp := newTestPlanner(t, entries, defaultLimits())
+		draft := tp.planner.StartDraft("wrapper")
+		args, err := json.Marshal(map[string]any{"actions": []map[string]any{{
+			"kind": "command", "command": map[string]any{"argv": argv},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = tp.planner.AddActions(context.Background(), "7", &draft, nil, args)
+		if err == nil || !strings.Contains(err.Error(), "script_action_required") {
+			t.Fatalf("argv %v err = %v, want script_action_required", argv, err)
+		}
+	}
+}
+
+func TestCommandWrittenPathAndBareNameRejected(t *testing.T) {
+	const written = "/home/ops/cleanup"
+	tp := newTestPlanner(t, nil, defaultLimits())
+	draft := tp.planner.StartDraft("written")
+	_, err := tp.planner.AddActions(context.Background(), "7", &draft, []string{written}, []byte(`{"actions":[
+		{"kind":"command","command":{"argv":["cleanup"]}}
+	]}`))
+	if err == nil || !strings.Contains(err.Error(), "script_action_required") {
+		t.Fatalf("bare name err = %v", err)
+	}
+	if calls := tp.stub.Calls(); len(calls) != 0 {
+		t.Fatalf("bare written name touched target: %+v", calls)
+	}
+
+	const linkPath = "/tmp/link-cleanup"
+	tp2 := newTestPlanner(t, []target.ScriptedEntry{
+		{Argv: []string{"readlink", "-f", "--", linkPath}, Result: target.Result{Stdout: []byte(written + "\n")}},
+	}, defaultLimits())
+	draft2 := tp2.planner.StartDraft("symlink")
+	_, err = tp2.planner.AddActions(context.Background(), "7", &draft2, []string{written}, []byte(`{"actions":[
+		{"kind":"command","command":{"argv":["`+linkPath+`"]}}
+	]}`))
+	if err == nil || !strings.Contains(err.Error(), "script_action_required") {
+		t.Fatalf("symlink to written path err = %v", err)
+	}
+	if calls := tp2.stub.Calls(); len(calls) != 1 || calls[0].Argv[0] != "readlink" {
+		t.Fatalf("symlink calls = %+v", calls)
+	}
+}
+
+func TestSameDraftFileWritePathBlocksCommand(t *testing.T) {
+	const tool = "/usr/local/bin/cleanup"
+	tp := newTestPlanner(t, nil, defaultLimits())
+	draft := tp.planner.StartDraft("same plan")
+	_, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
+		{"kind":"command","command":{"argv":["`+tool+`"]}},
+		{"kind":"file_write","file":{"path":"`+tool+`","content":"id\n"}}
+	]}`))
+	if err == nil || !strings.Contains(err.Error(), "script_action_required") {
+		t.Fatalf("same draft err = %v", err)
+	}
+	if calls := tp.stub.Calls(); len(calls) != 0 {
+		t.Fatalf("same draft touched target: %+v", calls)
+	}
+
+	// Крафт-черновик мимо add_actions тоже отклоняется на finish_plan.
+	crafted := domain.Draft{Title: "crafted", Actions: []domain.Action{
+		{Index: 1, Kind: domain.ActionKindCommand, Command: &domain.CommandAction{Argv: []string{tool}}, Repeat: 1},
+		{Index: 2, Kind: domain.ActionKindFileWrite, File: &domain.FileAction{Path: tool, Content: "id\n"}, Repeat: 1},
+	}}
+	_, err = tp.planner.Finish(context.Background(), &crafted, "7", 1, []byte(`{}`))
+	if err == nil || !strings.Contains(err.Error(), "script_action_required") {
+		t.Fatalf("crafted finish err = %v", err)
+	}
+}
+
+func TestFileWriteLeadingShebangAndNULRejected(t *testing.T) {
+	tp := newTestPlanner(t, nil, defaultLimits())
+	for _, content := range []string{"\n#!/bin/sh\nid\n", " \t#!/bin/sh\nid\n", "\ufeff#!/bin/sh\nid\n"} {
+		draft := tp.planner.StartDraft("shebang")
+		args, err := json.Marshal(map[string]any{"actions": []map[string]any{{
+			"kind": "file_write",
+			"file": map[string]string{"path": "/tmp/cleanup", "content": content},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = tp.planner.AddActions(context.Background(), "7", &draft, nil, args)
+		if err == nil || !strings.Contains(err.Error(), "script_action_required") {
+			t.Fatalf("content %q err = %v", content, err)
+		}
+	}
+	draft := tp.planner.StartDraft("nul")
+	if _, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
+		{"kind":"file_write","file":{"path":"/tmp/a","content":"a\u0000b"}}
+	]}`)); err == nil || !strings.Contains(err.Error(), "NUL") {
+		t.Fatalf("file_write NUL err = %v", err)
+	}
+	if _, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
+		{"kind":"script","script":{"interpreter":"bash","content":"echo a\u0000b"}}
+	]}`)); err == nil || !strings.Contains(err.Error(), "NUL") {
+		t.Fatalf("script NUL err = %v", err)
+	}
+}
+
+func TestCommandNonELFRejected(t *testing.T) {
+	const tool = "/usr/local/bin/plain"
+	tp := newTestPlanner(t, []target.ScriptedEntry{
+		{Argv: []string{"readlink", "-f", "--", tool}, Result: target.Result{Stdout: []byte(tool + "\n")}},
+		{Argv: []string{"stat", "-c", "%F", "--", tool}, Result: target.Result{Stdout: []byte("regular file\n")}},
+		{Argv: []string{"head", "-c", "4", "--", tool}, Result: target.Result{Stdout: []byte("id\n")}},
+	}, defaultLimits())
+	draft := tp.planner.StartDraft("text executable")
+	_, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
+		{"kind":"command","command":{"argv":["`+tool+`"]}}
+	]}`))
+	if err == nil || !strings.Contains(err.Error(), "script_action_required") {
+		t.Fatalf("non-ELF err = %v", err)
+	}
+}
+
+func readJournal(t *testing.T, path string) []journal.Event {
+	t.Helper()
+	events, err := journal.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return events
 }

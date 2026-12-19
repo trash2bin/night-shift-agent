@@ -48,6 +48,12 @@ func TestUnprovableFixtures(t *testing.T) {
 		{"openssl x509 -engine /tmp/evil.so -in cert.pem", "unprovable-openssl-module"},
 		{"bash script.sh", "unprovable-shell-script"},
 		{"sh /tmp/x.sh", "unprovable-shell-script"},
+		{"bash /tmp/x", "unprovable-shell-script"},
+		{"bash /usr/local/bin/lab-cleanup-test-users", "unprovable-shell-script"},
+		{"sudo -n -u postgres bash /usr/local/bin/lab-cleanup-test-users", "wrapper-sudo-shell"},
+		{"env python3 -c 'print(1)'", "unprovable-interpreter"},
+		{"python3 /tmp/x", "unprovable-interpreter"},
+		{"perl /tmp/x", "unprovable-interpreter"},
 		{"bash", "unprovable-shell-script"},
 		{"bash < x.sh", "unprovable-shell-script"},
 		{"bash <<'EOF'\ncat /etc/hosts\nEOF", "unprovable-shell-script"},
@@ -66,6 +72,39 @@ func TestUnprovableFixtures(t *testing.T) {
 		got := Classify(tc.command)
 		if got.Class != Forbidden || (tc.rule != "" && got.Rule != tc.rule) {
 			t.Errorf("Classify(%q) = %s (%s), want forbidden (%s)", tc.command, got.Class, got.Rule, tc.rule)
+		}
+	}
+}
+
+func TestAbsoluteScriptPathNeedsPlanCheck(t *testing.T) {
+	// Гейт не читает файловую систему: неизвестный абсолютный путь — mutate, а решение
+	// о скрипте принимает планировщик по shebang/наличию файла до одобрения.
+	for _, command := range []string{
+		"sudo -n -u postgres /usr/local/bin/lab-cleanup-test-users",
+		"/usr/local/bin/lab-cleanup-test-users",
+	} {
+		got := Classify(command)
+		if got.Class != Mutate || got.Rule != "unknown-command" {
+			t.Errorf("Classify(%q) = %s (%s), want mutate (unknown-command)", command, got.Class, got.Rule)
+		}
+	}
+}
+
+func TestScriptCommandDetection(t *testing.T) {
+	for _, argv := range [][]string{
+		{"bash", "-c", "echo hi"},
+		{"/bin/sh", "-c", "echo hi"},
+		{"python3", "-c", "print(1)"},
+		{"env", "LANG=C", "sh", "-c", "echo hi"},
+	} {
+		effective, ok := ClassifyEffectiveArgv(argv)
+		if !ok || !IsScriptCommand(effective) {
+			t.Errorf("IsScriptCommand(%v) = false, want true (effective=%v ok=%v)", argv, effective, ok)
+		}
+	}
+	for _, argv := range [][]string{{"systemctl", "restart", "nginx"}, {"/usr/sbin/nginx", "-t"}} {
+		if IsScriptCommand(argv) {
+			t.Errorf("IsScriptCommand(%v) = true, want false", argv)
 		}
 	}
 }

@@ -4,6 +4,7 @@ package planner
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -82,8 +83,8 @@ func lcsLengths(a, b []string) [][]int {
 	for i := range table {
 		table[i] = make([]int, len(b)+1)
 	}
-	for i := len(a) - 1; i >= 0; i-- {
-		for j := len(b) - 1; j >= 0; j-- {
+	for i := range slices.Backward(a) {
+		for j := range slices.Backward(b) {
 			if a[i] == b[j] {
 				table[i][j] = table[i+1][j+1] + 1
 			} else if table[i+1][j] >= table[i][j+1] {
@@ -120,14 +121,8 @@ func hunkRanges(ops []diffOp, context int) [][2]int {
 	}
 	ranges := make([][2]int, 0)
 	addRange := func(first, last int) {
-		start := first - context
-		if start < 0 {
-			start = 0
-		}
-		end := last + 1 + context
-		if end > len(ops) {
-			end = len(ops)
-		}
+		start := max(first-context, 0)
+		end := min(last+1+context, len(ops))
 		ranges = append(ranges, [2]int{start, end})
 	}
 	firstChange, lastChange := changes[0], changes[0]

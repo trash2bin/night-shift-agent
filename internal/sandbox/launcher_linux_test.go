@@ -266,7 +266,7 @@ print("rawline", _bridge_in.readline().strip())
 		t.Fatalf("stdout = %q", stdout)
 	}
 	var raw structuredRaw
-	for _, line := range strings.Split(stdout, "\n") {
+	for line := range strings.SplitSeq(stdout, "\n") {
 		if payload, ok := strings.CutPrefix(line, "rawline "); ok {
 			if err := json.Unmarshal([]byte(payload), &raw); err != nil {
 				t.Fatalf("raw response %q: %v", payload, err)

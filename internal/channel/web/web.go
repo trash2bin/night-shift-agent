@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -210,7 +211,7 @@ func activeStage(stages []stageView) stageView {
 			return stage
 		}
 	}
-	for i := len(stages) - 1; i >= 0; i-- {
+	for i := range slices.Backward(stages) {
 		if stages[i].State == "done" {
 			return stages[i]
 		}

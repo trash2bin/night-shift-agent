@@ -46,10 +46,7 @@ func BuildMessage(task domain.Task) string {
 		actions := len(task.Plan.Actions)
 		return fitSlot("Executing plan ", task.Plan.ID, " ("+strconv.Itoa(actions)+" actions)", "")
 	case domain.StateVerifying:
-		round := task.VerifyRound
-		if round < 1 {
-			round = 1
-		}
+		round := max(task.VerifyRound, 1)
 		roundText := "round " + strconv.Itoa(round)
 		if task.Plan == nil {
 			return fitSlot("Verifying task ", string(task.ID)+", "+roundText, "", "")

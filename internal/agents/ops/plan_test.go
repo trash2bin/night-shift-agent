@@ -11,6 +11,7 @@ import (
 	"github.com/trash2bin/agentygo/tools"
 
 	"github.com/trash2bin/night-shift-agent/internal/domain"
+	"github.com/trash2bin/night-shift-agent/internal/target"
 )
 
 func TestPlanDraftFlowParksWithPayload(t *testing.T) {
@@ -359,5 +360,97 @@ func TestFinishPlanNestedForbiddenDoesNotPark(t *testing.T) {
 	if task.State != domain.StateInvestigating || task.Plan != nil || task.PlansCount != 0 ||
 		task.Draft == nil || len(task.Draft.Actions) != 1 {
 		t.Fatalf("task after nested forbidden finish = %+v", task)
+	}
+}
+
+func TestPlanScriptActionParksWithContentAndPreview(t *testing.T) {
+	h := newHarness(t, target.ScriptedEntry{
+		Argv:   []string{"command", "-v", "bash"},
+		Result: target.Result{ExitCode: 0, Stdout: []byte("/usr/bin/bash\n")},
+	})
+	if _, err := h.call(t, "start_plan", `{"title":"script"}`); err != nil {
+		t.Fatal(err)
+	}
+	const content = "set -eu\necho script-body\n"
+	args, err := json.Marshal(map[string]any{"actions": []map[string]any{{
+		"kind":   "script",
+		"script": map[string]any{"interpreter": "bash", "content": content},
+		"reason": "probe host",
+		"repeat": 2,
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.call(t, "add_actions", string(args)); err != nil {
+		t.Fatalf("add script: %v", err)
+	}
+	_, err = h.call(t, "finish_plan", `{"summary":"run script"}`)
+	interaction, ok := tools.ParkOf(err)
+	if !ok {
+		t.Fatalf("finish script = %v, want park", err)
+	}
+	var plan domain.Plan
+	if err := json.Unmarshal(interaction.Payload, &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Risk != domain.RiskHigh || len(plan.Actions) != 1 {
+		t.Fatalf("script plan = %+v", plan)
+	}
+	action := plan.Actions[0]
+	if action.Kind != domain.ActionKindScript || action.Script == nil ||
+		action.Script.Interpreter != "bash" || action.Script.Content != content || action.Repeat != 2 {
+		t.Fatalf("script action = %+v", action)
+	}
+	if strings.Join(action.Preview.RiskTags, ",") != "target_script" ||
+		action.Preview.Rollback != "no automatic rollback: script actions are not reversed; propose a new plan" {
+		t.Fatalf("script preview = %+v", action.Preview)
+	}
+	if len(action.Preview.Preconditions) != 1 || action.Preview.Preconditions[0].Kind != "executable" ||
+		action.Preview.Preconditions[0].Target != "bash" || !action.Preview.Preconditions[0].OK {
+		t.Fatalf("script preconditions = %+v", action.Preview.Preconditions)
+	}
+	for _, call := range h.scripted.Calls() {
+		if call.Argv[0] == "bash" {
+			t.Fatalf("script must not execute before approval: %+v", call)
+		}
+	}
+}
+
+func TestPlanRejectsBypassScriptsAndKeepsDraft(t *testing.T) {
+	const scriptPath = "/usr/local/bin/lab-cleanup-test-users"
+	h := newHarness(t,
+		target.ScriptedEntry{Argv: []string{"readlink", "-f", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte(scriptPath + "\n")}},
+		target.ScriptedEntry{Argv: []string{"stat", "-c", "%F", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("regular file\n")}},
+		target.ScriptedEntry{Argv: []string{"head", "-c", "4", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("#!")}},
+	)
+	if _, err := h.call(t, "start_plan", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.call(t, "add_actions", `{"actions":[{"kind":"file_write","file":{"path":"/tmp/cleanup","content":"#!/bin/sh\nid\n"}}]}`); err == nil ||
+		!strings.Contains(err.Error(), "script_action_required") {
+		t.Fatalf("file_write shebang error = %v", err)
+	}
+	if calls := h.scripted.Calls(); len(calls) != 0 {
+		t.Fatalf("file_write shebang touched target: %+v", calls)
+	}
+	if commands := h.countEvents(t, "command"); commands != 0 {
+		t.Fatalf("file_write shebang journaled %d commands", commands)
+	}
+	_, err := h.call(t, "add_actions", `{"actions":[{"kind":"command","command":{"argv":["sudo","-n","-u","postgres","`+scriptPath+`"]}}]}`)
+	if err == nil || !strings.Contains(err.Error(), "script_action_required") {
+		t.Fatalf("absolute script command error = %v", err)
+	}
+	task, err := h.repo.Get("7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.Draft == nil || len(task.Draft.Actions) != 0 || task.Draft.AddCalls != 0 {
+		t.Fatalf("draft changed after bypass refusal: %+v", task.Draft)
+	}
+	for _, ev := range h.journalEvents(t) {
+		if ev.Type == "command" && ev.Content != "readlink -f -- "+scriptPath &&
+			ev.Content != "stat -c %F -- "+scriptPath && ev.Content != "head -c 4 -- "+scriptPath {
+			t.Fatalf("unexpected journal command: %+v", ev)
+		}
 	}
 }

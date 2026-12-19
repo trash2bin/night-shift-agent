@@ -108,6 +108,9 @@ func moduleOf(dir string) (string, error) {
 	if strings.HasPrefix(dir, "internal/agents/") {
 		return "agents/*", nil
 	}
+	if strings.HasPrefix(dir, "test/") {
+		return "test", nil
+	}
 	if _, ok := strings.CutPrefix(dir, "internal/channel/"); ok {
 		return "channel/*", nil
 	}
@@ -129,7 +132,7 @@ type unknownModuleError struct{ dir string }
 func (e *unknownModuleError) Error() string { return "unknown module directory: " + e.dir }
 
 func importAllowed(mod, imp string) bool {
-	if mod == "cmd" {
+	if mod == "cmd" || mod == "test" {
 		return true
 	}
 	kind, name := classify(imp)

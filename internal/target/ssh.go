@@ -174,8 +174,7 @@ func (s *SSH) run(ctx context.Context, cmd Command) (Result, error) {
 	if runErr == nil {
 		return result, nil
 	}
-	var exitErr *ssh.ExitError
-	if errors.As(runErr, &exitErr) {
+	if exitErr, ok := errors.AsType[*ssh.ExitError](runErr); ok {
 		result.ExitCode = exitErr.ExitStatus()
 		return result, nil
 	}

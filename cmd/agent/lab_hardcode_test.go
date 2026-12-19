@@ -22,6 +22,13 @@ var labLayoutTokens = []string{
 	"lab-backup",
 	"bonus_ledger",
 	"lab_app_",
+	"storeapp",
+	"store-app",
+	"store_app",
+	"store-setup",
+	"/opt/store-app",
+	"/etc/store-app",
+	"/var/backups/storeapp",
 }
 
 func TestAgentDoesNotHardcodeLabLayout(t *testing.T) {

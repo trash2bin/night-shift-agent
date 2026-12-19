@@ -71,6 +71,58 @@ print(str(row.get("state", "")) + "|" + str(row.get("plan_id", "")))
 '
 }
 
+stand_bring_up() {
+  local target_services="$1"
+  stand_prepare
+  stand_compose down -v --remove-orphans >/dev/null 2>&1 || true
+  stand_up
+  stand_wait_agent
+  # shellcheck disable=SC2086
+  stand_wait_target_services $target_services
+}
+
+stand_create_task() {
+  local task_text="$1"
+  local task_id
+  task_id="$(stand_compose exec -T agent agent ask "$task_text" | tr -d '\r\n')"
+  if [ -z "$task_id" ]; then
+    echo "stand: agent ask returned an empty task id" >&2
+    return 1
+  fi
+  echo "stand: task $task_id created" >&2
+  printf '%s\n' "$task_id"
+}
+
+stand_wait_next_step() {
+  local task_id="$1"
+  local timeout="$2"
+  local old_plan="$3"
+  local deadline=$(( $(date +%s) + timeout ))
+  local snapshot state plan_id
+  while :; do
+    snapshot="$(stand_task_snapshot "$task_id")"
+    state="${snapshot%%|*}"
+    plan_id="${snapshot#*|}"
+    case "$state" in
+      done|failed|awaiting_reply)
+        printf '%s\n' "$state"
+        return 0
+        ;;
+      awaiting_approval)
+        if [ -n "$plan_id" ] && [ "$plan_id" != "$old_plan" ]; then
+          printf '%s\n' "$state"
+          return 0
+        fi
+        ;;
+    esac
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      echo "stand: timeout waiting for next step of task $task_id (state=$state)" >&2
+      return 1
+    fi
+    sleep 2
+  done
+}
+
 stand_wait_task_state() {
   local task_id="$1"
   local timeout="$2"
@@ -104,20 +156,10 @@ stand_run_cli_scenario() {
   local checker="$2"
   local target_services="$3"
   local approve_note="$4"
-  stand_prepare
-  stand_compose down -v --remove-orphans >/dev/null 2>&1 || true
-  stand_up
-  stand_wait_agent
-  # shellcheck disable=SC2086
-  stand_wait_target_services $target_services
+  stand_bring_up "$target_services"
 
   local task_id
-  task_id="$(stand_compose exec -T agent agent ask "$task_text" | tr -d '\r\n')"
-  if [ -z "$task_id" ]; then
-    echo "stand: agent ask returned an empty task id" >&2
-    return 1
-  fi
-  echo "stand: task $task_id created"
+  task_id="$(stand_create_task "$task_text")"
 
   local deadline=$(( $(date +%s) + ${STAND_APPROVAL_TIMEOUT:-600} ))
   local approved_plan=""

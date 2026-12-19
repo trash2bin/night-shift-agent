@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -149,9 +150,7 @@ func NewLauncher(opts LauncherOptions) (*Launcher, error) {
 	}
 	policy := clonePolicy(opts.Policy)
 	env := make(map[string]string, len(opts.Env))
-	for k, v := range opts.Env {
-		env[k] = v
-	}
+	maps.Copy(env, opts.Env)
 	return &Launcher{
 		binary:        binary,
 		interpreter:   interpreter,
@@ -186,9 +185,7 @@ func validateEnv(env map[string]string) error {
 // childEnv собирает окружение скрипта: настроенные ключи плюс HOME/TMP внутри каталога прогона.
 func childEnv(workspace string, configured map[string]string) []string {
 	values := make(map[string]string, len(configured)+4)
-	for k, v := range configured {
-		values[k] = v
-	}
+	maps.Copy(values, configured)
 	values["HOME"] = workspace
 	values["TMPDIR"] = workspace
 	values["TMP"] = workspace

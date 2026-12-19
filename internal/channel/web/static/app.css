@@ -805,6 +805,7 @@ input[type="text"]:focus {
 }
 .command-block .field-label { margin-top: var(--space-xs); }
 .command-code,
+.script-code,
 .stdin {
   margin: var(--space-xs) 0 0;
   padding: 0;
@@ -818,6 +819,12 @@ input[type="text"]:focus {
   overflow-wrap: anywhere;
   tab-size: 2;
 }
+.script-interpreter {
+  margin: var(--space-xs) 0 0;
+  font-size: var(--text-body-sm);
+  color: var(--text-secondary);
+}
+.script-interpreter .field-label { display: inline; margin: 0; }
 .file-path {
   display: block;
   margin-top: var(--space-xs);

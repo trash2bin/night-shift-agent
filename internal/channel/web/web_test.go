@@ -289,6 +289,41 @@ func TestCardRendersPlanPreviewAndDecision(t *testing.T) {
 	}
 }
 
+func TestCardRendersScriptActionBody(t *testing.T) {
+	view := samplePlanView()
+	content := "set -eu\necho first\necho '<not-a-tag>'\necho last\n"
+	view.Plan.Actions = []domain.Action{{
+		Index: 1, Kind: domain.ActionKindScript,
+		Script: &domain.ScriptAction{Interpreter: "bash", Content: content},
+		Reason: "inspect host", Repeat: 1,
+		Preview: domain.Preview{
+			Rollback: "no automatic rollback: script actions are not reversed; propose a new plan",
+			RiskTags: []string{"target_script"},
+		},
+	}}
+	handler := NewHandler(newFakeService(view), nil)
+	_, body := getBody(t, handler, "/ui/tasks/7")
+	text := html.UnescapeString(body)
+	if !strings.Contains(text, content) {
+		t.Fatalf("script content is not rendered in full:\n%s", text)
+	}
+	for _, want := range []string{
+		`data-i18n="action.script"`, `data-i18n="action.interpreter"`,
+		`<code>bash</code>`, `target_script`, `data-i18n="risk.target_script"`,
+		`<pre class="script-code">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("script card missing %q", want)
+		}
+	}
+	if strings.Contains(body, "<not-a-tag>") {
+		t.Fatal("script content must be HTML-escaped")
+	}
+	if strings.Index(body, "script-code") > strings.Index(body, "action-details") {
+		t.Fatal("script content must be in the main action body, before technical details")
+	}
+}
+
 func TestCardRendersDecisionForms(t *testing.T) {
 	handler := NewHandler(newFakeService(samplePlanView()), nil)
 	_, body := getBody(t, handler, "/ui/tasks/7")
@@ -716,7 +751,7 @@ func TestCardStylesDoNotInheritPreWrap(t *testing.T) {
 	}
 	// A blanket pre-wrap on definition values renders template indentation inside
 	// nested lists and tables as blank lines, so it must stay on leaf text classes.
-	for _, block := range strings.Split(css, "}") {
+	for block := range strings.SplitSeq(css, "}") {
 		selector, body, ok := strings.Cut(block, "{")
 		if !ok || !strings.Contains(body, "white-space: pre-wrap") {
 			continue
