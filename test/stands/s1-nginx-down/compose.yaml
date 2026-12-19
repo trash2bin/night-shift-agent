@@ -1,0 +1,73 @@
+# compose.yaml: стенд S1 — nginx не стартует из-за опечатки в конфиге.
+services:
+  agent:
+    image: night-shift-stand-agent:latest
+    build:
+      context: ../../..
+      dockerfile: Dockerfile
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    ports:
+      - "127.0.0.1:${STAND_AGENT_PORT:-18081}:8080"
+    volumes:
+      - agent_journal:/var/log/agent
+      - agent_state:/var/lib/agent
+      - type: bind
+        source: ${STAND_TARGET_SSH_KEY_HOST:-../../../secrets/lab_key}
+        target: /run/agent/target_key
+        read_only: true
+      - type: bind
+        source: ./agent-config.json
+        target: /etc/agent/stand-config.json
+        read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?DEEPSEEK_API_KEY is required}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
+      TARGET_SSH_HOST: target
+      TARGET_SSH_USER: ops
+      TARGET_SSH_KEY: /run/agent/target_key
+      AGENT_CONFIG: /etc/agent/stand-config.json
+    networks:
+      - default
+      - target_net
+
+  target:
+    image: night-shift-stand-target:latest
+    build:
+      context: ../../../lab/target
+      dockerfile: Dockerfile
+    hostname: target
+    privileged: true
+    cgroup: host
+    stop_signal: SIGRTMIN+3
+    stop_grace_period: 15s
+    entrypoint: ["/bin/sh", "/opt/stand/entrypoint.sh"]
+    command: ["/sbin/init"]
+    volumes:
+      - type: bind
+        source: ./entrypoint.sh
+        target: /opt/stand/entrypoint.sh
+        read_only: true
+    secrets:
+      - lab_authorized_key
+    networks:
+      target_net:
+        aliases:
+          - target
+
+volumes:
+  agent_journal:
+  agent_state:
+
+networks:
+  target_net:
+
+secrets:
+  lab_authorized_key:
+    file: ${STAND_LAB_SSH_PUBKEY_HOST:-../../../secrets/lab_key.pub}

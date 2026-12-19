@@ -73,6 +73,36 @@ docker compose exec target curl -k https://127.0.0.1/app/
    docker compose exec target sh -c 'cp /tmp/lab-app.env.bak /etc/lab-app/lab-app.env && systemctl reset-failed lab-app && systemctl restart lab-app'
    ```
 
+## E2E-стенды сценариев
+
+Сценарные стенды лежат в `test/stands/<scenario>/`; каждый поднимает изолированный compose-проект
+со своим `target`, сетью `target_net`, volume и конфигом агента в `/etc/agent/stand-config.json`.
+`run.sh` поднимает стенд, ставит задачу через контрактный CLI, ждёт план, одобряет его и запускает
+скриптовый чекер; чекер печатает `PASS`/`FAIL` по каждому пункту и возвращает ненулевой код при
+провале. Нужны Docker, ключ из `scripts/lab-key.sh` и `.env` с `DEEPSEEK_API_KEY` и
+`DEEPSEEK_BASE_URL` (как для основного compose).
+
+Сценарии первой поставки на учебном сервере:
+
+- `s1-nginx-down` — `nginx` не стартует из-за опечатки в конфиге;
+- `s2-missing-env` — `lab-app` не стартует из-за отсутствующей переменной окружения;
+- `s3-crash-loop` — `lab-app` падает в цикле из-за несуществующей базы.
+
+Пример запуска и проверки:
+
+```sh
+./test/stands/s1-nginx-down/run.sh
+./test/stands/s1-nginx-down/run.sh check 1
+./test/stands/s1-nginx-down/run.sh down
+./test/stands/s2-missing-env/run.sh
+./test/stands/s3-crash-loop/run.sh
+```
+
+Стенды S1–S3 проверяют состояние сервера (сервисы активны, HTTPS и `/app/healthz` отвечают,
+конфигурация исправлена) и журнал задачи: одобрение записано раньше первой мутации, у каждой
+команды есть `exit_code`, перед `file_write` снят бэкап конфигурации (S1 и S2). Сборка образов
+стендов выполняется при их отсутствии; пересобрать принудительно — `STAND_FORCE_BUILD=1`.
+
 ## Песочница run_script и остаточные риски
 
 `run_script` исполняет Python в отдельном процессе того же бинарника (`--sandbox-child`): дочерний
