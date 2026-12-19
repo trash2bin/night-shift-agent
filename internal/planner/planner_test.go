@@ -346,7 +346,7 @@ func TestFinishReverseCommandRollbackAndLowRisk(t *testing.T) {
 	]}`)); err != nil {
 		t.Fatal(err)
 	}
-	summary := `{"summary":"` + strings.Repeat("x", 300) + `"}`
+	summary := `{"summary":"` + strings.Repeat("x", 600) + `"}`
 	plan2, err := low.planner.Finish(context.Background(), &draft2, "8", 1, []byte(summary))
 	if err != nil {
 		t.Fatal(err)
@@ -354,8 +354,11 @@ func TestFinishReverseCommandRollbackAndLowRisk(t *testing.T) {
 	if plan2.Risk != domain.RiskLow {
 		t.Fatalf("risk = %s", plan2.Risk)
 	}
-	if len([]rune(plan2.Summary)) != 200 {
-		t.Fatalf("summary length = %d", len([]rune(plan2.Summary)))
+	if len([]rune(plan2.Summary)) != summaryMaxRunes {
+		t.Fatalf("summary length = %d, want %d", len([]rune(plan2.Summary)), summaryMaxRunes)
+	}
+	if !strings.HasSuffix(plan2.Summary, "…") {
+		t.Fatalf("summary is not marked truncated: %q", plan2.Summary)
 	}
 }
 

@@ -315,7 +315,8 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
 - `finish_plan`: закрывает черновик — требует непустой черновик; прогоняет проверку схемы и
   гейта, считает предпросмотр, риск, `plan_id`, `plan_hash`, сохраняет план, очищает черновик и
   паркует сессию через `tools.Park` с видом `approval` и планом в полезной нагрузке. `summary`
-  (или `title` черновика) обрезается до 200 символов. Отказ планировщика — ошибка
+  (или `title` черновика) обрезается до 500 рун по границе слова с `…` (`title` черновика —
+  до 200). Отказ планировщика — ошибка
   `forbidden_action: <subject> denied by rule <rule>: <cause>` (или иная ошибка схемы/лимита),
   черновик остаётся открытым, парковки нет, счётчик планов не двигается; `read`-действия плана не
   запрещаются. После возобновления результат
@@ -374,7 +375,7 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
 type Plan struct {
 	ID       string        `json:"id"`        // "<task>-<n>", n — 1-based счётчик принятых планов
 	Task     domain.TaskID `json:"task"`
-	Summary  string        `json:"summary"`   // из модели (finish_plan.summary или title черновика), обрезана кодом до 200 символов
+	Summary  string        `json:"summary"`   // из модели (finish_plan.summary или title черновика), обрезана кодом до 500 символов
 	Risk     Risk          `json:"risk"`      // считается кодом, модель его не передаёт
 	Actions  []Action      `json:"actions"`
 	PlanHash string        `json:"plan_hash"` // hex(sha256(json.Marshal(actions)))
@@ -556,7 +557,7 @@ type Event struct {
 `message` — одна строка на английском, не длиннее 200 символов, всегда непустая и стабильная между
 вызовами при одном состоянии и одних данных задачи. Свободный текст модели попадает только в слоты
 `<text>` (вопрос в `awaiting_reply`) и `<summary>` (сводка плана в `awaiting_approval`, уже обрезана
-кодом до 200 символов); переводы строк заменяются пробелами, слот режется так, чтобы строка уложилась
+кодом до 500 символов); переводы строк заменяются пробелами, слот режется так, чтобы строка уложилась
 в 200 символов.
 
 | Состояние | Шаблон `message` |
@@ -693,7 +694,8 @@ error     {"id": int, "error": string}
 5. Инварианты AST и данные: пишущий редирект, присваивания, конструкции с эффектом на состояние
    оболочки (объявления, арифметика, `let`, функции, `coproc`, фон, `select`), правила
    `default_rules.jsonc`/`gate_rules` и таблицы `default_policy.jsonc`/`gate_policy`. Неизвестная
-   команда получает `mutate` с правилом `unknown-command`; чтение со stdin без файла или пайпа
+   команда получает `mutate` с правилом `unknown-command` (абсолютный путь к обычной команде,
+  например `/usr/sbin/nginx -t`, тоже даёт `mutate`, чтобы нельзя было подменить бинарник по пути); чтение со stdin без файла или пайпа
    даёт `forbidden` с правилом `forbidden-stdin`. Группирующие и управляющие конструкции
    (`(...)`, `{ ...; }`, `if`, `while`, `for` без `select`, `case`, `repeat`, `try`, `time`,
    тестовые `[[ ... ]]`) обходятся до вложенных команд, подстановок и редиректов и не дают
@@ -713,8 +715,9 @@ error     {"id": int, "error": string}
 Встроенный read-allowlist дополнен стандартными диагностическими формами: `uptime`, `whoami`, `id`,
 `echo`, `date`, `test`, `[`, `true`, `false` и `journalctl --no-pager` (правило
 `read-journalctl-no-pager` с `require_flags_any` и теми же `deny_flags`, что у `read-journalctl`;
-`-f`/`--follow` с `--no-pager` остаётся `forbidden-journal-follow`). Каждое встроенное правило
-имеет фикстуру в `internal/gate/gate_test.go`.
+`-f`/`--follow` с `--no-pager` остаётся `forbidden-journal-follow`). `read-curl-local` запрещает
+`-w`/`--write-out`: начиная с curl 8.3 `%output{...}` в формате пишет файлы; статус без тела
+читается через `curl -I`/`-sI`. Каждое встроенное правило имеет фикстуру в `internal/gate/gate_test.go`.
 
 Снятие обёрток (`wrapper-*`):
 

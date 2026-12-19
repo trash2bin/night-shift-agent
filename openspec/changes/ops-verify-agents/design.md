@@ -283,7 +283,7 @@ Payload: <план JSON>})`; решение человека приходит в
 модель → start_plan({title?}) → add_actions({actions:[...]}) [→ bash read → add_actions ...] → finish_plan({summary?})
    черновик: append по порядку, index назначает код; add_actions: схема + гейт + лимиты
    planner (на finish_plan): схема → gate по каждому command → лимит действий →
-            summary из модели обрезается до 200 → предпросмотр (дифф/бэкап file_write;
+            summary из модели обрезается до 500 по границе слова → предпросмотр (дифф/бэкап file_write;
             теги риска и предусловия command) → risk по тегам → plan_id → plan_hash → save
    актор:   state = awaiting_approval, журнал `plan`
 человек → approve(id, note) | reject(id, reason)         журнал `approval` | `rejection`

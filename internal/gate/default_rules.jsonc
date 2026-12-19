@@ -390,6 +390,8 @@
       "deny_flags": [
         "-o",
         "--output",
+        "-w",
+        "--write-out",
         "-O",
         "--remote-name",
         "--remote-name-all",
@@ -494,6 +496,7 @@
         "--retry",
         "--retry-delay",
         "--retry-max-time",
+        "-w",
         "--write-out",
         "--url"
       ],

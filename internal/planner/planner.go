@@ -19,7 +19,8 @@ import (
 
 const (
 	reasonMaxRunes  = 500
-	summaryMaxRunes = 200
+	titleMaxRunes   = 200
+	summaryMaxRunes = 500
 )
 
 // Лимиты черновика из конфигурации; -1 значит без лимита.
@@ -125,7 +126,7 @@ func New(opts Options) (*Planner, error) {
 
 // Открывает новый черновик с необязательным title (обрезается до 200 символов).
 func (p *Planner) StartDraft(title string) domain.Draft {
-	return domain.Draft{Title: truncateRunes(strings.TrimSpace(title), summaryMaxRunes)}
+	return domain.Draft{Title: truncateRunes(strings.TrimSpace(title), titleMaxRunes)}
 }
 
 // Схема аргументов add_actions; лишние поля отклоняются строгим разбором.
@@ -358,7 +359,7 @@ func (p *Planner) Finish(
 	if summary == "" {
 		summary = strings.TrimSpace(draft.Title)
 	}
-	summary = truncateRunes(summary, summaryMaxRunes)
+	summary = truncateSummary(summary, summaryMaxRunes)
 	applyModelClaims(actions, summary)
 
 	plan := domain.Plan{
@@ -444,4 +445,24 @@ func truncateRunes(s string, max int) string {
 	}
 	runes := []rune(s)
 	return string(runes[:max])
+}
+
+// truncateSummary обрезает сводку по границе слова и помечает обрезку многоточием.
+func truncateSummary(s string, max int) string {
+	if max <= 0 || utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	if max == 1 {
+		return "…"
+	}
+	runes := []rune(s)
+	cut := string(runes[:max-1])
+	cut = strings.TrimRight(cut, " \t\r\n")
+	if idx := strings.LastIndexAny(cut, " \t\r\n"); idx > 0 && utf8.RuneCountInString(cut[:idx]) >= max/2 {
+		cut = strings.TrimRight(cut[:idx], " \t\r\n")
+	}
+	if cut == "" {
+		cut = string(runes[:max-1])
+	}
+	return cut + "…"
 }

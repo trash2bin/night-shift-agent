@@ -25,7 +25,7 @@ func (r Risk) Valid() bool {
 type Plan struct {
 	ID       string   `json:"id"`        // "<task>-<n>", n: 1-based счётчик принятых планов задачи
 	Task     TaskID   `json:"task"`      // задача-владелец
-	Summary  string   `json:"summary"`   // из модели, обрезана кодом до 200 символов
+	Summary  string   `json:"summary"`   // из модели, обрезана кодом до 500 символов
 	Risk     Risk     `json:"risk"`      // считается кодом по тегам риска действий
 	Actions  []Action `json:"actions"`   // порядок и index назначает код
 	PlanHash string   `json:"plan_hash"` // hex(sha256(json.Marshal(actions)))
