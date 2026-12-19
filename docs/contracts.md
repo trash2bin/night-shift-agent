@@ -26,6 +26,7 @@
 |---|---|---|
 | `model` | — (обязателен) | идентификатор модели из секции `models` реестра; проверяется по `Registry.Models` на старте, уходит в `core.Budget.Model` |
 | `pool` | — (обязателен) | имя пула из секции `pools` реестра; проверяется по `Registry.Pools` на старте, уходит в `core.Budget.Pool` |
+| `language` | `ru` | язык человекочитаемых ответов модели (`ru`/`en` или иное имя/код); ядро получает его в системных промптах ops и verify; машинные значения и команды не переводятся |
 | `model_registry` | `/etc/agent/models.json` | реестр моделей ядра |
 | `state_dir` | `/var/lib/agent` | состояние задач, черновики, бэкапы, память |
 | `journal_path` | `/var/log/agent/journal.jsonl` | журнал задач (контрактный путь) |
@@ -52,7 +53,7 @@
 | `session_max_turns` | `60` | `core.Budget.MaxTurns`; `-1` — сентинел `math.MaxInt32` |
 | `session_max_tool_calls` | `300` | `core.Budget.MaxToolCalls`; `-1` — `math.MaxInt32` |
 | `session_max_duration` | `30m` | `core.Budget.MaxDurationMillis`, активное время сессии; только строка Go duration |
-| `session_max_cost_usd` | `-1` | `core.Budget.MaxCostUSD`; `<= 0` — проверка стоимости выключена |
+| `session_max_cost_usd` | `-1` | `core.Budget.MaxCostUSD`; сумма в валюте реестра моделей (`currency` в `models.json`), имя поля историческое; `<= 0` — проверка стоимости выключена |
 | `parking_ttl` | `876000h` | `core.LoopConfig.ParkingTTLMillis`; ≈ 100 лет, практически не истекает |
 | `tool_parallelism` | `6` | `core.LoopConfig.MaxToolParallelism` (параллельные провайдерные тулы; дефолт ядра — 4, у нас 6) |
 | `tool_rate_per_second` | `50` | `core.LoopConfig.ToolRatePerSecond` (дефолт ядра — 5) |
@@ -146,7 +147,11 @@
   `DEEPSEEK_BASE_URL` и `DEEPSEEK_API_KEY`.
 - Стоимость считает роутер по `pricing` реестра: `llm/openai` заполняет только токены
   (`InputTokens`, `OutputTokens`, `ReasoningTokens`, `CacheReadTokens`, `CacheWriteTokens`). Без
-  реестра или цен `CostUSD` нулевой и денежный потолок не работает.
+  реестра или цен `CostUSD` нулевой и денежный потолок не работает. Валюта задаётся в реестре
+  верхним полем `currency` (ISO 4217, по умолчанию `USD`; для Polza — `RUB`) и относится ко всем
+  ценам `pricing` за миллион токенов (включая `reasoning_per_million`); пересчёта курсов в коде
+  нет. Ядро `agentygo` с `v0.1.10` переносит `currency` реестра в `Usage.Currency` и
+  `SessionResult.Currency`; приложение хранит и показывает `cost` и `currency` из результата ядра.
 - Проверка конфигурации: `model` ∈ `Registry.Models`, `pool` ∈ `Registry.Pools` на старте,
   ошибка называет переменную. Имя пула ядро сверяет только на первом обращении к модели
   (`llm.ProviderChain`, `unknown provider pool`).
@@ -171,8 +176,11 @@ type StatusView struct {
 
 type TaskView struct {
 	ID             string     `json:"id"`
+	Text           string     `json:"text,omitempty"`        // исходная просьба из ask
 	State          string     `json:"state"`
 	Message        string     `json:"message"`
+	Failed         string     `json:"failed,omitempty"`      // код причины failed
+	FailedFrom     string     `json:"failed_from,omitempty"` // состояние перед failed
 	UpdatedAt      time.Time  `json:"updated_at"` // RFC3339 UTC, только веб и GET /tasks/{id}
 	Plan           *Plan      `json:"plan,omitempty"`
 	Decision       *Decision  `json:"decision,omitempty"`
@@ -181,6 +189,19 @@ type TaskView struct {
 	VerifyRound    int        `json:"verify_round,omitempty"`
 	AwaitText      string     `json:"await_text,omitempty"`
 	PlansCount     int        `json:"plans_count"`
+	Usage          *Usage     `json:"usage,omitempty"`
+}
+
+type Usage struct {
+	InputTokens      int64   `json:"input_tokens"`
+	OutputTokens     int64   `json:"output_tokens"`
+	ReasoningTokens  int64   `json:"reasoning_tokens,omitempty"`
+	CacheReadTokens  int64   `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int64   `json:"cache_write_tokens,omitempty"`
+	Cost             float64 `json:"cost"`
+	Currency         string  `json:"currency,omitempty"`
+	Turns            int     `json:"turns"`
+	ToolCalls        int     `json:"tool_calls"`
 }
 
 type Verdict struct {
@@ -200,8 +221,11 @@ type Check struct {
 
 Поля `status` — это `StatusView` (без `updated_at`); `status <id>` — массив из одного элемента.
 `TaskView` — проекция для веба и `GET /tasks/{id}`; журнал пишет `Event`, а не `TaskView`.
-`decision` показывает записанное решение человека (approve/reject, заметка, план и хэш),
-`await_text` — текст вопроса в `awaiting_reply`. `verdict_history` — вердикты всех состоявшихся
+`text` — исходная просьба из `ask`; `failed`/`failed_from` — код причины и состояние перед
+`failed` (пусты для остальных состояний). `usage` — накопленный по всем сессиям задачи расход
+модели; хранится в файле задачи и обновляется после завершения каждой сессии; `cost` измеряется
+в валюте `currency` из `usage` (валюта реестра моделей через ядро). `decision` показывает записанное решение человека
+(approve/reject, заметка, план и хэш), `await_text` — текст вопроса в `awaiting_reply`. `verdict_history` — вердикты всех состоявшихся
 раундов в порядке раундов (последний дублируется в `verdict`); `verify_round` остаётся номером
 последнего раунда. Конфигурационный ключ `verify_rounds` (лимит) и поле вывода `verify_round` —
 разные имена.
@@ -231,6 +255,7 @@ POST   /tasks/{id}/approve     {"note": "..."}      -> 200 | 409 с причин
 POST   /tasks/{id}/reject      {"reason": "..."}    -> 200 | 409
 POST   /tasks/{id}/reply       {"text": "..."}      -> 200 | 409
 GET    /tasks/{id}/events                           -> text/event-stream
+GET    /tasks/{id}/events/history                   -> {"events":[{id,...},...]} история в памяти
 GET    /                                          -> веб-интерфейс (только TCP-слушатель)
 ```
 
@@ -582,13 +607,18 @@ type Event struct {
 
 `GET /tasks/{id}/events`, `text/event-stream`. На событие — строки:
 
-- `event: <state|tool|command|plan|verdict|usage|warning>`;
+- `event: <state|tool|command|plan|verdict|usage|warning|model>`;
 - `data: <компактный JSON>` — всегда `ts`, `task`, `event` и поля своего вида (`usage`:
-  `input_tokens`, `output_tokens`, `cost_usd`; `command`: команда и код возврата; `warning`: код
-  предупреждения `warning_code` и/или типизированное `budget` (`resource`, `limit`, `used`);
-  `state`: состояние);
-- `id: <n>` — монотонный счётчик внутри задачи, растёт на единицу на событие, с него продолжается
-  переподключение.
+  `input_tokens`, `output_tokens`, `cost`, `currency`; `command`: команда, код возврата,
+  `stdout`/`stderr` и длительность; `tool`: имя, фаза, аргументы, статус, ошибка и `output`;
+  `warning`: код предупреждения `warning_code` и/или типизированное `budget` (`resource`, `limit`,
+  `used`); `state`: состояние; `model`: `phase` `text`/`thinking` и `detail` — очередной фрагмент
+  стрима модели, только для живого показа в вебе и не пишется в журнал/задачу);
+- `id: <n>` — монотонный счётчик внутри задачи, растёт на единицу на событие; `GET
+  /tasks/{id}/events/history` отдаёт накопленную в памяти историю с теми же `id` (не более 2000
+  событий), а `GET /tasks/{id}/events?after=<id>` (или заголовок `Last-Event-ID`) сначала отдаёт
+  события после указанного `id`, затем продолжает живой поток. После рестарта агента история
+  пуста; фрагменты `model` не сохраняются в задаче и журнале.
 
 Пульс — комментарий `: ping` каждые 15 секунд. Поток закрывается, когда задача попадает в `done` или
 `failed`. После обрыва интерфейс переподключается и берёт состояние из `GET /tasks/{id}`, а не
@@ -599,6 +629,7 @@ type Event struct {
 - предупреждение о лимите турнов — типизированное `Budget{Resource: "turns", Limit: MaxTurns, Used}`
   (номер турна) из `EventBudget`; токенов и стоимости в `Budget` нет;
 - токены и стоимость — `SessionState.Usage`, `UsageSink` и терминальное событие `completed`/`failed`;
+  приложение накапливает их в `TaskView.usage` с валютой из `SessionResult.Currency` (ядро, реестр моделей);
 - `WarningCode` (например `WarningReplyNotWaiting`) — типизированное поле предупреждения;
 - `Text` у любого события — только для отображения; фронт опирается на `Kind` и типизированные поля
   (`Budget`, `WarningCode`, `Failure`, `Result`, `Error`), а не на текст.
@@ -607,16 +638,21 @@ type Event struct {
 
 Веб-интерфейс отдаётся TCP-слушателем демона на порту `8080` внутри контейнера; unix-сокет CLI
 отдаёт только HTTP/JSON API. Страницы и статика встроены в бинарник (`internal/channel/web`),
-тексты на английском, поля называются как в контрактном JSON. Маршруты:
+человеческие подписи переводятся переключателем `RU/EN` (по умолчанию русский, выбор в
+`localStorage` `night-shift-lang`); подписи состояний и короткие итоги локализуются в UI, а коды
+состояний, поля и значения контрактного JSON остаются без изменений. Подробный журнал по умолчанию
+открывается на фильтре событий; модель, инструменты и весь поток доступны через явные фильтры.
+Мини-панель показывает только пользовательский текст модели. Маршруты:
 
 ```
-GET  /                              список задач (поля StatusView + updated_at)
+GET  /                              список задач (StatusView + updated_at; веб-группировка по срочности)
 GET  /ui/tasks/{id}                 карточка задачи: статус, план, решение, вопрос, вердикт
+GET  /ui/tasks/{id}/live            подробный журнал задачи: история + живой поток
 POST /ui/tasks                      форма text -> Create
 POST /ui/tasks/{id}/approve         форма note -> Approve
 POST /ui/tasks/{id}/reject          форма reason -> Reject (required в форме; пустую причину отклоняет служба)
 POST /ui/tasks/{id}/reply           форма text -> Reply
-GET  /static/tokens.css, app.css, theme.js, list.js, app.js, favicon.svg
+GET  /static/tokens.css, app.css, i18n.js, theme.js, list.js, app.js, trace.js, favicon.svg
                                     встроенная статика
 ```
 
@@ -626,15 +662,34 @@ GET  /static/tokens.css, app.css, theme.js, list.js, app.js, favicon.svg
 применяется inline-скриптом до отрисовки.
 
 Формы вызывают те же методы `TaskService`, что CLI и API, и не имеют своих правил валидации.
-Карточка плана показывает сводку, риск, `plan_hash`, действия (`index`, `kind`, `reason`,
-`repeat`, команда/файл), `preview` (дифф, `new_file`, `size_before`, `sha256_before`, `backup`,
-`rollback`, `risk_tags`, `preconditions`, `model_claims_mismatch`) и записанное `decision`.
-Вердикты рендерятся из `verdict_history` (или последнего `verdict` для старых файлов): итог `ok`,
-проверки (`name`, `expected`, `actual`, `pass`), замечания и номер раунда. После решения формы
-скрываются. Карточка получает поток `GET /tasks/{id}/events`, показывает `usage`, предупреждения
-`limits`/`budget`, последние события `tool`/`command` с `exit_code`, при обрыве переподключается и
-сверяет состояние через `GET /tasks/{id}`; при отсутствии `EventSource` обновляется опросом. При
-`done`/`failed` поток закрывается, список обновляется по кнопке и опросом.
+Список задач показывает исходную просьбу и уместную для человека сводку и группирует задачи по срочности:
+сначала `awaiting_approval`/`awaiting_reply`, затем активные, затем завершённые; внутри группы —
+по времени обновления. Карточка задачи — одноколоночная читаемая рабочая область с боковой
+панелью live-наблюдения: вверху исходная просьба, состояние и полоса стадий
+`Investigate → Plan approval → Execute → Verify → Done` с крупной подписью текущей стадии,
+подсветкой и пульсацией активной стадии и подсказкой следующего шага; ниже план, решение, вопрос
+и проверка. Действия плана — карточки, а не таблицы: `reason` и команда/файл показаны крупно и
+переносимыми блоками, `risk_tags`, `rollback` и предупреждения видны сразу, `preview` (`new_file`,
+`size_before`, `sha256_before`, `backup`, `preconditions`, `diff`, `model_claims_mismatch`) и
+`plan_hash` убраны в раскрывающиеся детали. Состояния, решения и короткие итоги локализуются в
+интерфейсе, а машинные значения остаются в API; идентификаторы плана доступны в раскрывающихся
+технических деталях. Записанное решение показывается отдельной карточкой с заметкой. Вердикты
+рендерятся из `verdict_history` (или последнего `verdict` для старых файлов) карточками раундов:
+локализованный итог и номер раунда видны сразу, проверки (`name`, `expected`, `actual`, `pass`) при
+ошибке раскрыты сразу, а при успехе и длинные замечания раскрываются по запросу. После
+решения формы скрываются. Боковая панель показывает заголовок-ссылку и кнопку перехода в
+подробный журнал `/ui/tasks/{id}/live`, скрывает блок расхода, пока `usage` пуст, затем показывает
+токены, стоимость в валюте `usage.currency`, ходы и вызовы тулов, предупреждения `limits`/`budget`,
+фрагменты пользовательского текста модели (`model`) и человекочитаемую ленту событий `tool`/`command` с
+`exit_code`; новые события в мини-панели идут сверху, а при загрузке подтягивается последняя
+история из памяти. Подробный журнал — отдельная страница: хронологическая лента с блоками модели
+(`thinking`/`text`), командами с `stdout`/`stderr`, инструментами с аргументами и результатом,
+планом, вердиктом и расходом, фильтрами «все/модель/инструменты/события» и следованием за потоком;
+по умолчанию выбран фильтр «события», а `thinking` доступен только в подробном журнале;
+история берётся из `GET /tasks/{id}/events/history`, затем поток идёт с `after=<last_id>`; при
+обрыве переподключается, при отсутствии `EventSource` опрашивает историю; после рестарта
+live-история пуста, а состояние задачи, план, вердикт, `usage` и журнал команд остаются на volume.
+При `done`/`failed` поток закрывается, список обновляется по кнопке и опросом.
 
 ## Память и мост скрипта
 
@@ -975,6 +1030,8 @@ type TaskService interface {
 	Reject(ctx context.Context, id domain.TaskID, reason string) error
 	Reply(ctx context.Context, id domain.TaskID, text string) error
 	Events(ctx context.Context, id domain.TaskID) (<-chan domain.TaskEvent, error)
+	EventsAfter(ctx context.Context, id domain.TaskID, after int64) (<-chan domain.TaskEvent, error)
+	EventHistory(ctx context.Context, id domain.TaskID) ([]domain.TaskEvent, error)
 }
 ```
 

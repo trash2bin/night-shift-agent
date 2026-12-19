@@ -1,185 +1,304 @@
 {{define "content"}}
-<div class="task-layout">
-  <div id="task-card" class="task-card" data-task-id="{{.View.ID}}" data-state="{{.View.State}}">
-    <header class="task-head">
-      <a class="back-link" href="/">&larr; Tasks</a>
-      <p class="eyebrow">TASK</p>
-      <h1 class="page-title">Task {{.View.ID}}</h1>
-      <p id="task-state" class="state state-{{.View.State}}">{{.View.State}}</p>
-      <p id="task-message" class="task-message">{{.View.Message}}</p>
+<div id="task-view" class="task-layout" data-task-id="{{.View.ID}}" data-state="{{.View.State}}" data-currency="{{if .View.Usage}}{{.View.Usage.Currency}}{{end}}">
+  <div id="task-card" class="task-main" data-task-id="{{.View.ID}}" data-state="{{.View.State}}">
+    <a class="back-link" href="/" data-i18n="nav.back">&larr; All tasks</a>
+
+    <header class="task-hero">
+      <div class="task-hero-top">
+        <div class="task-heading">
+          <p class="eyebrow" data-i18n="eyebrow.task">TASK</p>
+          <h1 class="page-title task-title"><span data-i18n="title.task">Task</span> {{.View.ID}}</h1>
+        </div>
+        <div class="task-status-group">
+          <p id="task-state" class="state state-{{.View.State}}" data-i18n-state="{{.View.State}}">{{.View.State}}</p>
+          <time class="task-updated" datetime="{{.View.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{timeDisplay .View.UpdatedAt}}</time>
+        </div>
+      </div>
+      <div class="request-block">
+        <p class="eyebrow" data-i18n="eyebrow.request">REQUEST</p>
+        {{if .View.Text}}<p class="request-text">{{.View.Text}}</p>{{end}}
+        <p id="task-message" class="task-message{{if not .View.Text}} request-text{{end}}"{{if ne .View.State "failed"}} hidden{{end}}>{{.View.Message}}</p>
+      </div>
+      {{if .Error}}<p class="error" role="alert"><span class="error-tag">[ERROR]</span> {{.Error}}</p>{{end}}
     </header>
 
-    {{if .Error}}<p class="error" role="alert"><span class="error-tag">[ERROR]</span> {{.Error}}</p>{{end}}
-
-    <section class="card-section" id="status">
-      <h2>Status</h2>
-      <dl class="stat-grid">
-        <div class="stat"><dt>id</dt><dd id="task-id">{{.View.ID}}</dd></div>
-        <div class="stat stat-time"><dt>updated_at</dt><dd><time datetime="{{.View.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.View.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}</time></dd></div>
-        <div class="stat"><dt>plans_count</dt><dd class="num">{{.View.PlansCount}}</dd></div>
-        {{if .View.VerifyRound}}<div class="stat"><dt>verify_round</dt><dd class="num">{{.View.VerifyRound}}</dd></div>{{end}}
-      </dl>
+    <section class="workflow-panel" aria-label="Workflow progress">
+      <div class="workflow-head">
+        <span class="field-label" data-i18n="workflow.current">current stage</span>
+        <strong id="workflow-current" class="workflow-current" data-stage="{{.CurrentStage.Key}}"><span data-i18n="stage.{{.CurrentStage.Key}}">{{.CurrentStage.Label}}</span></strong>
+      </div>
+      <ol class="stage-list">
+        {{range .Stages}}
+        <li class="stage" data-stage="{{.Key}}" data-status="{{.State}}">
+          <span class="stage-marker" aria-hidden="true"></span>
+          <span class="stage-label" data-i18n="stage.{{.Key}}">{{.Label}}</span>
+        </li>
+        {{end}}
+      </ol>
+      {{if ne .View.State "done"}}<p class="next-step" data-tone="{{.NextTone}}" data-next-kind="{{.NextKind}}" data-plan-id="{{if .View.Plan}}{{.View.Plan.ID}}{{end}}"><span class="field-label" data-i18n="next.label">next step</span> {{.NextStep}}</p>{{end}}
     </section>
 
-    {{if .View.Plan}}
-    <section class="card-section" id="plan">
-      <h2>Plan <span class="count">{{.View.Plan.ID}}</span></h2>
-      <dl class="stat-grid">
-        <div class="stat stat-wide"><dt>summary</dt><dd>{{.View.Plan.Summary}}</dd></div>
-        <div class="stat"><dt>risk</dt><dd><span class="risk risk-{{.View.Plan.Risk}}">{{.View.Plan.Risk}}</span></dd></div>
-        <div class="stat"><dt>plan_hash</dt><dd><code>{{.View.Plan.PlanHash}}</code></dd></div>
-      </dl>
-
-      <div class="actions">
-        {{range .View.Plan.Actions}}
-        <article class="action">
-          <header class="action-head">
-            <h3 class="action-title">Action {{.Index}}</h3>
-            <span class="tag">{{.Kind}}</span>
-          </header>
-          <dl class="kv">
-            <div class="kv-row"><dt>reason</dt><dd class="prewrap">{{.Reason}}</dd></div>
-            <div class="kv-row"><dt>repeat</dt><dd class="num">{{.Repeat}}</dd></div>
-            {{if .Command}}
-            <div class="kv-row">
-              <dt>command</dt>
-              <dd><code class="command-line">{{join .Command.Argv " "}}</code>{{if .Command.Stdin}}<pre class="stdin">{{.Command.Stdin}}</pre>{{end}}</dd>
-            </div>
-            {{end}}
-            {{if .File}}
-            <div class="kv-row"><dt>file</dt><dd><code>{{.File.Path}}</code></dd></div>
-            {{end}}
-          </dl>
-          <dl class="facts">
-            <div class="fact"><dt>new_file</dt><dd>{{if .Preview.NewFile}}true{{else}}<span class="muted">false</span>{{end}}</dd></div>
-            <div class="fact"><dt>size_before</dt><dd class="num">{{.Preview.SizeBefore}}</dd></div>
-            <div class="fact"><dt>sha256_before</dt><dd>{{if .Preview.SHA256Before}}<code>{{.Preview.SHA256Before}}</code>{{else}}<span class="muted">&mdash;</span>{{end}}</dd></div>
-            <div class="fact"><dt>backup</dt><dd>{{if .Preview.Backup}}<code>{{.Preview.Backup}}</code>{{else}}<span class="muted">&mdash;</span>{{end}}</dd></div>
-            <div class="fact fact-wide"><dt>rollback</dt><dd class="prewrap">{{if .Preview.Rollback}}{{.Preview.Rollback}}{{else}}<span class="muted">&mdash;</span>{{end}}</dd></div>
-          </dl>
-          <dl class="kv action-meta">
-            <div class="kv-row"><dt>risk_tags</dt><dd>{{if .Preview.RiskTags}}<ul class="risk-tags">{{range .Preview.RiskTags}}<li class="tag">{{.}}</li>{{end}}</ul>{{else}}<span class="muted">none</span>{{end}}</dd></div>
-            <div class="kv-row">
-              <dt>preconditions</dt>
-              <dd>
-                {{if .Preview.Preconditions}}
-                <div class="table-scroll">
-                  <table class="checks preconditions">
-                    <thead><tr><th>kind</th><th>target</th><th>expected</th><th>ok</th></tr></thead>
-                    <tbody>
-                      {{range .Preview.Preconditions}}
-                      <tr data-ok="{{.OK}}"><td>{{.Kind}}</td><td><code>{{.Target}}</code></td><td>{{.Expected}}</td><td>{{.OK}}</td></tr>
-                      {{end}}
-                    </tbody>
-                  </table>
-                </div>
-                {{else}}<span class="muted">none</span>{{end}}
-              </dd>
-            </div>
-          </dl>
-          {{if .Preview.ModelClaimsMismatch}}
-          <div class="warning model-claims-mismatch" role="note">
-            <strong>model_claims_mismatch</strong>
-            <ul>{{range .Preview.ModelClaimsMismatch}}<li>{{.}}</li>{{end}}</ul>
-          </div>
-          {{end}}
-          {{if .Preview.Diff}}
-          <pre class="diff">{{.Preview.Diff}}</pre>
-          {{end}}
-        </article>
-        {{end}}
+    {{if eq .View.State "done"}}
+    <section class="outcome outcome-success" aria-label="Result">
+      <span class="outcome-mark" aria-hidden="true">✓</span>
+      <div>
+        <p class="eyebrow" data-i18n="outcome.result">RESULT</p>
+        <p class="outcome-title">{{if .View.Verdict}}<span data-i18n="summary.passedChecks" data-i18n-count="{{len .View.Verdict.Checks}}">Passed checks: {{len .View.Verdict.Checks}}</span>{{else}}<span data-i18n="summary.verified">Verified successfully</span>{{end}}</p>
       </div>
     </section>
     {{end}}
-
-    {{if .View.Decision}}
-    <section class="card-section" id="decision">
-      <h2>Decision</h2>
-      <dl class="kv">
-        <div class="kv-row"><dt>decision</dt><dd><span class="tag tag-decision-{{.View.Decision.Decision}}">{{.View.Decision.Decision}}</span></dd></div>
-        <div class="kv-row"><dt>note</dt><dd class="prewrap">{{.View.Decision.Note}}</dd></div>
-        <div class="kv-row"><dt>plan_id</dt><dd>{{.View.Decision.PlanID}}</dd></div>
-        <div class="kv-row"><dt>plan_hash</dt><dd><code>{{.View.Decision.PlanHash}}</code></dd></div>
-      </dl>
-    </section>
-    {{end}}
-
-    {{if and (eq .View.State "awaiting_approval") (not .View.Decision)}}
-    <section class="card-section" id="decision-form">
-      <h2>Approve or reject</h2>
-      <div class="decision-forms">
-        <form method="post" action="/ui/tasks/{{.View.ID}}/approve" class="approve decision-form">
-          <label class="field-label" for="note">Approval note</label>
-          <textarea id="note" name="note" rows="3" placeholder="Optional"></textarea>
-          <button type="submit" class="btn btn-primary">Approve</button>
-        </form>
-        <form method="post" action="/ui/tasks/{{.View.ID}}/reject" class="reject decision-form">
-          <label class="field-label" for="reason">Rejection reason</label>
-          <textarea id="reason" name="reason" required rows="3"></textarea>
-          <button type="submit" class="btn btn-destructive">Reject</button>
-        </form>
+    {{if eq .View.State "failed"}}
+    <section class="outcome outcome-failed" aria-label="Result">
+      <span class="outcome-mark" aria-hidden="true">!</span>
+      <div>
+        <p class="eyebrow"><span data-i18n="outcome.failed">FAILED</span>{{if .View.Failed}} &middot; {{.View.Failed}}{{end}}</p>
+        <p class="outcome-title">{{.View.Message}}</p>
       </div>
     </section>
     {{end}}
 
     {{if eq .View.State "awaiting_reply"}}
-    <section class="card-section" id="reply-form">
-      <h2>Question</h2>
+    <section class="panel panel-attention" id="reply-form">
+      <p class="eyebrow" data-i18n="question.eyebrow">NEEDS YOUR ANSWER</p>
+      <h2 class="panel-title" data-i18n="question.title">Question</h2>
       <p class="question">{{.View.AwaitText}}</p>
       <form method="post" action="/ui/tasks/{{.View.ID}}/reply">
-        <label class="field-label" for="reply">Reply</label>
-        <textarea id="reply" name="text" required rows="3"></textarea>
-        <button type="submit" class="btn btn-primary">Reply</button>
+        <label class="field-label" for="reply" data-i18n="question.replyLabel">Reply</label>
+        <textarea id="reply" name="text" required rows="3" placeholder="Your answer" data-i18n-placeholder="question.placeholder"></textarea>
+        <button type="submit" class="btn btn-primary" data-i18n="question.send">Send reply</button>
       </form>
     </section>
     {{end}}
 
-    <section class="card-section" id="verification">
-      <h2>Verification</h2>
+    {{if .View.Plan}}
+    <section class="panel plan-panel" id="plan">
+      <div class="panel-head">
+        <div>
+          <p class="eyebrow" data-i18n="plan.eyebrow">PLAN</p>
+          <h2 class="panel-title plan-summary">{{.View.Plan.Summary}}</h2>
+        </div>
+        <span class="risk risk-{{.View.Plan.Risk}}" data-risk="{{.View.Plan.Risk}}">{{.View.Plan.Risk}}</span>
+      </div>
+      <div class="plan-meta">
+        <span class="meta-chip"><span class="num">{{len .View.Plan.Actions}}</span> <span data-i18n-plural="plan.actions" data-i18n-count="{{len .View.Plan.Actions}}">actions</span></span>
+        {{if .View.VerifyRound}}<span class="meta-chip"><span data-i18n="plan.verifyRound">Verification round</span>&nbsp;<span class="num">{{.View.VerifyRound}}</span></span>{{end}}
+        <details class="inline-details">
+          <summary data-i18n="plan.technical">Technical details</summary>
+          <dl class="meta-list">
+            <div class="meta-row"><dt>plan_id</dt><dd>{{.View.Plan.ID}}</dd></div>
+            <div class="meta-row"><dt>plan_hash</dt><dd><code>{{.View.Plan.PlanHash}}</code></dd></div>
+            <div class="meta-row"><dt>risk</dt><dd><span class="risk risk-{{.View.Plan.Risk}}" data-risk="{{.View.Plan.Risk}}">{{.View.Plan.Risk}}</span></dd></div>
+          </dl>
+        </details>
+      </div>
+
+      <ol class="action-list">
+        {{range .View.Plan.Actions}}
+        <li class="action-card" data-index="{{.Index}}">
+          <div class="action-head">
+            <div class="action-heading">
+              <h3 class="action-title"><span data-i18n="action.label">Action</span> {{.Index}}</h3>
+              <span class="tag">{{.Kind}}</span>
+            </div>
+            <span class="action-repeat"><span class="field-label" data-i18n="action.repeat">repeat</span> <span class="num">{{.Repeat}}</span></span>
+          </div>
+
+          {{if .Reason}}<p class="action-reason">{{.Reason}}</p>{{end}}
+
+          {{if .Command}}
+          <div class="command-block">
+            <p class="field-label" data-i18n="action.command">command</p>
+            <pre class="command-code">{{join .Command.Argv " "}}</pre>
+            {{if .Command.Stdin}}<p class="field-label" data-i18n="action.stdin">stdin</p><pre class="stdin">{{.Command.Stdin}}</pre>{{end}}
+          </div>
+          {{end}}
+
+          {{if .File}}
+          <div class="command-block">
+            <p class="field-label" data-i18n="action.file">file</p>
+            <code class="file-path">{{.File.Path}}</code>
+          </div>
+          {{end}}
+
+          {{if .Preview.RiskTags}}
+          <div class="meta-line">
+            <span class="field-label" data-i18n="action.riskTags">risk_tags</span>
+            <ul class="risk-tags">{{range .Preview.RiskTags}}<li class="tag">{{.}}</li>{{end}}</ul>
+          </div>
+          {{end}}
+
+          <div class="meta-line">
+            <span class="field-label" data-i18n="action.rollback">rollback</span>
+            <span class="prewrap">{{if .Preview.Rollback}}{{.Preview.Rollback}}{{else}}<span class="muted">&mdash;</span>{{end}}</span>
+          </div>
+
+          {{if .Preview.ModelClaimsMismatch}}
+          <div class="warning model-claims-mismatch" role="note">
+            <strong data-i18n="action.modelClaims">model_claims_mismatch</strong>
+            <ul>{{range .Preview.ModelClaimsMismatch}}<li>{{.}}</li>{{end}}</ul>
+          </div>
+          {{end}}
+
+          <details class="action-details">
+            <summary data-i18n="action.preview">Preview &amp; safety details</summary>
+            <dl class="detail-grid">
+              <div class="detail-card"><dt class="field-label" data-i18n="action.newFile">new_file</dt><dd>{{if .Preview.NewFile}}true{{else}}<span class="muted">false</span>{{end}}</dd></div>
+              <div class="detail-card"><dt class="field-label" data-i18n="action.sizeBefore">size_before</dt><dd class="num">{{.Preview.SizeBefore}}</dd></div>
+              <div class="detail-card"><dt class="field-label" data-i18n="action.shaBefore">sha256_before</dt><dd>{{if .Preview.SHA256Before}}<code>{{.Preview.SHA256Before}}</code>{{else}}<span class="muted">&mdash;</span>{{end}}</dd></div>
+              <div class="detail-card"><dt class="field-label" data-i18n="action.backup">backup</dt><dd>{{if .Preview.Backup}}<code>{{.Preview.Backup}}</code>{{else}}<span class="muted">&mdash;</span>{{end}}</dd></div>
+            </dl>
+            <div class="precond-block">
+              <p class="field-label" data-i18n="action.preconditions">preconditions</p>
+              {{if .Preview.Preconditions}}
+              <ul class="precond-list">
+                {{range .Preview.Preconditions}}
+                <li class="precond-item" data-ok="{{.OK}}">
+                  <span class="precond-mark" aria-hidden="true">{{if .OK}}✓{{else}}✗{{end}}</span>
+                  <span class="precond-text"><span class="tag">{{.Kind}}</span> <code>{{.Target}}</code> <span class="muted" data-i18n="action.expected">expected</span> {{.Expected}} <span class="precond-result">{{.OK}}</span></span>
+                </li>
+                {{end}}
+              </ul>
+              {{else}}<p class="muted">none</p>{{end}}
+            </div>
+            {{if .Preview.Diff}}<pre class="diff">{{.Preview.Diff}}</pre>{{end}}
+          </details>
+        </li>
+        {{end}}
+      </ol>
+    </section>
+    {{end}}
+
+    {{if .View.Decision}}
+    <section class="panel" id="decision">
+      <div class="panel-head">
+        <div>
+          <p class="eyebrow" data-i18n="decision.eyebrowRecorded">HUMAN DECISION</p>
+          <h2 class="panel-title" data-i18n="decision.title">Decision</h2>
+        </div>
+        <span class="tag tag-decision-{{.View.Decision.Decision}}" data-i18n-decision="{{.View.Decision.Decision}}">{{.View.Decision.Decision}}</span>
+      </div>
+      <dl class="kv">
+        {{if .View.Decision.Note}}<div class="kv-row"><dt data-i18n="decision.note">note</dt><dd class="prewrap">{{.View.Decision.Note}}</dd></div>{{end}}
+      </dl>
+      <details class="inline-details">
+        <summary data-i18n="plan.technical">Technical details</summary>
+        <dl class="meta-list">
+          <div class="meta-row"><dt>plan_id</dt><dd>{{.View.Decision.PlanID}}</dd></div>
+          <div class="meta-row"><dt>plan_hash</dt><dd><code>{{.View.Decision.PlanHash}}</code></dd></div>
+        </dl>
+      </details>
+    </section>
+    {{end}}
+
+    {{if and (eq .View.State "awaiting_approval") (not .View.Decision)}}
+    <section class="panel decision-panel" id="decision-form">
+      <div class="decision-copy">
+        <p class="eyebrow" data-i18n="decision.eyebrowPending">YOUR DECISION</p>
+        <h2 class="panel-title"><span data-i18n="decision.titlePending">Approve or reject plan</span>{{if .View.Plan}} {{.View.Plan.ID}}{{end}}</h2>
+        <p class="muted"><span data-i18n="decision.hint">Nothing changes on the server until you approve. Approval applies only to this exact plan.</span>{{if .View.Plan}} <span class="decision-hash">hash <code>{{shortHash .View.Plan.PlanHash}}</code></span>{{end}}</p>
+      </div>
+      <div class="decision-forms">
+        <form method="post" action="/ui/tasks/{{.View.ID}}/approve" class="decision-form approve">
+          <label class="field-label" for="note" data-i18n="decision.approvalNote">Approval note (optional)</label>
+          <textarea id="note" name="note" rows="3" placeholder="Optional" data-i18n-placeholder="decision.approvalPlaceholder"></textarea>
+          <button type="submit" class="btn btn-primary" data-i18n="decision.approve">Approve</button>
+        </form>
+        <form method="post" action="/ui/tasks/{{.View.ID}}/reject" class="decision-form reject">
+          <label class="field-label" for="reason" data-i18n="decision.rejectReason">Rejection reason (required)</label>
+          <textarea id="reason" name="reason" required rows="3" placeholder="Why this plan is not acceptable" data-i18n-placeholder="decision.rejectPlaceholder"></textarea>
+          <button type="submit" class="btn btn-destructive" data-i18n="decision.reject">Reject</button>
+        </form>
+      </div>
+    </section>
+    {{end}}
+
+    <section class="panel" id="verification">
+      <div class="panel-head">
+        <div>
+          <p class="eyebrow" data-i18n="verify.eyebrow">INDEPENDENT CHECK</p>
+          <h2 class="panel-title" data-i18n="verify.title">Verification</h2>
+        </div>
+        {{if .Rounds}}<span class="meta-chip"><span class="num">{{len .Rounds}}</span> <span data-i18n-plural="verify.rounds" data-i18n-count="{{len .Rounds}}">rounds</span></span>{{end}}
+      </div>
       {{if .Rounds}}
       {{range .Rounds}}
       <article class="verdict" data-round="{{.Round}}" data-ok="{{.OK}}">
-        <h3 class="verdict-title">Round {{.Round}} &mdash; ok: {{.OK}}</h3>
+        <header class="verdict-head">
+          <span class="verdict-badge" data-i18n="{{if .OK}}verify.passed{{else}}verify.failed{{end}}">{{if .OK}}✓ Passed{{else}}✗ Failed{{end}}</span>
+      <h3 class="verdict-title" data-verify-round="{{.Round}}" data-ok="{{.OK}}">Round {{.Round}}</h3>
+        </header>
         {{if .Checks}}
-        <div class="table-scroll">
-          <table class="checks">
-            <thead><tr><th>name</th><th>expected</th><th>actual</th><th>pass</th></tr></thead>
-            <tbody>
-              {{range .Checks}}
-              <tr data-pass="{{.Pass}}"><td>{{.Name}}</td><td>{{.Expected}}</td><td>{{.Actual}}</td><td>{{.Pass}}</td></tr>
-              {{end}}
-            </tbody>
-          </table>
-        </div>
+        <details class="check-details"{{if not .OK}} open{{end}}>
+          <summary class="field-label" data-i18n="verify.showChecks" data-i18n-count="{{len .Checks}}">Show checks ({{len .Checks}})</summary>
+          <ul class="check-list">
+            {{range .Checks}}
+            <li class="check-row" data-pass="{{.Pass}}">
+              <span class="check-mark" aria-hidden="true">{{if .Pass}}✓{{else}}✗{{end}}</span>
+              <div class="check-main">
+                <div class="check-name">{{.Name}}</div>
+                <div class="check-values"><span class="check-label" data-i18n="verify.expected">expected</span> <code>{{.Expected}}</code> <span class="check-arrow">&rarr;</span> <span class="check-label" data-i18n="verify.actual">actual</span> <code>{{.Actual}}</code></div>
+              </div>
+              <span class="check-pass" data-i18n="{{if .Pass}}verify.checkPassed{{else}}verify.checkFailed{{end}}">{{if .Pass}}Passed{{else}}Failed{{end}}</span>
+            </li>
+            {{end}}
+          </ul>
+        </details>
         {{else}}
-        <p class="muted">No checks</p>
+        <p class="muted" data-i18n="verify.noChecks">No checks</p>
         {{end}}
-        <p class="remarks">remarks: {{if .Remarks}}{{.Remarks}}{{else}}none{{end}}</p>
+        {{if .Remarks}}
+        <details class="remarks-details">
+          <summary class="field-label" data-i18n="verify.remarks">remarks</summary>
+          <p class="remarks">{{.Remarks}}</p>
+        </details>
+        {{end}}
       </article>
       {{end}}
       {{else}}
-      <p class="muted">No verdict yet</p>
+      <p class="empty-state" data-i18n="verify.empty">No verdict yet. The verify agent runs after the approved plan is executed.</p>
       {{end}}
     </section>
   </div>
 
-  <aside id="live" class="live-panel" aria-labelledby="live-title">
-    <div class="live-head">
-      <h2 id="live-title">Live</h2>
-      <p id="stream-status" class="stream-status">connecting</p>
-    </div>
-    <dl class="kv live-stats">
-      <div class="kv-row"><dt>usage</dt><dd id="usage">none</dd></div>
-      <div class="kv-row"><dt>limits</dt><dd id="limits">none</dd></div>
-    </dl>
-    <div class="event-log-wrap">
-      <table id="event-log" class="data-table event-table">
-        <thead><tr><th>ts</th><th>event</th><th>details</th></tr></thead>
-        <tbody>
-          <tr class="event-empty"><td colspan="3">No events yet</td></tr>
-        </tbody>
-      </table>
-    </div>
+  <aside id="live" class="task-rail" aria-labelledby="live-title">
+    <section class="rail-card live-card">
+      <div class="live-head">
+        <div>
+          <p class="eyebrow" data-i18n="live.eyebrow">REALTIME</p>
+          <h2 id="live-title" class="panel-title"><a class="live-title-link" href="/ui/tasks/{{.View.ID}}/live"><span data-i18n="live.title">Live</span></a></h2>
+        </div>
+        <p id="stream-status" class="stream-status">connecting</p>
+      </div>
+      <a class="live-expand" href="/ui/tasks/{{.View.ID}}/live">
+        <span data-i18n="live.openTrace">Open detailed trace</span>
+        <span aria-hidden="true">&rarr;</span>
+      </a>
+      <div class="usage-grid" id="usage" data-currency="{{if .View.Usage}}{{.View.Usage.Currency}}{{end}}"{{if not .View.Usage}} hidden{{end}}>
+        <div class="metric"><span class="field-label" data-i18n="live.inputTokens">input tokens</span><span class="metric-value" data-usage="input">{{if .View.Usage}}{{.View.Usage.InputTokens}}{{else}}&mdash;{{end}}</span></div>
+        <div class="metric"><span class="field-label" data-i18n="live.outputTokens">output tokens</span><span class="metric-value" data-usage="output">{{if .View.Usage}}{{.View.Usage.OutputTokens}}{{else}}&mdash;{{end}}</span></div>
+        <div class="metric"><span class="field-label" data-i18n="live.cost">cost</span><span class="metric-value" data-usage="cost">{{if .View.Usage}}{{formatCost .View.Usage.Cost .View.Usage.Currency}}{{else}}&mdash;{{end}}</span></div>
+        <div class="metric"><span class="field-label" data-i18n="live.turns">turns</span><span class="metric-value" data-usage="turns">{{if .View.Usage}}{{.View.Usage.Turns}}{{else}}&mdash;{{end}}</span></div>
+        <div class="metric"><span class="field-label" data-i18n="live.toolCalls">tool calls</span><span class="metric-value" data-usage="tools">{{if .View.Usage}}{{.View.Usage.ToolCalls}}{{else}}&mdash;{{end}}</span></div>
+      </div>
+      <div id="limits" class="limits-box" hidden></div>
+      <section class="model-stream" id="model-stream-wrap" hidden aria-labelledby="model-stream-title">
+        <div class="live-subhead">
+          <h3 id="model-stream-title" class="field-label" data-i18n="live.modelStream">MODEL STREAM</h3>
+          <span id="model-stream-phase" class="stream-phase"></span>
+        </div>
+        <pre id="model-stream" class="model-stream-body"></pre>
+        <a class="model-stream-more" href="/ui/tasks/{{.View.ID}}/live"><span data-i18n="live.openTrace">Open detailed trace</span> &rarr;</a>
+      </section>
+      <section class="activity" aria-labelledby="activity-title">
+        <div class="live-subhead">
+          <h3 id="activity-title" class="field-label" data-i18n="live.activity">ACTIVITY</h3>
+          <span id="event-count" class="live-count"></span>
+        </div>
+        <div id="event-log" class="activity-feed" role="log" aria-live="polite">
+          <p class="event-empty" data-i18n="live.empty">Live events will appear here while the task runs.</p>
+        </div>
+      </section>
+    </section>
   </aside>
 </div>
 {{end}}

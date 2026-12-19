@@ -110,15 +110,15 @@ func TestNewRouterComputesCostUSD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.Usage.CostUSD <= 0 {
-		t.Fatalf("cost_usd = %v, want positive", response.Usage.CostUSD)
+	if response.Usage.CostUSD <= 0 || response.Usage.Currency != "USD" {
+		t.Fatalf("usage = %+v, want positive cost in default USD", response.Usage)
 	}
 	records, err := usage.LoadUsage(context.Background(), "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 1 || records[0].Usage.CostUSD <= 0 {
-		t.Fatalf("usage records = %+v", records)
+	if len(records) != 1 || records[0].Usage.CostUSD <= 0 || records[0].Usage.Currency != "USD" {
+		t.Fatalf("usage records = %+v, want positive cost in default USD", records)
 	}
 	if strings.Contains(logs.String(), "sk-test-key") {
 		t.Fatalf("API key leaked in logs: %s", logs.String())
@@ -126,6 +126,24 @@ func TestNewRouterComputesCostUSD(t *testing.T) {
 }
 
 const completedStream = "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":1,\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"created_at\":1,\"status\":\"completed\",\"model\":\"deepseek-chat\",\"output\":[],\"usage\":{\"input_tokens\":1000000,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":500000,\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n"
+
+func TestLoadRegistryCarriesDeclaredCurrency(t *testing.T) {
+	declared := strings.Replace(testRegistryJSON, `{`, `{"currency":"RUB",`, 1)
+	registry, err := LoadRegistry(writeRegistry(t, declared))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if registry.Currency != "RUB" {
+		t.Fatalf("registry currency = %q, want RUB", registry.Currency)
+	}
+	defaulted, err := LoadRegistry(writeRegistry(t, testRegistryJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defaulted.Currency != "USD" {
+		t.Fatalf("default registry currency = %q, want USD", defaulted.Currency)
+	}
+}
 
 func TestNewRouterShareClientAcrossRegistryProviders(t *testing.T) {
 	multi := `{

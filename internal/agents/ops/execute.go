@@ -108,6 +108,8 @@ func (t *Toolbox) executePlanAction(
 	t.observe(Event{
 		Kind: "command", Tool: "execute_plan_action", Phase: "executed",
 		Status: "ok", Command: command, ExitCode: &code, PlanID: in.PlanID, Index: in.Index,
+		Stdout:         shared.TruncateRunes(res.Stdout, observeOutputMaxRunes),
+		Stderr:         shared.TruncateRunes(res.Stderr, observeOutputMaxRunes),
 		ExecutionsUsed: res.ExecutionsUsed, ExecutionsLimit: res.ExecutionsLimit,
 		DurationMS: int64(res.DurationMS), Truncated: res.Truncated, TimedOut: res.TimedOut,
 	})

@@ -26,6 +26,7 @@ const (
 type SessionConfig struct {
 	ConversationID string
 	Text           string
+	Language       string
 	Tools          core.ToolProvider
 	Budget         core.Budget
 }
@@ -46,7 +47,7 @@ func BuildStartRequest(cfg SessionConfig) (core.StartRequest, error) {
 		FrontID:        FrontID,
 		UserID:         UserID,
 		ConversationID: cfg.ConversationID,
-		SystemPrompt:   prompts.VerifySystem(),
+		SystemPrompt:   prompts.VerifySystem(cfg.Language),
 		Text:           cfg.Text,
 		Budget:         &budget,
 		Options:        &core.Options{DisableAskUser: true},
@@ -67,6 +68,7 @@ type StartParams struct {
 	Providers      *Providers
 	ConversationID string
 	Text           string
+	Language       string
 	Tools          *Toolbox
 	Budget         core.Budget
 }
@@ -86,7 +88,7 @@ func StartSession(ctx context.Context, service agent.Agent, params StartParams) 
 	}
 	request, err := BuildStartRequest(SessionConfig{
 		ConversationID: params.ConversationID, Text: params.Text,
-		Tools: provider, Budget: params.Budget,
+		Language: params.Language, Tools: provider, Budget: params.Budget,
 	})
 	if err != nil {
 		return agent.Session{}, err

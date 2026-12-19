@@ -29,6 +29,9 @@ func TestDefaults(t *testing.T) {
 	if cfg.ControlSocket != "/var/lib/agent/control.sock" {
 		t.Fatalf("control_socket = %q", cfg.ControlSocket)
 	}
+	if cfg.Language != "ru" {
+		t.Fatalf("language default = %q", cfg.Language)
+	}
 	if cfg.PlansPerTask != 10 || cfg.VerifyRounds != 3 || cfg.PlanMaxActions != 20 ||
 		cfg.PlanAddBatchMax != 20 || cfg.PlanAddCallsMax != 10 || cfg.PlanActionRepeatMax != 5 ||
 		cfg.ScriptMaxLines != 120 || cfg.Replies != 20 {

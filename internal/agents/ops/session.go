@@ -115,7 +115,7 @@ func BuildStartRequest(cfg SessionConfig) (core.StartRequest, error) {
 }
 
 // LoadSystemPrompt собирает системный промпт ops с новейшими заметками памяти.
-func LoadSystemPrompt(mem memory.Memory, host string, limit int, disableAskUser bool, logger *slog.Logger) string {
+func LoadSystemPrompt(mem memory.Memory, host string, limit int, disableAskUser bool, logger *slog.Logger, language ...string) string {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -132,7 +132,7 @@ func LoadSystemPrompt(mem memory.Memory, host string, limit int, disableAskUser 
 			}
 		}
 	}
-	return prompts.OpsSystem(notes, !disableAskUser)
+	return prompts.OpsSystem(notes, !disableAskUser, language...)
 }
 
 // SessionIDWriter сохраняет id ops-сессии и диалога через владельца состояния задачи.

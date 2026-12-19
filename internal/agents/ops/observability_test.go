@@ -16,7 +16,12 @@ import (
 )
 
 func TestControlToolStepsVisibleInEventsAndLog(t *testing.T) {
-	h := newHarness(t, target.ScriptedEntry{Argv: []string{"touch", "/tmp/x"}, Result: target.Result{}})
+	h := newHarness(t, target.ScriptedEntry{
+		Argv: []string{"touch", "/tmp/x"},
+		Result: target.Result{
+			Stdout: []byte("exec-out\n"), Stderr: []byte("exec-err\n"),
+		},
+	})
 	task := preparePlan(t, h, `[{"kind":"command","command":{"argv":["touch","/tmp/x"]}}]`)
 	approveTask(t, h, task, false)
 	if _, err := h.call(t, "execute_plan_action", `{"plan_id":"7-1","index":1}`); err != nil {
@@ -32,6 +37,10 @@ func TestControlToolStepsVisibleInEventsAndLog(t *testing.T) {
 	for _, ev := range events {
 		if ev.Kind == "command" && ev.Status == "ok" && (ev.Command == "" || ev.ExitCode == nil) {
 			t.Fatalf("command event without command/exit_code: %+v", ev)
+		}
+		if ev.Kind == "command" && ev.Phase == "executed" &&
+			(ev.Stdout != "exec-out\n" || ev.Stderr != "exec-err\n") {
+			t.Fatalf("command event without stdout/stderr: %+v", ev)
 		}
 		if ev.Kind == "tool" && ev.Phase == "started" {
 			started[ev.Tool] = true

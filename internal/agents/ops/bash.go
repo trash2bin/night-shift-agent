@@ -63,6 +63,8 @@ func (t *Toolbox) bash(ctx context.Context, _ string, in BashInput) (out BashOut
 	code := out.ExitCode
 	t.observe(Event{
 		Kind: "command", Tool: "bash", Command: in.Command, ExitCode: &code, Status: "ok",
+		Stdout:    shared.TruncateRunes(out.Stdout, observeOutputMaxRunes),
+		Stderr:    shared.TruncateRunes(out.Stderr, observeOutputMaxRunes),
 		Truncated: out.Truncated, TimedOut: out.TimedOut,
 	})
 	return out, nil

@@ -40,6 +40,24 @@ func TestAllTemplatesRenderNonEmpty(t *testing.T) {
 	}
 }
 
+func TestPromptLanguageInstruction(t *testing.T) {
+	ops := OpsSystem(nil, true, "ru")
+	if !strings.Contains(ops, "in Russian") {
+		t.Fatalf("ops system prompt has no Russian instruction: %s", ops)
+	}
+	verify := VerifySystem("en")
+	if !strings.Contains(verify, "in English") {
+		t.Fatalf("verify system prompt has no English instruction: %s", verify)
+	}
+	for _, text := range []string{ops, verify} {
+		for _, r := range text {
+			if r >= 0x400 && r <= 0x4FF {
+				t.Fatalf("language prompt contains Cyrillic: %q", text)
+			}
+		}
+	}
+}
+
 func TestPromptPlaceholdersSubstitute(t *testing.T) {
 	rendered := OpsSystem([]string{"memory-marker"}, true)
 	if !strings.Contains(rendered, "- memory-marker") {

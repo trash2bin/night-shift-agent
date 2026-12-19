@@ -1,61 +1,129 @@
 {{define "content"}}
-<header class="page-head">
+<header class="page-head list-head">
   <div class="page-head-title">
-    <p class="eyebrow">TASK QUEUE</p>
-    <h1 class="page-title">Tasks</h1>
+    <p class="eyebrow" data-i18n="eyebrow.duty">DUTY CONSOLE</p>
+    <h1 class="page-title" data-i18n="title.tasks">Tasks</h1>
+    <p class="page-subtitle" data-i18n="list.subtitle">Ask the on-call agent to investigate or change the server. Every plan waits for your approval before anything changes.</p>
   </div>
-  <section id="create-task" class="compose" aria-labelledby="create-task-title">
+  <section id="create-task" class="panel compose-panel" aria-labelledby="create-task-title">
     <form method="post" action="/ui/tasks" class="compose-form">
-      <label id="create-task-title" class="section-label" for="text">New task</label>
-      <textarea id="text" name="text" required rows="2" placeholder="Describe the task for the on-call agent"></textarea>
-      <button type="submit" class="btn btn-primary">Ask</button>
+      <label id="create-task-title" class="field-label" for="text" data-i18n="form.newTask">New task</label>
+      <textarea id="text" name="text" required rows="2" placeholder="Describe the problem, for example: The website is not opening" data-i18n-placeholder="form.placeholder"></textarea>
+      <div class="compose-actions">
+        <span class="hint" data-i18n="form.hint">The agent investigates first and proposes a plan.</span>
+        <button type="submit" class="btn btn-primary" data-i18n="form.ask">Ask agent</button>
+      </div>
     </form>
   </section>
 </header>
 
 {{if .Error}}<p class="error" role="alert"><span class="error-tag">[ERROR]</span> {{.Error}}</p>{{end}}
 
-<section id="tasks" aria-labelledby="tasks-title">
+<section id="tasks" class="tasks-section" aria-labelledby="tasks-title">
   <div class="section-bar">
-    <h2 id="tasks-title" class="section-label">All tasks</h2>
-    <button type="button" id="refresh-list" class="btn btn-secondary">Refresh</button>
+    <div>
+      <p class="eyebrow" data-i18n="eyebrow.queue">QUEUE</p>
+      <h2 id="tasks-title" class="section-title"><span data-i18n="list.allTasks">All tasks</span> <span class="count">{{.Total}}</span></h2>
+    </div>
+    <div class="list-actions">
+      <button type="button" id="refresh-list" class="btn btn-secondary btn-small" data-i18n="list.refresh">Refresh</button>
+    </div>
   </div>
-  <div class="table-wrap">
-    <table id="task-list" class="data-table task-table">
-      <thead>
-        <tr>
-          <th scope="col">id</th>
-          <th scope="col">state</th>
-          <th scope="col">message</th>
-          <th scope="col">plan_id</th>
-          <th scope="col">plan_hash</th>
-          <th scope="col">risk</th>
-          <th scope="col">verify_round</th>
-          <th scope="col">updated_at</th>
-        </tr>
-      </thead>
-      <tbody>
-        {{range .Tasks}}
-        <tr>
-          <td data-label="id"><a class="task-id" href="/ui/tasks/{{.Status.ID}}">{{.Status.ID}}</a></td>
-          <td data-label="state"><span class="state state-{{.Status.State}}">{{.Status.State}}</span></td>
-          <td data-label="message" class="message-cell">{{.Status.Message}}</td>
-          <td data-label="plan_id">{{.Status.PlanID}}</td>
-          <td data-label="plan_hash"><code>{{.Status.PlanHash}}</code></td>
-          <td data-label="risk"><span class="risk risk-{{.Status.Risk}}">{{.Status.Risk}}</span></td>
-          <td data-label="verify_round" class="num">{{.Status.VerifyRound}}</td>
-          <td data-label="updated_at"><time datetime="{{.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}</time></td>
-        </tr>
-        {{else}}
-        <tr class="empty-row">
-          <td colspan="8">
-            <p class="empty-title">No tasks</p>
-            <p class="empty-hint">Submit a task to start.</p>
-          </td>
-        </tr>
+  <div id="task-list" class="task-groups">
+    {{if not .Total}}
+    <div class="empty-card">
+      <p class="empty-title" data-i18n="list.emptyTitle">No tasks yet</p>
+      <p class="empty-hint" data-i18n="list.emptyHint">Describe the problem above to start a task. The agent will investigate and return with a plan for your approval.</p>
+    </div>
+    {{else}}
+    {{if .Attention}}
+    <section class="task-group" data-group="attention" aria-labelledby="group-attention">
+      <div class="group-head">
+        <h3 id="group-attention" class="group-title"><span data-i18n="group.attention">Needs your attention</span> <span class="count">{{len .Attention}}</span></h3>
+        <span class="group-hint" data-i18n="group.attentionHint">Waiting for a decision or an answer</span>
+      </div>
+      <div class="task-list">
+        {{range .Attention}}
+        <a class="task-row" href="/ui/tasks/{{.ID}}" data-state="{{.State}}">
+          <div class="task-row-head">
+            <span class="task-row-id">{{.ID}}</span>
+            <span class="state state-{{.State}}" data-i18n-state="{{.State}}">{{.State}}</span>
+            <time class="task-time" datetime="{{.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{timeDisplay .UpdatedAt}}</time>
+          </div>
+          <p class="task-row-text">{{if .Text}}{{.Text}}{{else}}{{.Message}}{{end}}</p>
+          {{if .Text}}
+          <p class="task-row-message">
+            {{if eq .State "awaiting_approval"}}{{if .Plan}}{{.Plan.Summary}}{{else}}{{.Message}}{{end}}
+            {{else if eq .State "awaiting_reply"}}{{if .AwaitText}}{{.AwaitText}}{{else}}{{.Message}}{{end}}
+            {{else}}{{.Message}}{{end}}
+          </p>
+          {{end}}
+          <div class="task-row-meta">
+            {{if .Plan}}<span class="risk risk-{{.Plan.Risk}}" data-risk="{{.Plan.Risk}}">{{.Plan.Risk}}</span>{{end}}
+          </div>
+        </a>
         {{end}}
-      </tbody>
-    </table>
+      </div>
+    </section>
+    {{end}}
+    {{if .Active}}
+    <section class="task-group" data-group="active" aria-labelledby="group-active">
+      <div class="group-head">
+        <h3 id="group-active" class="group-title"><span data-i18n="group.active">In progress</span> <span class="count">{{len .Active}}</span></h3>
+        <span class="group-hint" data-i18n="group.activeHint">Agent is working</span>
+      </div>
+      <div class="task-list">
+        {{range .Active}}
+        <a class="task-row" href="/ui/tasks/{{.ID}}" data-state="{{.State}}">
+          <div class="task-row-head">
+            <span class="task-row-id">{{.ID}}</span>
+            <span class="state state-{{.State}}" data-i18n-state="{{.State}}">{{.State}}</span>
+            <time class="task-time" datetime="{{.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{timeDisplay .UpdatedAt}}</time>
+          </div>
+          <p class="task-row-text">{{if .Text}}{{.Text}}{{else}}{{.Message}}{{end}}</p>
+          <div class="task-row-meta">
+            {{if .Plan}}<span class="risk risk-{{.Plan.Risk}}" data-risk="{{.Plan.Risk}}">{{.Plan.Risk}}</span>{{end}}
+          </div>
+        </a>
+        {{end}}
+      </div>
+    </section>
+    {{end}}
+    {{if .Closed}}
+    <section class="task-group" data-group="closed" aria-labelledby="group-closed">
+      <div class="group-head">
+        <h3 id="group-closed" class="group-title"><span data-i18n="group.closed">Finished</span> <span class="count">{{len .Closed}}</span></h3>
+        <span class="group-hint" data-i18n="group.closedHint">Done or failed</span>
+      </div>
+      <div class="task-list">
+        {{range .Closed}}
+        <a class="task-row" href="/ui/tasks/{{.ID}}" data-state="{{.State}}">
+          <div class="task-row-head">
+            <span class="task-row-id">{{.ID}}</span>
+            <span class="state state-{{.State}}" data-i18n-state="{{.State}}">{{.State}}</span>
+            <time class="task-time" datetime="{{.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{timeDisplay .UpdatedAt}}</time>
+          </div>
+          <p class="task-row-text">{{if .Text}}{{.Text}}{{else}}{{.Message}}{{end}}</p>
+          {{if .Text}}
+          <p class="task-row-message">
+            {{if eq .State "done"}}
+              {{if .Verdict}}<span data-i18n="summary.passedChecks" data-i18n-count="{{len .Verdict.Checks}}">Passed checks: {{len .Verdict.Checks}}</span>{{else}}<span data-i18n="summary.verified">Verified successfully</span>{{end}}
+            {{else if eq .State "failed"}}
+              <span data-i18n="summary.failed">Task failed</span>
+            {{else}}
+              {{.Message}}
+            {{end}}
+          </p>
+          {{end}}
+          <div class="task-row-meta">
+            {{if .Plan}}<span class="risk risk-{{.Plan.Risk}}" data-risk="{{.Plan.Risk}}">{{.Plan.Risk}}</span>{{end}}
+          </div>
+        </a>
+        {{end}}
+      </div>
+    </section>
+    {{end}}
+    {{end}}
   </div>
 </section>
 {{end}}

@@ -1,6 +1,7 @@
 {
   "model": "deepseek/deepseek-v4.1-flash-1214@provider=modelrun/fp4&allow_fallbacks=false",
   "pool": "smart",
+  "language": "ru",
   "model_registry": "/etc/agent/models.json",
   "state_dir": "/var/lib/agent",
   "journal_path": "/var/log/agent/journal.jsonl",

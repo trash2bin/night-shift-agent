@@ -30,6 +30,7 @@ type Task struct {
 	VerifyRound    int           `json:"verify_round,omitempty"`    // номер последнего раунда проверки
 	Failed         FailureReason `json:"failed,omitempty"`          // код причины при состоянии failed
 	FailedFrom     State         `json:"failed_from,omitempty"`     // состояние, из которого задача ушла в failed
+	Usage          *Usage        `json:"usage,omitempty"`           // накопленный расход модели
 
 	Executions  []ExecutionFact `json:"executions,omitempty"`   // факты исполнения действий для проверки
 	AwaitText   string          `json:"await_text,omitempty"`   // текст вопроса для сообщения awaiting_reply

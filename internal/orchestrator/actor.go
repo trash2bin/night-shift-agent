@@ -387,6 +387,35 @@ func (a *taskActor) modelAnsweredSelf() error {
 	return a.commit(next)
 }
 
+// Валюта приходит из сессии ядра (SessionResult.Currency) по реестру моделей.
+func (a *taskActor) recordUsage(ctx context.Context, result core.SessionResult) error {
+	return a.call(ctx, func(a *taskActor) error {
+		if result.InputTokens == 0 && result.OutputTokens == 0 && result.ReasoningTokens == 0 &&
+			result.CacheReadTokens == 0 && result.CacheWriteTokens == 0 &&
+			result.CostUSD == 0 && result.Turns == 0 && result.ToolCalls == 0 {
+			return nil
+		}
+		next := a.task
+		var usage domain.Usage
+		if a.task.Usage != nil {
+			usage = *a.task.Usage
+		}
+		usage.InputTokens += result.InputTokens
+		usage.OutputTokens += result.OutputTokens
+		usage.ReasoningTokens += result.ReasoningTokens
+		usage.CacheReadTokens += result.CacheReadTokens
+		usage.CacheWriteTokens += result.CacheWriteTokens
+		usage.Cost += result.CostUSD
+		if usage.Currency == "" && strings.TrimSpace(result.Currency) != "" {
+			usage.Currency = strings.TrimSpace(result.Currency)
+		}
+		usage.Turns += result.Turns
+		usage.ToolCalls += result.ToolCalls
+		next.Usage = &usage
+		return a.commit(next)
+	})
+}
+
 func (a *taskActor) applyOpsResult(ctx context.Context, result core.SessionResult) error {
 	return a.call(ctx, func(a *taskActor) error {
 		if a.task.State.IsTerminal() {

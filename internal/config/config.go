@@ -64,6 +64,7 @@ type SandboxConfig struct {
 type Config struct {
 	Model                  string        `json:"model"`
 	Pool                   string        `json:"pool"`
+	Language               string        `json:"language"`
 	ModelRegistry          string        `json:"model_registry"`
 	StateDir               string        `json:"state_dir"`
 	JournalPath            string        `json:"journal_path"`
@@ -101,6 +102,7 @@ type Config struct {
 
 func DefaultConfig() Config {
 	return Config{
+		Language:            "ru",
 		ModelRegistry:       "/etc/agent/models.json",
 		StateDir:            "/var/lib/agent",
 		JournalPath:         "/var/log/agent/journal.jsonl",
@@ -201,6 +203,7 @@ func (c *Config) Validate() error {
 	}{
 		{"model", c.Model},
 		{"pool", c.Pool},
+		{"language", c.Language},
 		{"model_registry", c.ModelRegistry},
 		{"state_dir", c.StateDir},
 		{"journal_path", c.JournalPath},

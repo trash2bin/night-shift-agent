@@ -36,8 +36,28 @@ func WrapUp() string {
 	return render("wrap_up.tmpl", nil)
 }
 
+func firstLanguage(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	return languageName(values[0])
+}
+
+func languageName(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "":
+		return ""
+	case "ru", "russian":
+		return "Russian"
+	case "en", "english":
+		return "English"
+	default:
+		return strings.TrimSpace(value)
+	}
+}
+
 // OpsSystem собирает системный промпт ops-сессии с заметками памяти как данными.
-func OpsSystem(notes []string, askUser bool) string {
+func OpsSystem(notes []string, askUser bool, language ...string) string {
 	var lines strings.Builder
 	for _, note := range notes {
 		lines.WriteString("- ")
@@ -48,14 +68,15 @@ func OpsSystem(notes []string, askUser bool) string {
 		lines.WriteString("(none)\n")
 	}
 	return render("ops_system.tmpl", struct {
-		Notes   string
-		AskUser bool
-	}{Untrusted(lines.String()), askUser})
+		Notes    string
+		AskUser  bool
+		Language string
+	}{Untrusted(lines.String()), askUser, firstLanguage(language)})
 }
 
 // VerifySystem возвращает системный промпт независимой проверки.
-func VerifySystem() string {
-	return render("verify_system.tmpl", nil)
+func VerifySystem(language ...string) string {
+	return render("verify_system.tmpl", struct{ Language string }{firstLanguage(language)})
 }
 
 // VerifyRestart возвращает текст перезапуска упавшей verify-сессии.

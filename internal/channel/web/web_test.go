@@ -160,6 +160,7 @@ func (s *fakeService) Reply(_ context.Context, id domain.TaskID, text string) er
 func samplePlanView() domain.TaskView {
 	return domain.TaskView{
 		ID:          "7",
+		Text:        "The website is not opening",
 		State:       string(domain.StateAwaitingApproval),
 		Message:     "Plan ready: 7-1 Fix nginx config",
 		UpdatedAt:   time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
@@ -241,8 +242,8 @@ func TestListRendersStatusFields(t *testing.T) {
 	}
 	for _, want := range []string{
 		`<title>Tasks</title>`,
-		`href="/ui/tasks/7"`, `>7<`, `awaiting_approval`, `Plan ready: 7-1 Fix nginx config`,
-		`7-1`, `abc123`, `high`, `>1<`,
+		`href="/ui/tasks/7"`, `>7<`, `awaiting_approval`, `Fix nginx config`,
+		`high`,
 		`awaiting_reply`, `Question: restart nginx now?`,
 		`form method="post" action="/ui/tasks"`, `name="text" required`,
 	} {
@@ -276,7 +277,7 @@ func TestCardRendersPlanPreviewAndDecision(t *testing.T) {
 		`>new_file<`, `>size_before<`, `>sha256_before<`, `>backup<`, `>rollback<`,
 		`>risk_tags<`, `>preconditions<`, `>repeat<`,
 		`model_claims_mismatch`, `size_before: model said 64, code computed 128`,
-		`<h2>Decision</h2>`, `approve`, `go ahead`,
+		`<h2 class="panel-title" data-i18n="decision.title">Decision</h2>`, `approve`, `go ahead`,
 		`id="event-log"`, `static/app.js`,
 	} {
 		if !strings.Contains(text, want) {
@@ -351,8 +352,8 @@ func TestCardVerdictHistoryAndRounds(t *testing.T) {
 	handler := NewHandler(newFakeService(view), nil)
 	_, body := getBody(t, handler, "/ui/tasks/9")
 	for _, want := range []string{
-		`investigating`, `Round 1`, `ok: false`, `nginx active`, `active`, `failed`,
-		`pass</th>`, `<td>false</td>`, `nginx still stopped`,
+		`investigating`, `Round 1`, `failed`, `nginx active`, `active`,
+		`data-pass="false"`, `data-i18n="verify.checkFailed">Failed</span>`, `nginx still stopped`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rejected card missing %q", want)
@@ -368,8 +369,8 @@ func TestCardVerdictHistoryAndRounds(t *testing.T) {
 	handler = NewHandler(newFakeService(done), nil)
 	_, body = getBody(t, handler, "/ui/tasks/10")
 	for _, want := range []string{
-		`done`, `Round 1`, `ok: false`, `Round 2`, `ok: true`,
-		`nginx still stopped`, `<td>true</td>`, `checks`,
+		`done`, `Round 1`, `failed`, `Round 2`, `passed`,
+		`nginx still stopped`, `data-pass="true"`, `data-i18n="verify.checkPassed">Passed</span>`, `Passed checks: 1`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("done card missing %q", want)
@@ -383,6 +384,115 @@ func TestCardVerdictHistoryAndRounds(t *testing.T) {
 	_, body = getBody(t, handler, "/ui/tasks/11")
 	if !strings.Contains(body, "Round 1") || !strings.Contains(body, "nginx still stopped") {
 		t.Fatal("card must fall back to the last verdict without history")
+	}
+}
+
+func TestFormatCostUsesRegistryCurrency(t *testing.T) {
+	for _, tc := range []struct {
+		cost     float64
+		currency string
+		want     string
+	}{
+		{0.0123, "RUB", "0.0123\u00a0₽"},
+		{0.0123, "usd", "$0.0123"},
+		{0.0123, "EUR", "€0.0123"},
+		{0.0123, "", "0.0123"},
+		{0.0123, "KZT", "0.0123 KZT"},
+	} {
+		if got := formatCost(tc.cost, tc.currency); got != tc.want {
+			t.Errorf("formatCost(%v, %q) = %q, want %q", tc.cost, tc.currency, got, tc.want)
+		}
+	}
+}
+
+func TestLiveTracePageAndRailLink(t *testing.T) {
+	handler := NewHandler(newFakeService(samplePlanView()), nil)
+	status, body := getBody(t, handler, "/ui/tasks/7/live")
+	if status != http.StatusOK {
+		t.Fatalf("live page status = %d", status)
+	}
+	for _, want := range []string{
+		`id="live-page"`, `data-task-id="7"`, `id="trace-log"`,
+		`id="trace-follow"`, `data-trace-filter="model"`,
+		`class="workflow-panel"`, `src="/static/trace.js"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("live page missing %q", want)
+		}
+	}
+	_, card := getBody(t, handler, "/ui/tasks/7")
+	for _, want := range []string{
+		`href="/ui/tasks/7/live"`, `id="usage"`, `id="usage" data-currency="" hidden`,
+	} {
+		if !strings.Contains(card, want) {
+			t.Errorf("task card missing live hook %q", want)
+		}
+	}
+}
+
+func TestCardShowsPersistedUsage(t *testing.T) {
+	view := samplePlanView()
+	view.Usage = &domain.Usage{
+		InputTokens: 101, OutputTokens: 202, Cost: 0.0123, Currency: "RUB", Turns: 4, ToolCalls: 5,
+	}
+	handler := NewHandler(newFakeService(view), nil)
+	_, body := getBody(t, handler, "/ui/tasks/7")
+	for _, want := range []string{
+		`data-usage="input">101<`,
+		`data-usage="output">202<`,
+		"data-usage=\"cost\">0.0123\u00a0₽<",
+		`data-usage="turns">4<`,
+		`data-usage="tools">5<`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("card missing persisted usage %q", want)
+		}
+	}
+}
+
+func TestCardShowsTaskTextWorkflowAndActionCards(t *testing.T) {
+	handler := NewHandler(newFakeService(samplePlanView()), nil)
+	_, body := getBody(t, handler, "/ui/tasks/7")
+	for _, want := range []string{
+		`The website is not opening`,
+		`data-stage="investigate" data-status="done"`,
+		`data-stage="approval" data-status="current"`,
+		`Review plan 7-1 and approve or reject it below`,
+		`Nothing changes on the server until you approve`,
+		`<ol class="action-list">`,
+		`<li class="action-card" data-index="1">`,
+		`<pre class="command-code">systemctl restart nginx</pre>`,
+		`<p class="action-reason">restart after config</p>`,
+		`class="precond-item" data-ok="true"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("card missing %q", want)
+		}
+	}
+}
+
+func TestListGroupsTasksByAttention(t *testing.T) {
+	views := []domain.TaskView{
+		{ID: "1", Text: "Old done task", State: string(domain.StateDone), Message: "Done: verify passed (1 checks)", UpdatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)},
+		{ID: "2", Text: "Site down", State: string(domain.StateAwaitingApproval), Message: "Plan ready: 2-1 Restart nginx", UpdatedAt: time.Date(2026, 1, 2, 3, 4, 10, 0, time.UTC)},
+		{ID: "3", Text: "Check logs", State: string(domain.StateInvestigating), Message: "Investigating: task 3 is in progress", UpdatedAt: time.Date(2026, 1, 2, 3, 4, 12, 0, time.UTC)},
+	}
+	handler := NewHandler(newFakeService(views...), nil)
+	_, body := getBody(t, handler, "/")
+	for _, want := range []string{
+		`id="task-list"`, `data-group="attention"`, `data-group="active"`, `data-group="closed"`,
+		`Needs your attention`, `In progress`, `Finished`,
+		`Site down`, `Check logs`, `Old done task`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("list missing %q", want)
+		}
+	}
+	attention := strings.Index(body, `data-group="attention"`)
+	active := strings.Index(body, `data-group="active"`)
+	closed := strings.Index(body, `data-group="closed"`)
+	if !(attention >= 0 && attention < active && active < closed) {
+		t.Fatalf("groups out of order: attention=%d active=%d closed=%d", attention, active, closed)
 	}
 }
 
@@ -514,8 +624,8 @@ func TestThemeBootToggleAndLocalAssets(t *testing.T) {
 			`rel="icon"`, `/static/favicon.svg`,
 			`id="theme-toggle"`, `aria-label=`, `aria-pressed=`,
 			`night-shift-theme`, `localStorage`,
-			`/static/tokens.css`, `/static/app.css`, `/static/theme.js`,
-			`/static/list.js`, `/static/app.js`,
+			`/static/tokens.css`, `/static/app.css`, `/static/i18n.js`, `/static/theme.js`,
+			`/static/list.js`, `/static/app.js`, `id="lang-toggle"`, `night-shift-lang`,
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s missing %q", path, want)
@@ -541,7 +651,7 @@ func TestThemeBootToggleAndLocalAssets(t *testing.T) {
 		!strings.Contains(themeJS, "theme-toggle") {
 		t.Fatalf("theme.js = %d, missing theme toggle logic", status)
 	}
-	for _, name := range []string{"tokens.css", "app.css", "theme.js", "list.js", "app.js", "favicon.svg"} {
+	for _, name := range []string{"tokens.css", "app.css", "i18n.js", "theme.js", "list.js", "app.js", "favicon.svg"} {
 		if status, _ := getBody(t, handler, "/static/"+name); status != http.StatusOK {
 			t.Errorf("/static/%s status = %d", name, status)
 		}
@@ -574,11 +684,23 @@ func TestWebHooksForLiveUpdates(t *testing.T) {
 		!strings.Contains(listJS, `"refresh-list"`) {
 		t.Fatalf("list.js = %d, missing list refresh hooks", status)
 	}
+	status, traceJS := getBody(t, handler, "/static/trace.js")
+	if status != http.StatusOK {
+		t.Fatalf("trace.js status = %d", status)
+	}
+	for _, want := range []string{
+		`events/history`, `trace-log`, `trace-follow`, `EventSource`, `after=`, `model`,
+		`stdout`, `stderr`, `data-trace-filter`,
+	} {
+		if !strings.Contains(traceJS, want) {
+			t.Errorf("trace.js missing %q", want)
+		}
+	}
 	_, appJS := getBody(t, handler, "/static/app.js")
 	for _, want := range []string{
 		`/tasks/`, `EventSource`, `exit_code`, `budget`, `input_tokens`, `output_tokens`,
-		`cost_usd`, `turns`, `tool_calls`, `warning_code`, `/ui/tasks/`, `polling`,
-		`.event-empty`,
+		`formatCost`, `currency`, `turns`, `tool_calls`, `warning_code`, `/ui/tasks/`, `polling`,
+		`.event-empty`, `events/history`,
 	} {
 		if !strings.Contains(appJS, want) {
 			t.Errorf("app.js missing %q", want)

@@ -29,6 +29,7 @@ type fakeService struct {
 	tasks    map[domain.TaskID]domain.TaskView
 	decided  map[domain.TaskID]bool
 	events   map[domain.TaskID]chan domain.TaskEvent
+	history  map[domain.TaskID][]domain.TaskEvent
 	nextID   int
 	nextEv   int64
 	lastText string
@@ -39,6 +40,7 @@ func newFakeService() *fakeService {
 		tasks:   make(map[domain.TaskID]domain.TaskView),
 		decided: make(map[domain.TaskID]bool),
 		events:  make(map[domain.TaskID]chan domain.TaskEvent),
+		history: make(map[domain.TaskID][]domain.TaskEvent),
 	}
 }
 
@@ -191,6 +193,19 @@ func (s *fakeService) Events(_ context.Context, id domain.TaskID) (<-chan domain
 	return ch, nil
 }
 
+func (s *fakeService) EventsAfter(ctx context.Context, id domain.TaskID, _ int64) (<-chan domain.TaskEvent, error) {
+	return s.Events(ctx, id)
+}
+
+func (s *fakeService) EventHistory(_ context.Context, id domain.TaskID) ([]domain.TaskEvent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.tasks[id]; !ok {
+		return nil, fmt.Errorf("%w: %s", orchestrator.ErrTaskNotFound, id)
+	}
+	return append([]domain.TaskEvent(nil), s.history[id]...), nil
+}
+
 func (s *fakeService) sendEvent(id domain.TaskID, ev domain.TaskEvent) {
 	s.mu.Lock()
 	ch := s.events[id]
@@ -201,6 +216,7 @@ func (s *fakeService) sendEvent(id domain.TaskID, ev domain.TaskEvent) {
 	s.nextEv++
 	ev.ID = s.nextEv
 	ev.Task = id
+	s.history[id] = append(s.history[id], ev)
 	s.mu.Unlock()
 	ch <- ev
 }
@@ -348,6 +364,42 @@ func TestDecisionValidationAndErrors(t *testing.T) {
 	decodeJSON(t, resp, &errBody)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("empty task text = %d", resp.StatusCode)
+	}
+}
+
+func TestEventHistoryEndpoint(t *testing.T) {
+	svc := newFakeService()
+	svc.addTask("7", domain.StateInvestigating)
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	svc.sendEvent("7", domain.TaskEvent{TS: ts, Event: domain.EventState, State: domain.StateInvestigating})
+	svc.sendEvent("7", domain.TaskEvent{TS: ts, Event: domain.EventModel, Phase: "thinking", Detail: "checking nginx"})
+	srv := httptest.NewServer(NewHandler(svc, Options{}))
+	defer srv.Close()
+
+	resp := doRequest(t, srv.Client(), http.MethodGet, srv.URL+"/tasks/7/events/history", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("history status = %d", resp.StatusCode)
+	}
+	var body struct {
+		Events []struct {
+			ID     int64  `json:"id"`
+			Event  string `json:"event"`
+			Detail string `json:"detail"`
+		} `json:"events"`
+	}
+	decodeJSON(t, resp, &body)
+	if len(body.Events) != 2 || body.Events[0].ID != 1 || body.Events[1].ID != 2 ||
+		body.Events[1].Event != domain.EventModel || body.Events[1].Detail != "checking nginx" {
+		t.Fatalf("history body = %+v", body)
+	}
+
+	resp = doRequest(t, srv.Client(), http.MethodGet, srv.URL+"/tasks/7/events?after=bad", nil)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad cursor status = %d", resp.StatusCode)
+	}
+	resp = doRequest(t, srv.Client(), http.MethodGet, srv.URL+"/tasks/999/events/history", nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown history status = %d", resp.StatusCode)
 	}
 }
 

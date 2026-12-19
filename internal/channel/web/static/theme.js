@@ -33,11 +33,15 @@
     root.setAttribute("data-theme", theme);
   }
 
+  function tr(key) {
+    return window.NightShiftI18n ? window.NightShiftI18n.t(key) : key;
+  }
+
   function render(button) {
     var theme = currentTheme();
     var dark = theme === "dark";
-    button.textContent = dark ? "[ DARK ]" : "[ LIGHT ]";
-    button.setAttribute("aria-label", "Color theme: " + theme);
+    button.textContent = dark ? tr("theme.dark") : tr("theme.light");
+    button.setAttribute("aria-label", tr("theme.label") + ": " + theme);
     button.setAttribute("aria-pressed", dark ? "true" : "false");
     button.setAttribute("data-active-theme", theme);
   }
@@ -61,6 +65,10 @@
       if (media.addEventListener) media.addEventListener("change", onSystemChange);
       else if (media.addListener) media.addListener(onSystemChange);
     }
+
+    window.addEventListener("night-shift:langchange", function () {
+      render(button);
+    });
 
     window.addEventListener("storage", function (event) {
       if (event.key !== STORAGE_KEY) return;

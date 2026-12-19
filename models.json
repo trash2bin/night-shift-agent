@@ -1,14 +1,16 @@
 {
+  "currency": "RUB",
   "models": {
     "deepseek/deepseek-v4.1-flash-1214@provider=modelrun/fp4&allow_fallbacks=false": {
       "id": "deepseek/deepseek-v4.1-flash-1214@provider=modelrun/fp4&allow_fallbacks=false",
       "provider": "deepseek",
       "capabilities": {"streaming": true, "tool_calling": true},
       "pricing": {
-        "input_per_million": 5,
-        "output_per_million": 26,
-        "cache_read_per_million": 0.13,
-        "cache_write_per_million": 26
+        "input_per_million": 2.42652,
+        "output_per_million": 12.1326,
+        "cache_read_per_million": 1.698564,
+        "cache_write_per_million": 2.42652,
+        "reasoning_per_million": 12.1326
       }
     }
   },

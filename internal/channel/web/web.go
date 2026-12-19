@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -36,25 +37,35 @@ type handler struct {
 	service  Service
 	listTmpl *template.Template
 	taskTmpl *template.Template
+	liveTmpl *template.Template
 	staticFS http.Handler
 }
 
-type listRow struct {
-	Status    domain.StatusView
-	UpdatedAt time.Time
+type listPage struct {
+	Title     string
+	Attention []domain.TaskView
+	Active    []domain.TaskView
+	Closed    []domain.TaskView
+	Total     int
+	Error     string
 }
 
-type listPage struct {
-	Title string
-	Tasks []listRow
-	Error string
+type stageView struct {
+	Key   string
+	Label string
+	State string
 }
 
 type cardPage struct {
-	Title  string
-	View   domain.TaskView
-	Rounds []domain.Verdict
-	Error  string
+	Title        string
+	View         domain.TaskView
+	Rounds       []domain.Verdict
+	Stages       []stageView
+	CurrentStage stageView
+	NextStep     string
+	NextTone     string
+	NextKind     string
+	Error        string
 }
 
 // NewHandler собирает веб-маршруты и монтирует переданный HTTP/JSON API под /tasks.
@@ -62,11 +73,23 @@ func NewHandler(service Service, api http.Handler) http.Handler {
 	if service == nil {
 		panic("web: task service is required")
 	}
-	funcs := template.FuncMap{"join": strings.Join}
+	funcs := template.FuncMap{
+		"join":        strings.Join,
+		"timeDisplay": timeDisplay,
+		"formatCost":  formatCost,
+		"shortHash": func(value string) string {
+			if len(value) > 12 {
+				return value[:12] + "…"
+			}
+			return value
+		},
+	}
 	listTmpl := template.Must(template.New("layout").Funcs(funcs).ParseFS(
 		assets, "templates/layout.html", "templates/list.html"))
 	taskTmpl := template.Must(template.New("layout").Funcs(funcs).ParseFS(
 		assets, "templates/layout.html", "templates/task.html"))
+	liveTmpl := template.Must(template.New("layout").Funcs(funcs).ParseFS(
+		assets, "templates/layout.html", "templates/live.html"))
 	staticRoot, err := fs.Sub(assets, "static")
 	if err != nil {
 		panic(fmt.Sprintf("web: static assets: %v", err))
@@ -75,12 +98,14 @@ func NewHandler(service Service, api http.Handler) http.Handler {
 		service:  service,
 		listTmpl: listTmpl,
 		taskTmpl: taskTmpl,
+		liveTmpl: liveTmpl,
 		staticFS: http.StripPrefix("/static/", http.FileServer(http.FS(staticRoot))),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.list)
 	mux.HandleFunc("POST /ui/tasks", h.create)
 	mux.HandleFunc("GET /ui/tasks/{id}", h.card)
+	mux.HandleFunc("GET /ui/tasks/{id}/live", h.live)
 	mux.HandleFunc("POST /ui/tasks/{id}/approve", h.approve)
 	mux.HandleFunc("POST /ui/tasks/{id}/reject", h.reject)
 	mux.HandleFunc("POST /ui/tasks/{id}/reply", h.reply)
@@ -98,14 +123,30 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	page := listPage{Title: "Tasks", Tasks: make([]listRow, 0, len(views))}
-	for _, view := range views {
-		page.Tasks = append(page.Tasks, listRow{
-			Status:    domain.StatusViewOf(view),
-			UpdatedAt: view.UpdatedAt,
-		})
+	h.renderList(w, http.StatusOK, buildListPage(views, ""))
+}
+
+func buildListPage(views []domain.TaskView, cause string) listPage {
+	// Сначала то, что ждёт человека, затем активное, затем завершённое.
+	sorted := append([]domain.TaskView(nil), views...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if !sorted[i].UpdatedAt.Equal(sorted[j].UpdatedAt) {
+			return sorted[i].UpdatedAt.After(sorted[j].UpdatedAt)
+		}
+		return sorted[i].ID > sorted[j].ID
+	})
+	page := listPage{Title: "Tasks", Total: len(sorted), Error: cause}
+	for _, view := range sorted {
+		switch domain.State(view.State) {
+		case domain.StateAwaitingApproval, domain.StateAwaitingReply:
+			page.Attention = append(page.Attention, view)
+		case domain.StateDone, domain.StateFailed:
+			page.Closed = append(page.Closed, view)
+		default:
+			page.Active = append(page.Active, view)
+		}
 	}
-	h.renderList(w, http.StatusOK, page)
+	return page
 }
 
 func (h *handler) renderList(w http.ResponseWriter, status int, page listPage) {
@@ -135,14 +176,7 @@ func (h *handler) writeListError(w http.ResponseWriter, r *http.Request, status 
 		http.Error(w, err.Error(), status)
 		return
 	}
-	page := listPage{Title: "Tasks", Error: cause.Error()}
-	for _, view := range views {
-		page.Tasks = append(page.Tasks, listRow{
-			Status:    domain.StatusViewOf(view),
-			UpdatedAt: view.UpdatedAt,
-		})
-	}
-	h.renderList(w, status, page)
+	h.renderList(w, status, buildListPage(views, cause.Error()))
 }
 
 func (h *handler) card(w http.ResponseWriter, r *http.Request) {
@@ -151,11 +185,167 @@ func (h *handler) card(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), statusForError(err, http.StatusNotFound))
 		return
 	}
-	h.renderCard(w, http.StatusOK, cardPage{
-		Title:  "Task " + view.ID,
-		View:   view,
-		Rounds: verdictRounds(view),
-	})
+	h.renderCard(w, http.StatusOK, buildCardPage(view, ""))
+}
+
+func buildCardPage(view domain.TaskView, cause string) cardPage {
+	next, tone, kind := nextStepFor(view)
+	stages := stagesFor(view)
+	return cardPage{
+		Title:        "Task " + view.ID,
+		View:         view,
+		Rounds:       verdictRounds(view),
+		Stages:       stages,
+		CurrentStage: activeStage(stages),
+		NextStep:     next,
+		NextTone:     tone,
+		NextKind:     kind,
+		Error:        cause,
+	}
+}
+
+func activeStage(stages []stageView) stageView {
+	for _, stage := range stages {
+		if stage.State == "current" || stage.State == "failed" || stage.State == "rejected" {
+			return stage
+		}
+	}
+	for i := len(stages) - 1; i >= 0; i-- {
+		if stages[i].State == "done" {
+			return stages[i]
+		}
+	}
+	if len(stages) > 0 {
+		return stages[0]
+	}
+	return stageView{}
+}
+
+func stagesFor(view domain.TaskView) []stageView {
+	stages := []stageView{
+		{Key: "investigate", Label: "Investigate"},
+		{Key: "approval", Label: "Plan approval"},
+		{Key: "execute", Label: "Execute"},
+		{Key: "verify", Label: "Verify"},
+		{Key: "done", Label: "Done"},
+	}
+	state := domain.State(view.State)
+	approved := view.Decision != nil && view.Decision.Decision == domain.DecisionApprove
+	rejected := view.Decision != nil && view.Decision.Decision == domain.DecisionReject
+	for i := range stages {
+		stages[i].State = "upcoming"
+	}
+	set := func(from, to int, status string) {
+		for i := from; i <= to && i < len(stages); i++ {
+			stages[i].State = status
+		}
+	}
+	switch state {
+	case domain.StateAwaitingApproval:
+		set(0, 0, "done")
+		set(1, 1, "current")
+	case domain.StateAwaitingReply:
+		if approved {
+			set(0, 1, "done")
+			set(2, 2, "current")
+		} else {
+			set(0, 0, "current")
+		}
+	case domain.StateExecuting:
+		set(0, 1, "done")
+		set(2, 2, "current")
+	case domain.StateVerifying:
+		set(0, 2, "done")
+		set(3, 3, "current")
+	case domain.StateDone:
+		set(0, 4, "done")
+	case domain.StateFailed:
+		failed := failedStage(view)
+		if failed > 0 {
+			set(0, failed-1, "done")
+		}
+		if failed >= 0 && failed < len(stages) {
+			stages[failed].State = "failed"
+		}
+	default: // investigating
+		switch {
+		case rejected:
+			set(0, 0, "current")
+			set(1, 1, "rejected")
+		case approved:
+			set(0, 1, "done")
+			set(2, 2, "current")
+		default:
+			set(0, 0, "current")
+		}
+	}
+	return stages
+}
+
+func failedStage(view domain.TaskView) int {
+	switch domain.State(view.FailedFrom) {
+	case domain.StateAwaitingApproval:
+		return 1
+	case domain.StateExecuting:
+		return 2
+	case domain.StateVerifying:
+		return 3
+	case domain.StateInvestigating, domain.StateAwaitingReply:
+		return 0
+	}
+	if view.Verdict != nil {
+		return 3
+	}
+	if view.Decision != nil && view.Decision.Decision == domain.DecisionApprove {
+		return 2
+	}
+	return 0
+}
+
+func nextStepFor(view domain.TaskView) (string, string, string) {
+	state := domain.State(view.State)
+	approved := view.Decision != nil && view.Decision.Decision == domain.DecisionApprove
+	switch state {
+	case domain.StateAwaitingApproval:
+		return "Review " + planLabel(view) + " and approve or reject it below. Nothing changes on the server until you approve.", "attention", "awaiting_approval"
+	case domain.StateAwaitingReply:
+		return "The agent needs your answer before it can continue.", "attention", "awaiting_reply"
+	case domain.StateExecuting:
+		return "The agent is executing the approved plan. Follow live activity in the side panel.", "active", "executing"
+	case domain.StateVerifying:
+		return "The verify agent is checking the result independently.", "active", "verifying"
+	case domain.StateDone:
+		return "Task complete and verified. The final result is shown below.", "success", "done"
+	case domain.StateFailed:
+		return "Task failed. " + view.Message + " No further actions will run.", "failed", "failed"
+	default:
+		if approved {
+			return "The approved plan is in progress. Only actions you approved can be executed.", "active", "approved"
+		}
+		return "The agent is investigating. It only reads the server until you approve a plan.", "active", "investigating"
+	}
+}
+
+func planLabel(view domain.TaskView) string {
+	if view.Plan == nil {
+		return "the proposed plan"
+	}
+	return "plan " + view.Plan.ID
+}
+
+func (h *handler) live(w http.ResponseWriter, r *http.Request) {
+	view, err := h.service.Get(r.Context(), domain.TaskID(r.PathValue("id")))
+	if err != nil {
+		http.Error(w, err.Error(), statusForError(err, http.StatusNotFound))
+		return
+	}
+	page := buildCardPage(view, "")
+	page.Title = "Task " + view.ID + " live"
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	if err := h.liveTmpl.Execute(w, page); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
 }
 
 func (h *handler) renderCard(w http.ResponseWriter, status int, page cardPage) {
@@ -203,12 +393,7 @@ func (h *handler) writeCardError(w http.ResponseWriter, r *http.Request, id doma
 		http.Error(w, err.Error(), statusForError(err, http.StatusNotFound))
 		return
 	}
-	h.renderCard(w, status, cardPage{
-		Title:  "Task " + view.ID,
-		View:   view,
-		Rounds: verdictRounds(view),
-		Error:  cause.Error(),
-	})
+	h.renderCard(w, status, buildCardPage(view, cause.Error()))
 }
 
 func limitForm(w http.ResponseWriter, r *http.Request) error {
@@ -241,4 +426,26 @@ func verdictRounds(view domain.TaskView) []domain.Verdict {
 		return []domain.Verdict{*view.Verdict}
 	}
 	return nil
+}
+
+// timeDisplay форматирует время в UTC без секунд IANA-зоны; используется в шаблонах.
+func timeDisplay(t time.Time) string {
+	return t.UTC().Format("2006-01-02 15:04 UTC")
+}
+
+// formatCost печатает стоимость в валюте реестра ядра без пересчёта курсов.
+func formatCost(cost float64, currency string) string {
+	code := strings.ToUpper(strings.TrimSpace(currency))
+	switch code {
+	case "RUB":
+		return fmt.Sprintf("%.4f\u00a0₽", cost)
+	case "USD":
+		return fmt.Sprintf("$%.4f", cost)
+	case "EUR":
+		return fmt.Sprintf("€%.4f", cost)
+	case "":
+		return fmt.Sprintf("%.4f", cost)
+	default:
+		return fmt.Sprintf("%.4f %s", cost, code)
+	}
 }

@@ -506,6 +506,37 @@ func (s *Service) sendReply(ctx context.Context, task domain.Task, reply core.Re
 	return err
 }
 
+// EventHistory возвращает накопленную в памяти историю событий задачи для подробного журнала.
+func (s *Service) EventHistory(ctx context.Context, id domain.TaskID) ([]domain.TaskEvent, error) {
+	if _, err := s.actor(id); err != nil {
+		return nil, err
+	}
+	return s.hubFor(id).historyAfter(-1), nil
+}
+
+// EventsAfter отдаёт события после id (история из памяти плюс живой поток); для завершённой задачи канал закрывается.
+func (s *Service) EventsAfter(ctx context.Context, id domain.TaskID, after int64) (<-chan domain.TaskEvent, error) {
+	actor, err := s.actor(id)
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := actor.Snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	hub := s.hubFor(id)
+	if snapshot.State.IsTerminal() {
+		history := hub.historyAfter(after)
+		ch := make(chan domain.TaskEvent, len(history))
+		for _, ev := range history {
+			ch <- ev
+		}
+		close(ch)
+		return ch, nil
+	}
+	return hub.subscribeAfter(ctx, after), nil
+}
+
 // Events возвращает канал типизированных событий задачи; для завершённой задачи он сразу закрыт.
 func (s *Service) Events(ctx context.Context, id domain.TaskID) (<-chan domain.TaskEvent, error) {
 	actor, err := s.actor(id)
@@ -540,6 +571,15 @@ func (s *Service) ApplyModelAnswered(ctx context.Context, id domain.TaskID) erro
 		return err
 	}
 	return actor.modelAnswered()
+}
+
+// recordUsage накапливает расход завершившейся сессии в файле задачи.
+func (s *Service) recordUsage(ctx context.Context, id domain.TaskID, result core.SessionResult) error {
+	actor, err := s.actor(id)
+	if err != nil {
+		return err
+	}
+	return actor.recordUsage(ctx, result)
 }
 
 // ApplyOpsResult применяет терминальный результат ops-сессии: успешный финальный текст
@@ -823,8 +863,11 @@ func validateCurrentPlan(task domain.Task) error {
 func taskView(task domain.Task) domain.TaskView {
 	view := domain.TaskView{
 		ID:          string(task.ID),
+		Text:        task.Text,
 		State:       string(task.State),
 		Message:     task.Message,
+		Failed:      string(task.Failed),
+		FailedFrom:  string(task.FailedFrom),
 		UpdatedAt:   task.UpdatedAt,
 		VerifyRound: task.VerifyRound,
 		AwaitText:   task.AwaitText,
@@ -850,6 +893,10 @@ func taskView(task domain.Task) domain.TaskView {
 			verdict.Checks = append([]domain.Check(nil), verdict.Checks...)
 			view.VerdictHistory[i] = verdict
 		}
+	}
+	if task.Usage != nil {
+		usageCopy := *task.Usage
+		view.Usage = &usageCopy
 	}
 	return view
 }

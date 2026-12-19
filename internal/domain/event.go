@@ -12,6 +12,7 @@ const (
 	EventVerdict = "verdict"
 	EventUsage   = "usage"
 	EventWarning = "warning"
+	EventModel   = "model"
 )
 
 // Типизированное предупреждение о лимите бюджета из события ядра.
@@ -36,6 +37,9 @@ type TaskEvent struct {
 	Error   string `json:"error,omitempty"`
 	Command string `json:"command,omitempty"`
 	Detail  string `json:"detail,omitempty"`
+	Output  string `json:"output,omitempty"`
+	Stdout  string `json:"stdout,omitempty"`
+	Stderr  string `json:"stderr,omitempty"`
 
 	ExitCode        *int   `json:"exit_code,omitempty"`
 	PlanID          string `json:"plan_id,omitempty"`
@@ -53,7 +57,8 @@ type TaskEvent struct {
 	Verdict      *Verdict     `json:"verdict,omitempty"`
 	InputTokens  int64        `json:"input_tokens,omitempty"`
 	OutputTokens int64        `json:"output_tokens,omitempty"`
-	CostUSD      float64      `json:"cost_usd,omitempty"`
+	Cost         float64      `json:"cost,omitempty"`
+	Currency     string       `json:"currency,omitempty"`
 	WarningCode  string       `json:"warning_code,omitempty"`
 	Turns        int          `json:"turns,omitempty"`
 	ToolCalls    int          `json:"tool_calls,omitempty"`

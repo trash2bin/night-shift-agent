@@ -220,6 +220,80 @@ func (h *serviceHarness) setAwaitingReply(t *testing.T, id domain.TaskID, text s
 	}
 }
 
+func TestEventHistoryAndEventsAfter(t *testing.T) {
+	h := newServiceHarness(t, nil)
+	ctx := context.Background()
+	id, err := h.svc.Create(ctx, "check nginx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.svc.publish(id, domain.TaskEvent{Event: domain.EventModel, Phase: "thinking", Detail: "first"})
+	h.svc.publish(id, domain.TaskEvent{Event: domain.EventModel, Phase: "text", Detail: "second"})
+	history, err := h.svc.EventHistory(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 3 || history[0].Event != domain.EventState ||
+		history[1].Detail != "first" || history[2].Detail != "second" {
+		t.Fatalf("history = %+v", history)
+	}
+	streamCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ch, err := h.svc.EventsAfter(streamCtx, id, history[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 2; i++ {
+		select {
+		case ev := <-ch:
+			if ev.Detail != history[i].Detail || ev.ID != history[i].ID {
+				t.Fatalf("replayed event %d = %+v, want %+v", i, ev, history[i])
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("missing replayed event %d", i)
+		}
+	}
+	if _, err := h.svc.EventHistory(ctx, "999"); !errors.Is(err, ErrTaskNotFound) {
+		t.Fatalf("unknown history error = %v", err)
+	}
+	if _, err := h.svc.EventsAfter(ctx, "999", 0); !errors.Is(err, ErrTaskNotFound) {
+		t.Fatalf("unknown eventsAfter error = %v", err)
+	}
+}
+
+func TestRecordUsageAccumulatesInTaskView(t *testing.T) {
+	h := newServiceHarness(t, nil)
+	ctx := context.Background()
+	id, err := h.svc.Create(ctx, "check nginx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.recordUsage(ctx, id, core.SessionResult{
+		InputTokens: 100, OutputTokens: 20, ReasoningTokens: 5, CacheReadTokens: 40,
+		CostUSD: 0.01, Currency: "RUB", Turns: 2, ToolCalls: 3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.recordUsage(ctx, id, core.SessionResult{
+		InputTokens: 50, OutputTokens: 10, CostUSD: 0.005, Turns: 1, ToolCalls: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	view, err := h.svc.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Usage == nil {
+		t.Fatal("task view has no usage")
+	}
+	if view.Usage.InputTokens != 150 || view.Usage.OutputTokens != 30 ||
+		view.Usage.ReasoningTokens != 5 || view.Usage.CacheReadTokens != 40 ||
+		view.Usage.Cost != 0.015 || view.Usage.Currency != "RUB" ||
+		view.Usage.Turns != 3 || view.Usage.ToolCalls != 4 {
+		t.Fatalf("usage = %+v", view.Usage)
+	}
+}
+
 func TestCreatePersistsAndJournalsInitialState(t *testing.T) {
 	h := newServiceHarness(t, nil)
 	ctx := context.Background()

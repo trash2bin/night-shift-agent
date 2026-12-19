@@ -395,7 +395,7 @@ func (r *Runtime) Emit(ev ops.Event) {
 		ExitCode: ev.ExitCode, PlanID: ev.PlanID, Index: ev.Index,
 		ExecutionsUsed: ev.ExecutionsUsed, ExecutionsLimit: ev.ExecutionsLimit,
 		DurationMS: ev.DurationMS, Truncated: ev.Truncated, TimedOut: ev.TimedOut,
-		Detail: ev.Detail,
+		Detail: ev.Detail, Output: ev.Output, Stdout: ev.Stdout, Stderr: ev.Stderr,
 	})
 }
 
@@ -413,7 +413,7 @@ func (r *Runtime) noteGlobal(taskID domain.TaskID, text string) {
 
 func (r *Runtime) opsSystemPrompt() string {
 	return ops.LoadSystemPrompt(
-		r.memory, r.host, r.cfg.MemoryNotes, r.cfg.DisableAskUser, r.logger)
+		r.memory, r.host, r.cfg.MemoryNotes, r.cfg.DisableAskUser, r.logger, r.cfg.Language)
 }
 
 func (r *Runtime) opsBudgetConfig() ops.BudgetConfig {

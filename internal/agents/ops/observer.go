@@ -21,6 +21,9 @@ type Event struct {
 	Status          string        `json:"status,omitempty"`
 	Error           string        `json:"error,omitempty"`
 	Command         string        `json:"command,omitempty"`
+	Output          string        `json:"output,omitempty"`
+	Stdout          string        `json:"stdout,omitempty"`
+	Stderr          string        `json:"stderr,omitempty"`
 	ExitCode        *int          `json:"exit_code,omitempty"`
 	PlanID          string        `json:"plan_id,omitempty"`
 	Index           int           `json:"index,omitempty"`
@@ -36,6 +39,9 @@ type Event struct {
 type EventSink interface {
 	Emit(Event)
 }
+
+// observeOutputMaxRunes ограничивает вывод команды в событии SSE, чтобы поток оставался лёгким.
+const observeOutputMaxRunes = 2000
 
 // SinkFunc адаптирует функцию к EventSink.
 type SinkFunc func(Event)

@@ -13,22 +13,33 @@
         if (theme === "light" || theme === "dark") {
           document.documentElement.setAttribute("data-theme", theme);
         }
+        var lang = window.localStorage.getItem("night-shift-lang");
+        if (lang !== "en" && lang !== "ru") lang = "ru";
+        document.documentElement.setAttribute("lang", lang);
       } catch (err) {}
     })();
   </script>
   <link rel="stylesheet" href="/static/tokens.css">
   <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/i18n.js" defer></script>
   <script src="/static/theme.js" defer></script>
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/"><span class="brand-dot" aria-hidden="true"></span>NIGHT SHIFT<span class="brand-sep" aria-hidden="true">/</span>AGENT</a>
-    <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Color theme" aria-pressed="false">[ THEME ]</button>
+    <div class="topbar-inner">
+      <a class="brand" href="/"><span class="brand-dot" aria-hidden="true"></span>NIGHT SHIFT<span class="brand-sep" aria-hidden="true">/</span>AGENT</a>
+      <nav class="topbar-actions" aria-label="Console">
+        <a class="top-link" href="/" data-i18n="nav.tasks">Tasks</a>
+        <button type="button" class="lang-toggle" id="lang-toggle" aria-label="Language">[ RU ]</button>
+        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Color theme" aria-pressed="false">[ THEME ]</button>
+      </nav>
+    </div>
   </header>
   <main class="page">
     {{template "content" .}}
   </main>
   <script src="/static/list.js" defer></script>
   <script src="/static/app.js" defer></script>
+  <script src="/static/trace.js" defer></script>
 </body>
 </html>{{end}}

@@ -89,6 +89,22 @@ func TestActionFileWriteJSON(t *testing.T) {
 	}, `{"argv":["cat"],"stdin":"hello"}`)
 }
 
+func TestTaskViewJSONCarriesRequestAndFailure(t *testing.T) {
+	assertJSON(t, TaskView{
+		ID:         "7",
+		Text:       "The website is not opening",
+		State:      string(StateFailed),
+		Message:    "Failed: ssh_error",
+		Failed:     string(FailureSSHError),
+		FailedFrom: string(StateExecuting),
+		UpdatedAt:  time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+		PlansCount: 1,
+		Usage: &Usage{
+			InputTokens: 100, OutputTokens: 20, Cost: 0.01, Currency: "RUB", Turns: 2, ToolCalls: 3,
+		},
+	}, `{"id":"7","text":"The website is not opening","state":"failed","message":"Failed: ssh_error","failed":"ssh_error","failed_from":"executing","updated_at":"2026-12-10T12:00:00Z","plans_count":1,"usage":{"input_tokens":100,"output_tokens":20,"cost":0.01,"currency":"RUB","turns":2,"tool_calls":3}}`)
+}
+
 func TestTaskViewJSON(t *testing.T) {
 	updated := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	assertJSON(t, TaskView{

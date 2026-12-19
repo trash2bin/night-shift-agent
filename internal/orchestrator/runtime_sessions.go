@@ -30,7 +30,7 @@ func (r *Runtime) startWatcher(info *trackedSession, session core.Session) {
 func (r *Runtime) consumeOps(session core.Session, info *trackedSession) {
 	var terminal *core.SessionResult
 	for ev := range session.Events {
-		r.observeCoreEvent(info.taskID, ev)
+		r.observeCoreEventKind(sessionOps, info.taskID, ev)
 		switch ev.Kind {
 		case core.EventInteraction:
 			r.handleInteraction(info.taskID, ev.Interaction)
@@ -68,7 +68,7 @@ func (r *Runtime) consumeOps(session core.Session, info *trackedSession) {
 func (r *Runtime) consumeVerify(session core.Session, info *trackedSession) {
 	var terminal *core.SessionResult
 	for ev := range session.Events {
-		r.observeCoreEvent(info.taskID, ev)
+		r.observeCoreEventKind(sessionVerify, info.taskID, ev)
 		switch ev.Kind {
 		case core.EventCompleted, core.EventFailed:
 			if ev.Result != nil {
@@ -143,6 +143,7 @@ func (r *Runtime) startVerify(taskID domain.TaskID) {
 		Repository: svc,
 		Providers:  r.providers,
 		Text:       input,
+		Language:   r.cfg.Language,
 		Tools:      toolbox,
 		Budget:     r.budget,
 	})
@@ -187,6 +188,7 @@ func (r *Runtime) restartVerify(info *trackedSession, reason domain.FailureReaso
 		Repository:     svc,
 		Providers:      r.providers,
 		ConversationID: task.VerifyConversationID,
+		Language:       r.cfg.Language,
 		Tools:          info.verify,
 		Budget:         r.budget,
 	}, string(reason))
@@ -227,17 +229,39 @@ func (r *Runtime) handleInteraction(taskID domain.TaskID, interaction *core.Inte
 }
 
 func (r *Runtime) observeCoreEvent(taskID domain.TaskID, ev core.Event) {
+	r.observeCoreEventKind(sessionVerify, taskID, ev)
+}
+
+func (r *Runtime) observeCoreEventKind(kind sessionKind, taskID domain.TaskID, ev core.Event) {
 	svc, err := r.getService()
 	if err != nil {
 		return
 	}
 	switch ev.Kind {
+	case core.EventText, core.EventThinking:
+		if ev.Text == "" {
+			return
+		}
+		phase := "text"
+		if ev.Kind == core.EventThinking {
+			phase = "thinking"
+		}
+		svc.publish(taskID, domain.TaskEvent{
+			TS: time.Now().UTC(), Task: taskID, Event: domain.EventModel,
+			Phase: phase, Detail: ev.Text,
+		})
 	case core.EventToolStarted:
+		if kind == sessionOps {
+			return
+		}
 		svc.publish(taskID, domain.TaskEvent{
 			TS: time.Now().UTC(), Task: taskID, Event: domain.EventTool,
 			Tool: ev.ToolName, Phase: "started", Status: "running",
 		})
 	case core.EventToolFinished:
+		if kind == sessionOps && (ev.Failure == "" || ev.Failure == core.ToolFailureToolError) {
+			return
+		}
 		status := "ok"
 		if ev.Failure != "" {
 			status = "error"
@@ -245,6 +269,7 @@ func (r *Runtime) observeCoreEvent(taskID domain.TaskID, ev core.Event) {
 		svc.publish(taskID, domain.TaskEvent{
 			TS: time.Now().UTC(), Task: taskID, Event: domain.EventTool,
 			Tool: ev.ToolName, Phase: "finished", Status: status, Error: ev.Error,
+			Output: shared.TruncateRunes(string(ev.Output), 4000),
 		})
 	case core.EventBudget:
 		if ev.Budget == nil {
@@ -269,18 +294,32 @@ func (r *Runtime) observeCoreEvent(taskID domain.TaskID, ev core.Event) {
 
 func (r *Runtime) publishUsage(taskID domain.TaskID, result core.SessionResult) {
 	if result.InputTokens == 0 && result.OutputTokens == 0 && result.CostUSD == 0 &&
-		result.Turns == 0 && result.ToolCalls == 0 {
+		result.Turns == 0 && result.ToolCalls == 0 && result.ReasoningTokens == 0 &&
+		result.CacheReadTokens == 0 && result.CacheWriteTokens == 0 {
 		return
 	}
 	svc, err := r.getService()
 	if err != nil {
 		return
 	}
-	svc.publish(taskID, domain.TaskEvent{
+	if err := svc.recordUsage(context.Background(), taskID, result); err != nil {
+		r.logger.Warn("record task usage failed", "task", string(taskID), "error", err)
+	}
+	published := domain.TaskEvent{
 		TS: time.Now().UTC(), Task: taskID, Event: domain.EventUsage,
 		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
-		CostUSD: result.CostUSD, Turns: result.Turns, ToolCalls: result.ToolCalls,
-	})
+		Cost: result.CostUSD, Currency: result.Currency,
+		Turns: result.Turns, ToolCalls: result.ToolCalls,
+	}
+	if task, err := r.snapshot(taskID); err == nil && task.Usage != nil {
+		published.InputTokens = task.Usage.InputTokens
+		published.OutputTokens = task.Usage.OutputTokens
+		published.Cost = task.Usage.Cost
+		published.Currency = task.Usage.Currency
+		published.Turns = task.Usage.Turns
+		published.ToolCalls = task.Usage.ToolCalls
+	}
+	svc.publish(taskID, published)
 }
 
 func (r *Runtime) sessionStillLive(sessionID string) bool {

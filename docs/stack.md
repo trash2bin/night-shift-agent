@@ -14,11 +14,12 @@
 
 ## Ядро — agentygo (github.com/trash2bin/agentygo)
 
-Что даёт (v0.1.9): сессия и цикл «модель → тулы → модель», типизированные тулы с JSON Schema,
+Что даёт (v0.1.10): сессия и цикл «модель → тулы → модель», типизированные тулы с JSON Schema,
 парковка сессии на любом объявленном control-туле (`tools.Park`, `core.Interaction.Kind/Payload`,
 `core.Reply` с одним исходом и `ErrInvalidReply`), файловое хранилище, учёт usage и стоимости,
 типизированные события для фронта (`Event.Budget`, `WarningCode`), маршрутизация провайдеров по
-именованным пулам реестра (`pools`), много сессий в одном процессе.
+именованным пулам реестра (`pools`), много сессий в одном процессе; валюта реестра переносится в
+`Usage`/`SessionResult`.
 
 Выключатели поведения (`DisableAskUser`, `SkipInvalidProviderTools`) — на сессию
 (`core.StartRequest.Options`, снимок эффективной группы в `SessionState.Options`). Ограничение

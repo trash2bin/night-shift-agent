@@ -29,6 +29,8 @@ type Service interface {
 	Reject(ctx context.Context, id domain.TaskID, reason string) error
 	Reply(ctx context.Context, id domain.TaskID, text string) error
 	Events(ctx context.Context, id domain.TaskID) (<-chan domain.TaskEvent, error)
+	EventsAfter(ctx context.Context, id domain.TaskID, after int64) (<-chan domain.TaskEvent, error)
+	EventHistory(ctx context.Context, id domain.TaskID) ([]domain.TaskEvent, error)
 }
 
 // Options настраивает обработчик; интервал пульса по умолчанию — 15 секунд.
@@ -55,6 +57,7 @@ func NewHandler(service Service, opts Options) http.Handler {
 	mux.HandleFunc("POST /tasks/{id}/approve", h.approveTask)
 	mux.HandleFunc("POST /tasks/{id}/reject", h.rejectTask)
 	mux.HandleFunc("POST /tasks/{id}/reply", h.replyTask)
+	mux.HandleFunc("GET /tasks/{id}/events/history", h.eventHistory)
 	mux.HandleFunc("GET /tasks/{id}/events", h.events)
 	return mux
 }

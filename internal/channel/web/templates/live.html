@@ -1,0 +1,53 @@
+{{define "content"}}
+<div id="live-page" class="live-page" data-task-id="{{.View.ID}}" data-state="{{.View.State}}" data-currency="{{if .View.Usage}}{{.View.Usage.Currency}}{{end}}">
+  <a class="back-link" href="/ui/tasks/{{.View.ID}}"><span data-i18n="nav.backTask">Task</span> {{.View.ID}}</a>
+
+  <header class="live-page-head">
+    <div class="task-hero-top">
+      <div class="task-heading">
+        <p class="eyebrow" data-i18n="trace.eyebrow">DETAILED TRACE</p>
+        <h1 class="page-title task-title"><span data-i18n="title.task">Task</span> {{.View.ID}}</h1>
+      </div>
+      <div class="task-status-group">
+        <p id="trace-state" class="state state-{{.View.State}}" data-i18n-state="{{.View.State}}">{{.View.State}}</p>
+        <p id="stream-status" class="stream-status">connecting</p>
+      </div>
+    </div>
+    <div class="trace-request">
+      {{if .View.Text}}<p class="request-text">{{.View.Text}}</p>{{end}}
+      <p id="task-message" class="task-message"{{if and (ne .View.State "done") (ne .View.State "failed") (ne .View.State "awaiting_approval") (ne .View.State "awaiting_reply")}} hidden{{end}}>{{if and (eq .View.State "done") .View.Verdict}}<span data-i18n="summary.passedChecks" data-i18n-count="{{len .View.Verdict.Checks}}">Passed checks: {{len .View.Verdict.Checks}}</span>{{else if eq .View.State "done"}}<span data-i18n="summary.verified">Verified successfully</span>{{else if eq .View.State "awaiting_approval"}}<span data-i18n="live.planReady">Plan ready</span>{{if .View.Plan}}: {{.View.Plan.Summary}}{{end}}{{else if eq .View.State "awaiting_reply"}}{{.View.AwaitText}}{{else if eq .View.State "failed"}}{{.View.Message}}{{end}}</p>
+    </div>
+  </header>
+
+  <section class="workflow-panel" aria-label="Workflow progress">
+    <div class="workflow-head">
+      <span class="field-label" data-i18n="workflow.current">current stage</span>
+      <strong id="workflow-current" class="workflow-current" data-stage="{{.CurrentStage.Key}}"><span data-i18n="stage.{{.CurrentStage.Key}}">{{.CurrentStage.Label}}</span></strong>
+    </div>
+    <ol class="stage-list">
+      {{range .Stages}}
+      <li class="stage" data-stage="{{.Key}}" data-status="{{.State}}">
+        <span class="stage-marker" aria-hidden="true"></span>
+        <span class="stage-label" data-i18n="stage.{{.Key}}">{{.Label}}</span>
+      </li>
+      {{end}}
+    </ol>
+    {{if ne .View.State "done"}}<p class="next-step" data-tone="{{.NextTone}}" data-next-kind="{{.NextKind}}" data-plan-id="{{if .View.Plan}}{{.View.Plan.ID}}{{end}}"><span class="field-label" data-i18n="next.label">next step</span> {{.NextStep}}</p>{{end}}
+  </section>
+
+  <section class="trace-panel" aria-label="Detailed trace">
+    <div class="trace-toolbar">
+      <div class="trace-filters" role="group" aria-label="Trace filter">
+        <button type="button" class="trace-filter" data-trace-filter="all" data-i18n="trace.filterAll">All</button>
+        <button type="button" class="trace-filter" data-trace-filter="model" data-i18n="trace.filterModel">Model</button>
+        <button type="button" class="trace-filter" data-trace-filter="tools" data-i18n="trace.filterTools">Tools</button>
+        <button type="button" class="trace-filter is-active" data-trace-filter="events" data-i18n="trace.filterEvents">Events</button>
+      </div>
+      <button type="button" class="trace-follow is-active" id="trace-follow" aria-pressed="true" data-i18n="trace.follow">Follow</button>
+    </div>
+    <div id="trace-log" class="trace-log" role="log" aria-live="polite">
+      <p class="event-empty" data-i18n="trace.loading">Loading trace…</p>
+    </div>
+  </section>
+</div>
+{{end}}

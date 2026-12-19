@@ -55,13 +55,24 @@ func (s watchService) Events(_ context.Context, id domain.TaskID) (<-chan domain
 	return s.events, nil
 }
 
+func (s watchService) EventsAfter(ctx context.Context, id domain.TaskID, _ int64) (<-chan domain.TaskEvent, error) {
+	return s.Events(ctx, id)
+}
+
+func (s watchService) EventHistory(_ context.Context, id domain.TaskID) ([]domain.TaskEvent, error) {
+	if id != "7" {
+		return nil, fmt.Errorf("task not found: %s", id)
+	}
+	return nil, nil
+}
+
 func TestWatchStreamsContractFieldsFromControlAPI(t *testing.T) {
 	events := make(chan domain.TaskEvent, 8)
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	code := 0
 	events <- domain.TaskEvent{ID: 1, TS: ts, Task: "7", Event: domain.EventTool, Tool: "bash", Phase: "started", Status: "running"}
 	events <- domain.TaskEvent{ID: 2, TS: ts, Task: "7", Event: domain.EventCommand, Command: "systemctl status nginx", ExitCode: &code, Status: "ok"}
-	events <- domain.TaskEvent{ID: 3, TS: ts, Task: "7", Event: domain.EventUsage, InputTokens: 10, OutputTokens: 4, CostUSD: 0.01}
+	events <- domain.TaskEvent{ID: 3, TS: ts, Task: "7", Event: domain.EventUsage, InputTokens: 10, OutputTokens: 4, Cost: 0.01, Currency: "RUB"}
 	events <- domain.TaskEvent{ID: 4, TS: ts, Task: "7", Event: domain.EventWarning, WarningCode: "budget_turns",
 		Budget: &domain.BudgetEvent{Resource: "turns", Limit: 5, Used: 5}}
 	events <- domain.TaskEvent{ID: 5, TS: ts, Task: "7", Event: domain.EventState, State: domain.StateDone}

@@ -529,6 +529,26 @@ func TestMemoryNotesGateRefusalAndVerifyRejectionReachNextPrompt(t *testing.T) {
 	}
 }
 
+func TestObserveCoreModelChunksPublishLiveEvent(t *testing.T) {
+	h := newRuntimeHarness(t, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch := h.svc.hubFor("7").subscribe(ctx)
+	h.runtime.observeCoreEvent("7", core.Event{Kind: core.EventThinking, Text: "checking nginx"})
+	h.runtime.observeCoreEvent("7", core.Event{Kind: core.EventText, Text: "Starting nginx"})
+	h.runtime.observeCoreEvent("7", core.Event{Kind: core.EventText, Text: ""})
+	thinking := <-ch
+	if thinking.Event != domain.EventModel || thinking.Phase != "thinking" ||
+		thinking.Detail != "checking nginx" {
+		t.Fatalf("thinking event = %+v", thinking)
+	}
+	textEv := <-ch
+	if textEv.Event != domain.EventModel || textEv.Phase != "text" ||
+		textEv.Detail != "Starting nginx" {
+		t.Fatalf("text event = %+v", textEv)
+	}
+}
+
 func TestObserveCoreWarningsPublishTypedFields(t *testing.T) {
 	h := newRuntimeHarness(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())
