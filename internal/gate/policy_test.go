@@ -113,13 +113,13 @@ func TestPolicyCalibration(t *testing.T) {
 		command string
 		want    Result
 	}{
-		{"echo x > /srv/locked", Result{Forbidden, "forbidden-write-calibration"}},
-		{"echo x > /etc/sudoers", Result{Mutate, "redirect-write"}},
-		{"cat data > /dev/zero", Result{Forbidden, "forbidden-write-device"}},
-		{"cat data > /dev/null", Result{Read, "read-cat"}},
-		{"FOO=bar cat /etc/hosts", Result{Forbidden, "forbidden-env-assignment"}},
-		{"PATH=/tmp cat /etc/hosts", Result{Mutate, "assignment"}},
-		{"head -n 20", Result{Read, "read-head"}},
+		{"echo x > /srv/locked", Result{Class: Forbidden, Rule: "forbidden-write-calibration", Cause: "redirect > /srv/locked"}},
+		{"echo x > /etc/sudoers", Result{Class: Mutate, Rule: "redirect-write", Cause: "redirect > /etc/sudoers"}},
+		{"cat data > /dev/zero", Result{Class: Forbidden, Rule: "forbidden-write-device", Cause: "redirect > /dev/zero"}},
+		{"cat data > /dev/null", Result{Class: Read, Rule: "read-cat"}},
+		{"FOO=bar cat /etc/hosts", Result{Class: Forbidden, Rule: "forbidden-env-assignment", Cause: "FOO=bar"}},
+		{"PATH=/tmp cat /etc/hosts", Result{Class: Mutate, Rule: "assignment", Cause: "PATH=/tmp"}},
+		{"head -n 20", Result{Class: Read, Rule: "read-head"}},
 	}
 	for _, tc := range cases {
 		if got := engine.Classify(tc.command); got != tc.want {

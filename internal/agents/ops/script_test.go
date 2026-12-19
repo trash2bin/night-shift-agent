@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -90,11 +91,13 @@ func TestRunScriptTargetReadBridge(t *testing.T) {
 		if err != nil {
 			return sandbox.Result{}, err
 		}
-		if _, err := req.TargetRead(ctx, "systemctl restart nginx"); err == nil || !strings.Contains(err.Error(), "plan") {
-			return sandbox.Result{}, errors.New("mutating target_read was not rejected")
+		if _, err := req.TargetRead(ctx, "echo ok; unknown-tool --flag"); err == nil ||
+			err.Error() != "command requires a plan: unknown-command: unknown-tool --flag" {
+			return sandbox.Result{}, errors.New("mutating target_read was not rejected with cause: " + fmt.Sprint(err))
 		}
-		if _, err := req.TargetRead(ctx, "rm -rf /var/lib/postgresql"); err == nil || !strings.Contains(err.Error(), "forbidden") {
-			return sandbox.Result{}, errors.New("forbidden target_read was not rejected")
+		if _, err := req.TargetRead(ctx, "ls -la /etc && rm -rf /var/lib/postgresql"); err == nil ||
+			err.Error() != "command is forbidden by rule forbidden-rm: rm -rf /var/lib/postgresql" {
+			return sandbox.Result{}, errors.New("forbidden target_read was not rejected with cause: " + fmt.Sprint(err))
 		}
 		return sandbox.Result{Stdout: read.Stdout}, nil
 	}

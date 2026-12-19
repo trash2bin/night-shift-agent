@@ -10,7 +10,12 @@ func TestClassifyAST(t *testing.T) {
 		want    Class
 	}{
 		{"read compound", "cat /etc/hosts && systemctl status nginx", Read},
+		{"read diagnostics", `uptime; echo "---"; whoami; id; date -u`, Read},
 		{"read pipeline", "cat /etc/hosts | head -n 5", Read},
+		{"read subshell pipeline", "(ss -ltnp || netstat -ltnp) | head -20", Read},
+		{"read if test", "if test -f /etc/nginx/nginx.conf; then cat /etc/nginx/nginx.conf; fi", Read},
+		{"read loop", "for x in a; do cat /etc/hosts; done", Read},
+		{"read test clause", "[[ -f /etc/hosts ]]", Read},
 		{"read substitution", "cat $(systemctl show nginx)", Read},
 		{"mutate substitution", "cat $(unknown-tool)", Mutate},
 		{"read or unknown", "cat /etc/hosts || systemctl list-dependencies nginx", Mutate},
@@ -18,10 +23,13 @@ func TestClassifyAST(t *testing.T) {
 		{"assignment only", "FOO=bar", Mutate},
 		{"syntax error", "cat 'unterminated", Forbidden},
 		{"empty", "   ", Mutate},
-		{"shell construct", "if true; then cat /etc/hosts; fi", Mutate},
+		{"nested unknown", "echo ok; if true; then awk '{print}' /etc/hosts; fi", Mutate},
+		{"nested forbidden", "(cat /etc/hosts && rm -rf /)", Forbidden},
+		{"shell state assignment", `for f in a b; do echo "$f"; done; x=1`, Mutate},
+		{"function declaration", "f() { cat /etc/hosts; }", Mutate},
+		{"arithmetic", "((x=1))", Mutate},
 		{"dynamic command", "$CMD", Forbidden},
 		{"background", "cat /etc/hosts &", Mutate},
-		{"loop", "for x in a; do cat /etc/hosts; done", Mutate},
 		{"select", "select x in a; do cat \"$x\"; done", Forbidden},
 	}
 	for _, tc := range cases {
@@ -111,6 +119,8 @@ func TestStdinRules(t *testing.T) {
 		{"grep $PATTERN /var/log/nginx/error.log", Read},
 		{"grep error $FILE", Forbidden},
 		{"journalctl -u nginx -n 100 | grep error", Read},
+		{"journalctl -u nginx -n 50 --no-pager", Read},
+		{"journalctl -f --no-pager", Forbidden},
 	}
 	for _, tc := range cases {
 		got := Classify(tc.command)
@@ -144,6 +154,7 @@ func TestDefaultRuleFixtures(t *testing.T) {
 		"read-lsb-release":                 "lsb_release -a",
 		"read-systemd-analyze":             "systemd-analyze verify nginx.service",
 		"read-journalctl":                  "journalctl -u nginx -n 100",
+		"read-journalctl-no-pager":         "journalctl -u nginx -n 50 --no-pager",
 		"read-systemctl-status":            "systemctl status nginx",
 		"read-systemctl-show":              "systemctl show nginx",
 		"read-systemctl-cat":               "systemctl cat nginx",
@@ -177,6 +188,15 @@ func TestDefaultRuleFixtures(t *testing.T) {
 		"read-hostnamectl-bare":            "hostnamectl",
 		"read-hostnamectl-status":          "hostnamectl status",
 		"read-hostnamectl-show":            "hostnamectl show",
+		"read-uptime":                      "uptime",
+		"read-whoami":                      "whoami",
+		"read-id":                          "id",
+		"read-echo":                        "echo hello",
+		"read-date":                        "date -u",
+		"read-test":                        "test -f /etc/nginx/nginx.conf",
+		"read-bracket":                     "[ -f /etc/nginx/nginx.conf ]",
+		"read-true":                        "true",
+		"read-false":                       "false",
 	}
 	ruleNames := make(map[string]bool, len(defaultEngine.rules))
 	for _, rule := range defaultEngine.rules {

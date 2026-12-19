@@ -314,3 +314,50 @@ func TestTerminalTaskRejectsTools(t *testing.T) {
 		t.Fatal("terminal task performed server work or journal")
 	}
 }
+
+func TestReadActionAcceptedAndParks(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.call(t, "start_plan", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.call(t, "add_actions", `{"actions":[{"kind":"command","command":{"argv":["ls","-la","/var/www"]}}]}`); err != nil {
+		t.Fatalf("read action rejected: %v", err)
+	}
+	_, err := h.call(t, "finish_plan", `{}`)
+	if _, ok := tools.ParkOf(err); !ok {
+		t.Fatalf("finish_plan with read action = %v, want park", err)
+	}
+	task, err := h.repo.Get("7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.State != domain.StateAwaitingApproval || task.Plan == nil || len(task.Plan.Actions) != 1 {
+		t.Fatalf("task after finish with read action = %+v", task)
+	}
+}
+
+func TestFinishPlanNestedForbiddenDoesNotPark(t *testing.T) {
+	h := newHarnessWith(t, harnessOptions{prepTask: func(task *domain.Task) {
+		task.Draft = &domain.Draft{Title: "nested", Actions: []domain.Action{{
+			Index: 1, Kind: domain.ActionKindCommand,
+			Command: &domain.CommandAction{Argv: []string{"sh", "-c", "ls -la /var/www && rm -rf /"}},
+			Repeat:  1,
+		}}}
+	}})
+	_, err := h.call(t, "finish_plan", `{}`)
+	if err == nil || !strings.Contains(err.Error(), "forbidden_action:") ||
+		!strings.Contains(err.Error(), "forbidden-rm: rm -rf /") {
+		t.Fatalf("finish nested forbidden error = %v", err)
+	}
+	if _, ok := tools.ParkOf(err); ok {
+		t.Fatalf("finish nested forbidden parked: %v", err)
+	}
+	task, err := h.repo.Get("7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.State != domain.StateInvestigating || task.Plan != nil || task.PlansCount != 0 ||
+		task.Draft == nil || len(task.Draft.Actions) != 1 {
+		t.Fatalf("task after nested forbidden finish = %+v", task)
+	}
+}

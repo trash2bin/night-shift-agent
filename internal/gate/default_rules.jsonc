@@ -233,6 +233,30 @@
         "--update-catalog"
       ]
     },
+    {
+      "name": "read-journalctl-no-pager",
+      "argv_prefix": [
+        "journalctl"
+      ],
+      "require_flags_any": [
+        "--no-pager"
+      ],
+      "deny_flags": [
+        "-f",
+        "--follow",
+        "--cursor-file",
+        "--vacuum-size",
+        "--vacuum-time",
+        "--vacuum-files",
+        "--rotate",
+        "--flush",
+        "--sync",
+        "--relinquish-var",
+        "--smart-relinquish-var",
+        "--setup-keys",
+        "--update-catalog"
+      ]
+    },
     // systemctl: только запросы состояния и списков, без help и мутаций.
     {
       "name": "read-systemctl-status",
@@ -830,6 +854,60 @@
       "argv_prefix": [
         "hostnamectl",
         "show"
+      ]
+    },
+    {
+      "name": "read-uptime",
+      "argv_prefix": [
+        "uptime"
+      ]
+    },
+    {
+      "name": "read-whoami",
+      "argv_prefix": [
+        "whoami"
+      ]
+    },
+    {
+      "name": "read-id",
+      "argv_prefix": [
+        "id"
+      ]
+    },
+    {
+      "name": "read-echo",
+      "argv_prefix": [
+        "echo"
+      ]
+    },
+    {
+      "name": "read-date",
+      "argv_prefix": [
+        "date"
+      ]
+    },
+    {
+      "name": "read-test",
+      "argv_prefix": [
+        "test"
+      ]
+    },
+    {
+      "name": "read-bracket",
+      "argv_prefix": [
+        "["
+      ]
+    },
+    {
+      "name": "read-true",
+      "argv_prefix": [
+        "true"
+      ]
+    },
+    {
+      "name": "read-false",
+      "argv_prefix": [
+        "false"
       ]
     }
   ],

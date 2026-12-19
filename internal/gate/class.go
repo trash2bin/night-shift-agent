@@ -22,10 +22,11 @@ func (c Class) rank() int {
 	return 1
 }
 
-// Итог классификации: класс и имя сработавшего правила.
+// Итог классификации: класс, имя сработавшего правила и причина для не-read атома.
 type Result struct {
 	Class Class
 	Rule  string
+	Cause string
 }
 
 // Классифицирует команду встроенным набором правил.
@@ -41,15 +42,22 @@ func (e *Engine) Classify(command string) Result {
 func (e *Engine) classifyCommand(command string, ctx callContext) Result {
 	file, err := parseFile(command)
 	if err != nil {
-		return Result{Class: Forbidden, Rule: "syntax"}
+		return Result{Class: Forbidden, Rule: "syntax", Cause: "syntax"}
 	}
 	w := walker{engine: e}
 	w.stmts(file.Stmts, ctx)
 	if !w.seen {
-		return Result{Class: Mutate, Rule: "empty"}
+		return Result{Class: Mutate, Rule: "empty", Cause: "empty"}
 	}
 	if w.result.Rule == "" {
 		return Result{Class: Read, Rule: "read"}
+	}
+	if w.result.Class == Read {
+		w.result.Cause = ""
+		return w.result
+	}
+	if w.result.Cause == "" {
+		w.result.Cause = normalizeCause(w.result.Rule)
 	}
 	return w.result
 }

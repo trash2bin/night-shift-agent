@@ -63,13 +63,23 @@ type RuleError struct {
 	Rule    string
 	Class   gate.Class
 	Subject string
+	Cause   string
 }
 
 func (e *RuleError) Error() string {
+	var b strings.Builder
+	b.WriteString("forbidden_action: ")
 	if e.Subject != "" {
-		return fmt.Sprintf("forbidden_action: %s denied by rule %s", e.Subject, e.Rule)
+		b.WriteString(e.Subject)
+		b.WriteByte(' ')
 	}
-	return fmt.Sprintf("forbidden_action: denied by rule %s", e.Rule)
+	b.WriteString("denied by rule ")
+	b.WriteString(e.Rule)
+	if e.Cause != "" {
+		b.WriteString(": ")
+		b.WriteString(e.Cause)
+	}
+	return b.String()
 }
 
 // Ошибка невыполненного предусловия: план не принимается.
@@ -286,7 +296,7 @@ func (p *Planner) checkCommandAction(action domain.Action) error {
 	line := target.CommandLine(action.Command.Argv)
 	res := p.classifier.Classify(line)
 	if res.Class == gate.Forbidden {
-		return &RuleError{Rule: res.Rule, Class: res.Class, Subject: "command " + line}
+		return &RuleError{Rule: res.Rule, Class: res.Class, Subject: "command " + line, Cause: res.Cause}
 	}
 	return nil
 }
@@ -294,7 +304,7 @@ func (p *Planner) checkCommandAction(action domain.Action) error {
 func (p *Planner) checkFileWriteAction(action domain.Action) error {
 	res := p.classifier.ClassifyFileWritePath(action.File.Path)
 	if res.Class != gate.Mutate {
-		return &RuleError{Rule: res.Rule, Class: res.Class, Subject: "file_write " + action.File.Path}
+		return &RuleError{Rule: res.Rule, Class: res.Class, Subject: "file_write " + action.File.Path, Cause: res.Cause}
 	}
 	return nil
 }

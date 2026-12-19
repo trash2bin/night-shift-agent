@@ -44,7 +44,11 @@ func (w *walker) stmt(stmt *syntax.Stmt, ctx callContext) {
 		return
 	}
 	if stmt.Background || stmt.Coprocess || stmt.Disown {
-		w.merge(Result{Class: Mutate, Rule: "background"})
+		cause := "background"
+		if stmt.Coprocess {
+			cause = "coproc"
+		}
+		w.merge(Result{Class: Mutate, Rule: "background", Cause: cause})
 	}
 	stdinFed := ctx.stdinFed
 	for _, redir := range stmt.Redirs {
@@ -76,19 +80,20 @@ func (w *walker) redirect(r *syntax.Redirect) {
 	}
 	paths := &w.engine.policy.Paths
 	target, static := wordValue(r.Word)
+	cause := redirectCause(r)
 	if static && paths.isNetworkDevice(target) {
-		w.merge(Result{Class: Forbidden, Rule: "forbidden-network-device"})
+		w.merge(Result{Class: Forbidden, Rule: "forbidden-network-device", Cause: cause})
 		return
 	}
 	if !writeRedirect(r) {
 		return
 	}
 	if !static {
-		w.merge(Result{Class: Mutate, Rule: "redirect-write"})
+		w.merge(Result{Class: Mutate, Rule: "redirect-write", Cause: cause})
 		return
 	}
 	if hasDotDot(target) {
-		w.merge(Result{Class: Forbidden, Rule: "forbidden-write-dynamic"})
+		w.merge(Result{Class: Forbidden, Rule: "forbidden-write-dynamic", Cause: cause})
 		return
 	}
 	if paths.isSafeDevice(target) {
@@ -98,18 +103,18 @@ func (w *walker) redirect(r *syntax.Redirect) {
 		return
 	}
 	if paths.isBlockDevice(target) {
-		w.merge(Result{Class: Forbidden, Rule: "forbidden-write-device"})
+		w.merge(Result{Class: Forbidden, Rule: "forbidden-write-device", Cause: cause})
 		return
 	}
 	if hasGlobMeta(target) {
-		w.merge(Result{Class: Forbidden, Rule: "forbidden-write-dynamic"})
+		w.merge(Result{Class: Forbidden, Rule: "forbidden-write-dynamic", Cause: cause})
 		return
 	}
 	if rule := paths.protectedWriteRule(target); rule != "" {
-		w.merge(Result{Class: Forbidden, Rule: rule})
+		w.merge(Result{Class: Forbidden, Rule: rule, Cause: cause})
 		return
 	}
-	w.merge(Result{Class: Mutate, Rule: "redirect-write"})
+	w.merge(Result{Class: Mutate, Rule: "redirect-write", Cause: cause})
 }
 
 func writeRedirect(r *syntax.Redirect) bool {
@@ -148,26 +153,20 @@ func (w *walker) command(cmd syntax.Command, ctx callContext) {
 			w.stmt(c.Y, ctx)
 		}
 	case *syntax.IfClause:
-		w.merge(Result{Class: Mutate, Rule: "shell-construct"})
 		w.ifClause(c, ctx)
 	case *syntax.WhileClause:
-		w.merge(Result{Class: Mutate, Rule: "shell-construct"})
 		w.stmts(c.Cond, ctx)
 		w.stmts(c.Do, ctx)
 	case *syntax.ForClause:
 		if c.Select {
-			w.merge(Result{Class: Forbidden, Rule: "forbidden-stdin"})
-		} else {
-			w.merge(Result{Class: Mutate, Rule: "shell-construct"})
+			w.merge(Result{Class: Forbidden, Rule: "forbidden-stdin", Cause: "select"})
 		}
 		w.substs(c.Loop, ctx)
 		w.stmts(c.Do, ctx)
 	case *syntax.RepeatClause:
-		w.merge(Result{Class: Mutate, Rule: "shell-construct"})
 		w.substs(c.Count, ctx)
 		w.stmts(c.Do, ctx)
 	case *syntax.CaseClause:
-		w.merge(Result{Class: Mutate, Rule: "shell-construct"})
 		w.substs(c.Word, ctx)
 		for _, item := range c.Items {
 			for _, pattern := range item.Patterns {
@@ -176,13 +175,10 @@ func (w *walker) command(cmd syntax.Command, ctx callContext) {
 			w.stmts(item.Stmts, ctx)
 		}
 	case *syntax.Subshell:
-		w.merge(Result{Class: Mutate, Rule: "shell-construct"})
 		w.stmts(c.Stmts, ctx)
 	case *syntax.Block:
-		w.merge(Result{Class: Mutate, Rule: "shell-construct"})
 		w.stmts(c.Stmts, ctx)
 	case *syntax.TryClause:
-		w.merge(Result{Class: Mutate, Rule: "shell-construct"})
 		if c.Try != nil {
 			w.stmts(c.Try.Stmts, ctx)
 		}
@@ -190,21 +186,40 @@ func (w *walker) command(cmd syntax.Command, ctx callContext) {
 			w.stmts(c.Always.Stmts, ctx)
 		}
 	case *syntax.FuncDecl:
-		w.merge(Result{Class: Mutate, Rule: "shell-construct"})
+		name := ""
+		if c.Name != nil {
+			name = c.Name.Value
+		}
+		w.merge(Result{Class: Mutate, Rule: "shell-construct", Cause: normalizeCause("function " + name)})
 		w.stmt(c.Body, ctx)
 	case *syntax.TimeClause:
 		if c.Stmt == nil {
-			w.merge(Result{Class: Mutate, Rule: "shell-construct"})
+			w.merge(Result{Class: Mutate, Rule: "shell-construct", Cause: "time"})
 			return
 		}
 		w.stmt(c.Stmt, ctx)
 	case *syntax.CoprocClause:
-		w.merge(Result{Class: Mutate, Rule: "shell-construct"})
+		w.merge(Result{Class: Mutate, Rule: "shell-construct", Cause: "coproc"})
 		w.substs(c.Name, ctx)
 		w.stmt(c.Stmt, ctx)
-	case *syntax.ArithmCmd, *syntax.TestClause, *syntax.DeclClause,
-		*syntax.LetClause, *syntax.TestDecl:
-		w.merge(Result{Class: Mutate, Rule: "shell-construct"})
+	case *syntax.TestClause:
+		w.merge(Result{Class: Read, Rule: "test"})
+		w.substs(cmd, ctx)
+	case *syntax.ArithmCmd:
+		w.merge(Result{Class: Mutate, Rule: "shell-construct", Cause: "arithmetic"})
+		w.substs(cmd, ctx)
+	case *syntax.DeclClause:
+		variant := "declaration"
+		if c.Variant != nil && c.Variant.Value != "" {
+			variant = "declaration " + c.Variant.Value
+		}
+		w.merge(Result{Class: Mutate, Rule: "shell-construct", Cause: variant})
+		w.substs(cmd, ctx)
+	case *syntax.LetClause:
+		w.merge(Result{Class: Mutate, Rule: "shell-construct", Cause: "let"})
+		w.substs(cmd, ctx)
+	case *syntax.TestDecl:
+		w.merge(Result{Class: Mutate, Rule: "shell-construct", Cause: "test-declaration"})
 		w.substs(cmd, ctx)
 	}
 }
@@ -242,7 +257,7 @@ func (w *walker) classifyCall(call *syntax.CallExpr, ctx callContext) {
 			w.merge(res)
 			return
 		}
-		w.merge(Result{Class: Mutate, Rule: "assignment"})
+		w.merge(Result{Class: Mutate, Rule: "assignment", Cause: assignsCause(call.Assigns)})
 		return
 	}
 	if res, changed := w.engine.classifyAssigns(call.Assigns, ctx); changed {

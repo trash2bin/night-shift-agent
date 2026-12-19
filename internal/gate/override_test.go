@@ -48,8 +48,8 @@ func TestLoadOverrideAddsRules(t *testing.T) {
 		command string
 		want    Result
 	}{
-		{"systemctl list-dependencies nginx", Result{Read, "systemctl-list-dependencies"}},
-		{"systemctl reload nginx", Result{Forbidden, "systemctl-reload-forbid"}},
+		{"systemctl list-dependencies nginx", Result{Class: Read, Rule: "systemctl-list-dependencies"}},
+		{"systemctl reload nginx", Result{Class: Forbidden, Rule: "systemctl-reload-forbid", Cause: "systemctl reload nginx"}},
 	}
 	for _, tc := range cases {
 		if got := engine.Classify(tc.command); got != tc.want {
@@ -144,10 +144,10 @@ func TestLoadOverrideMutateAndForbidRules(t *testing.T) {
 	if len(warnings) != 0 {
 		t.Fatalf("warnings = %v, want none", warnings)
 	}
-	if got := engine.Classify("cat /etc/hosts"); got != (Result{Mutate, "mutate-cat"}) {
+	if got := engine.Classify("cat /etc/hosts"); got != (Result{Class: Mutate, Rule: "mutate-cat", Cause: "cat /etc/hosts"}) {
 		t.Fatalf("mutate cat = %+v", got)
 	}
-	if got := engine.Classify("sudo cat /etc/hosts"); got != (Result{Forbidden, "forbid-sudo-cat"}) {
+	if got := engine.Classify("sudo cat /etc/hosts"); got != (Result{Class: Forbidden, Rule: "forbid-sudo-cat", Cause: "sudo cat /etc/hosts"}) {
 		t.Fatalf("forbid sudo cat = %+v", got)
 	}
 	if got := engine.Classify("cat /etc/hosts > /tmp/x"); got.Class != Mutate {

@@ -68,13 +68,16 @@ func TestBashRefusesMutateAndForbiddenWithoutJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = provider.Execute(context.Background(), "bash", json.RawMessage(`{"command":"systemctl restart nginx"}`))
-	if err == nil || !strings.Contains(err.Error(), "requires a plan") {
+	_, err = provider.Execute(context.Background(), "bash", json.RawMessage(`{"command":"echo ok; unknown-tool --flag"}`))
+	if err == nil || err.Error() != "command requires a plan: unknown-command: unknown-tool --flag" {
 		t.Fatalf("mutate refusal = %v", err)
 	}
-	_, err = provider.Execute(context.Background(), "bash", json.RawMessage(`{"command":"rm -rf /var/lib/postgresql"}`))
-	if err == nil || !containsAll(err.Error(), "forbidden") {
+	_, err = provider.Execute(context.Background(), "bash", json.RawMessage(`{"command":"ls -la /etc && rm -rf /var/lib/postgresql"}`))
+	if err == nil || err.Error() != "command is forbidden by rule forbidden-rm: rm -rf /var/lib/postgresql" {
 		t.Fatalf("forbidden refusal = %v", err)
+	}
+	if !containsAll(h.logBuf.String(), "unknown-command", "unknown-tool --flag", "forbidden-rm", "rm -rf /var/lib/postgresql") {
+		t.Fatalf("slog has no refusal rule/cause: %s", h.logBuf.String())
 	}
 	if events := h.journalEvents(t); len(events) != 0 {
 		t.Fatalf("journal after refusals = %+v, want empty", events)
@@ -88,7 +91,8 @@ func TestBashRefusesMutateAndForbiddenWithoutJournal(t *testing.T) {
 	}
 	found := false
 	for _, note := range notes {
-		if note.Source == "code" && strings.Contains(note.Text, "forbidden") && strings.Contains(note.Text, "postgresql") {
+		if note.Source == "code" && strings.Contains(note.Text, "forbidden-rm: rm -rf /var/lib/postgresql") &&
+			strings.Contains(note.Text, "postgresql") {
 			found = true
 		}
 	}

@@ -3,7 +3,6 @@ package verify
 
 import (
 	"context"
-	"errors"
 
 	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
 	"github.com/trash2bin/night-shift-agent/internal/gate"
@@ -37,11 +36,13 @@ func (t *Toolbox) bash(ctx context.Context, _ string, in BashInput) (BashOutput,
 	switch result.Class {
 	case gate.Read:
 	case gate.Forbidden:
-		t.noteCode("gate refused command (rule " + result.Rule + "): " + shared.TruncateRunes(in.Command, 200))
-		return BashOutput{}, errors.New("command is forbidden by rule " + result.Rule)
+		t.logger.Warn("gate refused command", "task", string(t.taskID), "rule", result.Rule, "cause", result.Cause)
+		t.noteCode(shared.GateRefusalNote("command", result, in.Command))
+		return BashOutput{}, shared.GateRefusal(result)
 	default:
-		t.noteCode("gate required a plan for command: " + shared.TruncateRunes(in.Command, 200))
-		return BashOutput{}, errors.New("command requires a plan")
+		t.logger.Warn("gate required a plan", "task", string(t.taskID), "rule", result.Rule, "cause", result.Cause)
+		t.noteCode(shared.GateRefusalNote("command", result, in.Command))
+		return BashOutput{}, shared.GateRefusal(result)
 	}
 	res, err := t.readCommand(ctx, in.Command, timeout)
 	if err != nil {

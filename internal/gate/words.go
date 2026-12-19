@@ -12,6 +12,7 @@ import (
 
 type arg struct {
 	value        string
+	raw          string
 	static       bool
 	substitution bool
 }
@@ -22,6 +23,7 @@ func argsFromWords(words []*syntax.Word) []arg {
 		value, ok := wordValue(word)
 		args[i] = arg{value: value, static: ok}
 		if !ok {
+			args[i].raw = wordSource(word)
 			args[i].substitution = onlyCommandSubstitution(word)
 		}
 	}
@@ -66,7 +68,7 @@ func checkSubstPart(part syntax.WordPart) (ok, found bool) {
 func staticArgs(values ...string) []arg {
 	args := make([]arg, len(values))
 	for i, value := range values {
-		args[i] = arg{value: value, static: true}
+		args[i] = arg{value: value, raw: value, static: true}
 	}
 	return args
 }

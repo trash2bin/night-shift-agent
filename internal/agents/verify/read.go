@@ -3,7 +3,6 @@ package verify
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
@@ -31,13 +30,13 @@ func (t *Toolbox) targetRead(ctx context.Context, command string) (sandbox.ReadR
 	switch result.Class {
 	case gate.Read:
 	case gate.Forbidden:
-		t.logger.Warn("target_read rejected by gate", "task", string(t.taskID), "rule", result.Rule)
-		t.noteCode("gate refused target_read (rule " + result.Rule + "): " + shared.TruncateRunes(command, 200))
-		return sandbox.ReadResult{}, errors.New("command is forbidden by rule " + result.Rule)
+		t.logger.Warn("target_read rejected by gate", "task", string(t.taskID), "rule", result.Rule, "cause", result.Cause)
+		t.noteCode(shared.GateRefusalNote("target_read", result, command))
+		return sandbox.ReadResult{}, shared.GateRefusal(result)
 	default:
-		t.logger.Warn("target_read rejected by gate", "task", string(t.taskID), "reason", "plan required")
-		t.noteCode("gate required a plan for target_read: " + shared.TruncateRunes(command, 200))
-		return sandbox.ReadResult{}, errors.New("command requires a plan")
+		t.logger.Warn("target_read rejected by gate", "task", string(t.taskID), "rule", result.Rule, "cause", result.Cause)
+		t.noteCode(shared.GateRefusalNote("target_read", result, command))
+		return sandbox.ReadResult{}, shared.GateRefusal(result)
 	}
 	t.logger.Info("target_read", "task", string(t.taskID), "command", shared.TruncateRunes(command, shared.ArgsSummaryMaxRunes))
 	res, err := t.readCommand(ctx, command, t.limits.CommandTimeout)

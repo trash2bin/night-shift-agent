@@ -143,7 +143,7 @@ func (e *Engine) matchForbidden(args []arg) (Result, bool) {
 		if !matchesConditions(rule, args[consumed:]) {
 			continue
 		}
-		return Result{Class: Forbidden, Rule: rule.Name}, true
+		return Result{Class: Forbidden, Rule: rule.Name, Cause: causeForArgs(args)}, true
 	}
 	return Result{}, false
 }

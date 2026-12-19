@@ -2,8 +2,10 @@
 package gate
 
 import (
+	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -102,6 +104,24 @@ func checkClassifyInvariantsErr(command string) error {
 	}
 	if res.Rule == "" {
 		return &invariantError{"empty rule"}
+	}
+	if res.Class == Read {
+		if res.Cause != "" {
+			return &invariantError{"read result has cause: " + res.Cause}
+		}
+	} else {
+		if res.Cause == "" {
+			return &invariantError{"empty cause"}
+		}
+		if utf8.RuneCountInString(res.Cause) > causeMaxRunes {
+			return &invariantError{"cause too long"}
+		}
+		if strings.ContainsAny(res.Cause, "\r\n\t") {
+			return &invariantError{"cause is not one line"}
+		}
+		if !utf8.ValidString(res.Cause) {
+			return &invariantError{"cause is not valid UTF-8"}
+		}
 	}
 	if again := Classify(command); again != res {
 		return &invariantError{"non-deterministic result"}

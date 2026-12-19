@@ -52,12 +52,12 @@ func TestReloaderHotReload(t *testing.T) {
 	}
 
 	writeFileAt(t, rulesPath, `{"read":[{"name":"calibration-read","argv_prefix":["systemctl","list-dependencies"]}]}`, 3*time.Second)
-	if got := reloader.Classify("systemctl list-dependencies nginx"); got != (Result{Read, "calibration-read"}) {
+	if got := reloader.Classify("systemctl list-dependencies nginx"); got != (Result{Class: Read, Rule: "calibration-read"}) {
 		t.Fatalf("updated rules result = %+v", got)
 	}
 
 	writeFileAt(t, policyPath, `{`, 4*time.Second)
-	if got := reloader.Classify("systemctl list-dependencies nginx"); got != (Result{Read, "calibration-read"}) {
+	if got := reloader.Classify("systemctl list-dependencies nginx"); got != (Result{Class: Read, Rule: "calibration-read"}) {
 		t.Fatalf("invalid policy replaced engine: %+v", got)
 	}
 	if reloader.LastError() == nil || !strings.Contains(reloader.LastError().Error(), "gate policy") {

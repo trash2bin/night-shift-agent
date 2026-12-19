@@ -102,18 +102,28 @@ func ClassifyFileWritePath(raw string) Result {
 
 // ClassifyFileWritePath проверяет путь действия file_write политикой движка.
 func (e *Engine) ClassifyFileWritePath(raw string) Result {
+	cause := normalizeCause(raw)
+	withCause := func(res Result) Result {
+		if res.Cause == "" {
+			res.Cause = cause
+		}
+		if res.Cause == "" {
+			res.Cause = res.Rule
+		}
+		return res
+	}
 	if raw == "" || strings.ContainsRune(raw, 0) || !strings.HasPrefix(raw, "/") ||
 		hasDotDot(raw) || hasGlobMeta(raw) {
-		return Result{Class: Forbidden, Rule: "invalid-write-path"}
+		return withCause(Result{Class: Forbidden, Rule: "invalid-write-path"})
 	}
 	if e.policy.Paths.isNetworkDevice(raw) {
-		return Result{Class: Forbidden, Rule: "forbidden-network-device"}
+		return withCause(Result{Class: Forbidden, Rule: "forbidden-network-device"})
 	}
 	if e.policy.Paths.isBlockDevice(raw) || e.policy.Paths.isSafeDevice(raw) {
-		return Result{Class: Forbidden, Rule: "forbidden-write-device"}
+		return withCause(Result{Class: Forbidden, Rule: "forbidden-write-device"})
 	}
 	if rule := e.policy.Paths.protectedWriteRule(raw); rule != "" {
-		return Result{Class: Forbidden, Rule: rule}
+		return withCause(Result{Class: Forbidden, Rule: rule})
 	}
-	return Result{Class: Mutate, Rule: "file-write"}
+	return withCause(Result{Class: Mutate, Rule: "file-write"})
 }

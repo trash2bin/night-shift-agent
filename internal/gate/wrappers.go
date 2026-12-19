@@ -43,15 +43,16 @@ func (e *Engine) classifyAssigns(assigns []*syntax.Assign, _ callContext) (Resul
 		if assign != nil && assign.Name != nil {
 			name = assign.Name.Value
 		}
+		cause := causeForAssign(assign)
 		if e.isUnsafeEnvVar(name) {
-			return Result{Class: Forbidden, Rule: "forbidden-env-assignment"}, true
+			return Result{Class: Forbidden, Rule: "forbidden-env-assignment", Cause: cause}, true
 		}
 		if name == "" || !e.isSafeEnvVar(name) {
 			changed = true
 		}
 	}
 	if changed {
-		return Result{Class: Mutate, Rule: "assignment"}, true
+		return Result{Class: Mutate, Rule: "assignment", Cause: assignsCause(assigns)}, true
 	}
 	return Result{}, false
 }
@@ -66,6 +67,9 @@ func mergeResult(a, b Result) Result {
 	if b.Class.rank() > a.Class.rank() {
 		return b
 	}
+	if a.Cause == "" && a.Class == b.Class {
+		a.Cause = b.Cause
+	}
 	return a
 }
 
@@ -76,12 +80,13 @@ func pathPenalty(res Result, penalize bool) Result {
 	return res
 }
 
-func (e *Engine) classifyArgs(args []arg, ctx callContext) Result {
+func (e *Engine) classifyArgs(args []arg, ctx callContext) (res Result) {
+	defer func() { res = finalizeResult(res, args) }()
 	if ctx.depth > e.policy.Wrappers.MaxDepth {
 		return Result{Class: Forbidden, Rule: "wrapper-depth"}
 	}
 	if len(args) == 0 {
-		return Result{Class: Mutate, Rule: "assignment"}
+		return Result{Class: Mutate, Rule: "assignment", Cause: "assignment"}
 	}
 	if !args[0].static || args[0].value == "" {
 		return Result{Class: Forbidden, Rule: "unprovable-dynamic-command"}
@@ -106,7 +111,7 @@ func (e *Engine) classifyArgs(args []arg, ctx callContext) Result {
 	if res, ok := e.checkPermanent(base, args); ok {
 		return res
 	}
-	res := e.matchArgs(args)
+	res = e.matchArgs(args)
 	if res.Class == Read {
 		if reader, ok := e.stdinReader(base); ok {
 			rule, _ := e.ruleByName(res.Rule)
@@ -275,12 +280,12 @@ func assignmentToken(token string) (string, bool) {
 	return name, true
 }
 
-func (e *Engine) assignmentEffect(name string) (Result, bool) {
+func (e *Engine) assignmentEffect(name, token string) (Result, bool) {
 	if e.isUnsafeEnvVar(name) {
-		return Result{Class: Forbidden, Rule: "forbidden-env-assignment"}, true
+		return Result{Class: Forbidden, Rule: "forbidden-env-assignment", Cause: token}, true
 	}
 	if !e.isSafeEnvVar(name) {
-		return Result{Class: Mutate, Rule: "assignment"}, true
+		return Result{Class: Mutate, Rule: "assignment", Cause: token}, true
 	}
 	return Result{}, false
 }
@@ -312,7 +317,7 @@ func (e *Engine) classifySudo(rest []arg, ctx callContext) Result {
 		if !ok {
 			break
 		}
-		if effect, changed := e.assignmentEffect(name); changed {
+		if effect, changed := e.assignmentEffect(name, a.value); changed {
 			if effect.Class == Forbidden {
 				return effect
 			}
@@ -355,7 +360,7 @@ func (e *Engine) classifyEnv(rest []arg, ctx callContext) Result {
 		if !ok {
 			break
 		}
-		if effect, changed := e.assignmentEffect(name); changed {
+		if effect, changed := e.assignmentEffect(name, a.value); changed {
 			if effect.Class == Forbidden {
 				return effect
 			}

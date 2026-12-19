@@ -63,12 +63,16 @@ func TestVerifyBashExecutesOnlyReadsAndLogsAsVerify(t *testing.T) {
 		events[0].ExitCode == nil || *events[0].ExitCode != 3 {
 		t.Fatalf("journal = %+v", events)
 	}
-	if _, err := h.call(t, "bash", `{"command":"systemctl restart nginx"}`); err == nil ||
-		!strings.Contains(err.Error(), "command requires a plan") {
+	if _, err := h.call(t, "bash", `{"command":"cat /etc/hosts; x=1"}`); err == nil ||
+		err.Error() != "command requires a plan: assignment: x=1" {
 		t.Fatalf("mutate error = %v", err)
 	}
-	if _, err := h.call(t, "bash", `{"command":"rm -rf /"}`); err == nil ||
-		!strings.Contains(err.Error(), "command is forbidden by rule") {
+	if _, err := h.call(t, "bash", `{"command":"echo ok; unknown-tool"}`); err == nil ||
+		err.Error() != "command requires a plan: unknown-command: unknown-tool" {
+		t.Fatalf("nested mutate error = %v", err)
+	}
+	if _, err := h.call(t, "bash", `{"command":"ls -la /etc && rm -rf /"}`); err == nil ||
+		err.Error() != "command is forbidden by rule forbidden-rm: rm -rf /" {
 		t.Fatalf("forbidden error = %v", err)
 	}
 	if events := h.journalEvents(t); len(events) != 1 {
@@ -103,12 +107,12 @@ func TestVerifyTargetReadAllowsReadAndRefusesMutation(t *testing.T) {
 
 	h2 := newVerifyHarness(t, domain.Task{})
 	h2.sandbox.run = func(ctx context.Context, req sandbox.Request) (sandbox.Result, error) {
-		_, err := req.TargetRead(ctx, "systemctl restart nginx")
-		if err == nil || !strings.Contains(err.Error(), "command requires a plan") {
+		_, err := req.TargetRead(ctx, "cat /etc/hosts; x=1")
+		if err == nil || err.Error() != "command requires a plan: assignment: x=1" {
 			t.Fatalf("mutating target_read error = %v", err)
 		}
-		_, err = req.TargetRead(ctx, "rm -rf /")
-		if err == nil || !strings.Contains(err.Error(), "command is forbidden by rule") {
+		_, err = req.TargetRead(ctx, "ls -la /etc && rm -rf /")
+		if err == nil || err.Error() != "command is forbidden by rule forbidden-rm: rm -rf /" {
 			t.Fatalf("forbidden target_read error = %v", err)
 		}
 		return sandbox.Result{}, nil

@@ -934,3 +934,64 @@ func TestFinishWrappedCommandRiskAndPreconditions(t *testing.T) {
 		t.Fatalf("wrapped command preconditions = %+v", preview.Preconditions)
 	}
 }
+
+func TestRuleErrorNestedCauseAndReadAction(t *testing.T) {
+	tp := newTestPlanner(t, nil, defaultLimits())
+	p := tp.planner
+
+	draft := p.StartDraft("nested forbidden")
+	before, _ := json.Marshal(draft)
+	_, err := p.AddActions(&draft, []byte(`{"actions":[
+		{"kind":"command","command":{"argv":["sh","-c","ls -la /var/www && rm -rf /"]}}
+	]}`))
+	if err == nil {
+		t.Fatal("nested forbidden command accepted")
+	}
+	ruleErr, ok := err.(*RuleError)
+	if !ok {
+		t.Fatalf("err = %T %v, want *RuleError", err, err)
+	}
+	if ruleErr.Rule != "forbidden-rm" || ruleErr.Cause != "rm -rf /" {
+		t.Fatalf("rule error = %+v", ruleErr)
+	}
+	if !strings.Contains(err.Error(), "forbidden_action:") ||
+		!strings.Contains(err.Error(), "denied by rule forbidden-rm: rm -rf /") {
+		t.Fatalf("error text = %q", err.Error())
+	}
+	after, _ := json.Marshal(draft)
+	if string(after) != string(before) {
+		t.Fatalf("draft changed after refusal: %s", after)
+	}
+
+	forbiddenDraft := domain.Draft{Title: "x", Actions: []domain.Action{{
+		Index: 1, Kind: domain.ActionKindCommand,
+		Command: &domain.CommandAction{Argv: []string{"sh", "-c", "ls -la /var/www && rm -rf /"}},
+		Repeat:  1,
+	}}}
+	beforeDraft, _ := json.Marshal(forbiddenDraft)
+	if _, err := p.Finish(context.Background(), &forbiddenDraft, "7", 1, []byte(`{}`)); err == nil {
+		t.Fatal("finish accepted nested forbidden action")
+	} else if ruleErr, ok := err.(*RuleError); !ok || ruleErr.Rule != "forbidden-rm" ||
+		ruleErr.Cause != "rm -rf /" ||
+		!strings.Contains(err.Error(), "forbidden_action:") {
+		t.Fatalf("finish refusal = %T %v", err, err)
+	}
+	afterDraft, _ := json.Marshal(forbiddenDraft)
+	if string(afterDraft) != string(beforeDraft) {
+		t.Fatalf("draft changed after finish refusal: %s", afterDraft)
+	}
+
+	readDraft := p.StartDraft("read diagnostics")
+	if _, err := p.AddActions(&readDraft, []byte(`{"actions":[
+		{"kind":"command","command":{"argv":["ls","-la","/var/www"]}}
+	]}`)); err != nil {
+		t.Fatalf("read action rejected: %v", err)
+	}
+	plan, err := p.Finish(context.Background(), &readDraft, "7", 2, []byte(`{}`))
+	if err != nil {
+		t.Fatalf("finish with read action: %v", err)
+	}
+	if len(plan.Actions) != 1 || plan.Actions[0].Kind != domain.ActionKindCommand {
+		t.Fatalf("plan = %+v", plan)
+	}
+}
