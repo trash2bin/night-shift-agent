@@ -54,6 +54,12 @@ func TestUnprovableFixtures(t *testing.T) {
 		{"env python3 -c 'print(1)'", "unprovable-interpreter"},
 		{"python3 /tmp/x", "unprovable-interpreter"},
 		{"perl /tmp/x", "unprovable-interpreter"},
+		{"awk 'BEGIN{system(\"id\")}'", "unprovable-interpreter"},
+		{"gawk -i inplace '{print}' /tmp/x", "unprovable-interpreter"},
+		{"mawk '{print}' /tmp/x", "unprovable-interpreter"},
+		{"nawk '{print}' /tmp/x", "unprovable-interpreter"},
+		{"/lib64/ld-linux-x86-64.so.2 /tmp/payload", "unprovable-loader"},
+		{"/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 /tmp/payload", "unprovable-loader"},
 		{"bash", "unprovable-shell-script"},
 		{"bash < x.sh", "unprovable-shell-script"},
 		{"bash <<'EOF'\ncat /etc/hosts\nEOF", "unprovable-shell-script"},
@@ -95,6 +101,8 @@ func TestScriptCommandDetection(t *testing.T) {
 		{"bash", "-c", "echo hi"},
 		{"/bin/sh", "-c", "echo hi"},
 		{"python3", "-c", "print(1)"},
+		{"awk", "BEGIN{print 1}"},
+		{"/lib64/ld-linux-x86-64.so.2", "/tmp/payload"},
 		{"env", "LANG=C", "sh", "-c", "echo hi"},
 	} {
 		effective, ok := ClassifyEffectiveArgv(argv)

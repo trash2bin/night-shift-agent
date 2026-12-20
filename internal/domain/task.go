@@ -33,7 +33,7 @@ type Task struct {
 	Usage          *Usage        `json:"usage,omitempty"`           // накопленный расход модели
 
 	Executions   []ExecutionFact `json:"executions,omitempty"`    // факты исполнения действий для проверки
-	WrittenPaths []string        `json:"written_paths,omitempty"` // пути файлов, записанных file_write этой задачи
+	WrittenPaths []string        `json:"written_paths,omitempty"` // пути, записанные file_write и пишущими command этой задачи
 	AwaitText    string          `json:"await_text,omitempty"`    // текст вопроса для сообщения awaiting_reply
 	PendingNote  string          `json:"pending_note,omitempty"`  // заметка оператора из reply в awaiting_approval
 	Replies      int             `json:"replies,omitempty"`       // число ответов человека, возобновивших сессию

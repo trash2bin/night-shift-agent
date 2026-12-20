@@ -47,7 +47,7 @@ func newTestPlanner(t *testing.T, entries []target.ScriptedEntry, limits Limits)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stub := target.NewScripted(entries)
+	stub := target.NewScripted(target.WithResolvedAliases(entries)).SetFallback(target.DefaultResolutionFallback())
 	backups := filepath.Join(dir, "backups")
 	p, err := New(Options{
 		Limits:      limits,
@@ -223,7 +223,7 @@ func TestFinishCommandPreviewRiskAndHash(t *testing.T) {
 	]}`)); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{"summary":"restart nginx with 2 actions"}`))
+	plan, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{"summary":"restart nginx with 2 actions"}`), nil)
 	if err != nil {
 		t.Fatalf("finish: %v", err)
 	}
@@ -243,15 +243,20 @@ func TestFinishCommandPreviewRiskAndHash(t *testing.T) {
 	if strings.Join(a1.Preview.RiskTags, ",") != "service_restart" {
 		t.Fatalf("risk tags = %v", a1.Preview.RiskTags)
 	}
-	if len(a1.Preview.Preconditions) != 1 || a1.Preview.Preconditions[0].Kind != "unit" ||
-		a1.Preview.Preconditions[0].Target != "nginx" || !a1.Preview.Preconditions[0].OK {
+	if len(a1.Preview.Preconditions) != 5 || a1.Preview.Preconditions[4].Kind != "unit" ||
+		a1.Preview.Preconditions[4].Target != "nginx" || !a1.Preview.Preconditions[4].OK {
 		t.Fatalf("preconditions = %+v", a1.Preview.Preconditions)
+	}
+	if a1.Preview.Preconditions[0].Kind != "binary_path" ||
+		a1.Preview.Preconditions[0].Target != "/usr/bin/systemctl" {
+		t.Fatalf("binary preconditions = %+v", a1.Preview.Preconditions)
 	}
 	a2 := plan.Actions[1]
 	if strings.Join(a2.Preview.RiskTags, ",") != "package_install" {
 		t.Fatalf("a2 risk tags = %v", a2.Preview.RiskTags)
 	}
-	if a2.Preview.Preconditions == nil || len(a2.Preview.Preconditions) != 0 {
+	if len(a2.Preview.Preconditions) != 4 || a2.Preview.Preconditions[0].Kind != "binary_path" ||
+		a2.Preview.Preconditions[0].Target != "/usr/bin/apt-get" {
 		t.Fatalf("a2 preconditions = %#v", a2.Preview.Preconditions)
 	}
 	if plan.PlanHash != domain.HashActions(plan.Actions) {
@@ -259,7 +264,7 @@ func TestFinishCommandPreviewRiskAndHash(t *testing.T) {
 	}
 
 	// Стабильность хэша и независимость от summary.
-	plan2, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{"summary":"another summary"}`))
+	plan2, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{"summary":"another summary"}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +279,7 @@ func TestFinishCommandPreviewRiskAndHash(t *testing.T) {
 	changed := draft
 	changed.Actions = append([]domain.Action(nil), draft.Actions...)
 	changed.Actions[0].Reason = "other reason"
-	plan3, err := p.Finish(context.Background(), &changed, "7", 1, []byte(`{}`))
+	plan3, err := p.Finish(context.Background(), &changed, "7", 1, []byte(`{}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +289,7 @@ func TestFinishCommandPreviewRiskAndHash(t *testing.T) {
 	changed = draft
 	changed.Actions = append([]domain.Action(nil), draft.Actions...)
 	changed.Actions[0].Repeat = 3
-	plan4, err := p.Finish(context.Background(), &changed, "7", 1, []byte(`{}`))
+	plan4, err := p.Finish(context.Background(), &changed, "7", 1, []byte(`{}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +299,7 @@ func TestFinishCommandPreviewRiskAndHash(t *testing.T) {
 	changed = draft
 	changed.Actions = append([]domain.Action(nil), draft.Actions...)
 	changed.Actions[1].Command = &domain.CommandAction{Argv: []string{"apt-get", "install", "-y", "curl"}}
-	plan5, err := p.Finish(context.Background(), &changed, "7", 1, []byte(`{}`))
+	plan5, err := p.Finish(context.Background(), &changed, "7", 1, []byte(`{}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +308,7 @@ func TestFinishCommandPreviewRiskAndHash(t *testing.T) {
 	}
 
 	// Расхождение цифр модели в сводке.
-	claims, err := p.Finish(context.Background(), &draft, "7", 2, []byte(`{"summary":"fix with 5 actions"}`))
+	claims, err := p.Finish(context.Background(), &draft, "7", 2, []byte(`{"summary":"fix with 5 actions"}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +331,7 @@ func TestFinishReverseCommandRollbackAndLowRisk(t *testing.T) {
 	]}`)); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{}`))
+	plan, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +350,7 @@ func TestFinishReverseCommandRollbackAndLowRisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	summary := `{"summary":"` + strings.Repeat("x", 600) + `"}`
-	plan2, err := low.planner.Finish(context.Background(), &draft2, "8", 1, []byte(summary))
+	plan2, err := low.planner.Finish(context.Background(), &draft2, "8", 1, []byte(summary), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +373,7 @@ func TestFinishRejectsForbiddenAndBadArgs(t *testing.T) {
 		Index: 1, Kind: domain.ActionKindCommand,
 		Command: &domain.CommandAction{Argv: []string{"rm", "-rf", "/"}}, Repeat: 1,
 	}}}
-	if _, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{}`)); err == nil {
+	if _, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{}`), nil); err == nil {
 		t.Fatal("expected forbidden command refusal")
 	} else if _, ok := err.(*RuleError); !ok {
 		t.Fatalf("err = %T %v, want *RuleError", err, err)
@@ -378,23 +383,23 @@ func TestFinishRejectsForbiddenAndBadArgs(t *testing.T) {
 		Index: 1, Kind: domain.ActionKindFileWrite,
 		File: &domain.FileAction{Path: "/etc/sudoers", Content: "x"}, Repeat: 1,
 	}}}
-	if _, err := p.Finish(context.Background(), &fileDraft, "7", 1, []byte(`{}`)); err == nil {
+	if _, err := p.Finish(context.Background(), &fileDraft, "7", 1, []byte(`{}`), nil); err == nil {
 		t.Fatal("expected forbidden file_write refusal")
 	}
 
 	valid := p.StartDraft("x")
 	valid.Actions = []domain.Action{{Index: 1, Kind: domain.ActionKindCommand,
 		Command: &domain.CommandAction{Argv: []string{"ls"}}, Repeat: 1}}
-	_, err := p.Finish(context.Background(), &valid, "7", 1, []byte(`{"risk":"low"}`))
+	_, err := p.Finish(context.Background(), &valid, "7", 1, []byte(`{"risk":"low"}`), nil)
 	if err == nil || !strings.Contains(err.Error(), "schema_error") {
 		t.Fatalf("risk arg err = %v", err)
 	}
-	_, err = p.Finish(context.Background(), nil, "7", 1, []byte(`{}`))
+	_, err = p.Finish(context.Background(), nil, "7", 1, []byte(`{}`), nil)
 	if err == nil || !strings.Contains(err.Error(), "no_open_draft") {
 		t.Fatalf("nil draft err = %v", err)
 	}
 	empty := p.StartDraft("x")
-	_, err = p.Finish(context.Background(), &empty, "7", 1, []byte(`{}`))
+	_, err = p.Finish(context.Background(), &empty, "7", 1, []byte(`{}`), nil)
 	if err == nil || !strings.Contains(err.Error(), "draft_empty") {
 		t.Fatalf("empty draft err = %v", err)
 	}
@@ -411,7 +416,7 @@ func TestFinishPreconditionFailed(t *testing.T) {
 	]}`)); err != nil {
 		t.Fatal(err)
 	}
-	_, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{}`))
+	_, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{}`), nil)
 	var preErr *PreconditionError
 	if !errors.As(err, &preErr) {
 		t.Fatalf("err = %v, want *PreconditionError", err)
@@ -423,9 +428,15 @@ func TestFinishPreconditionFailed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 1 || events[0].Type != journal.TypeCommand || events[0].Actor != journal.ActorOps ||
-		events[0].Content != "systemctl cat nginx" || events[0].ExitCode == nil || *events[0].ExitCode != 1 {
-		t.Fatalf("journal = %+v", events)
+	found := false
+	for _, ev := range events {
+		if ev.Type == journal.TypeCommand && ev.Actor == journal.ActorOps &&
+			ev.Content == "systemctl cat nginx" && ev.ExitCode != nil && *ev.ExitCode == 1 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("journal has no systemctl cat event: %+v", events)
 	}
 }
 
@@ -453,7 +464,7 @@ func TestFinishFileWriteExistingPreviewBackupAndJournal(t *testing.T) {
 	if _, err := p.AddActions(context.Background(), "7", &draft, nil, args); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{}`))
+	plan, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{}`), nil)
 	if err != nil {
 		t.Fatalf("finish: %v", err)
 	}
@@ -491,7 +502,7 @@ func TestFinishFileWriteExistingPreviewBackupAndJournal(t *testing.T) {
 	if plan.Risk != domain.RiskMedium {
 		t.Fatalf("plan risk = %s", plan.Risk)
 	}
-	if len(preview.Preconditions) != 2 {
+	if len(preview.Preconditions) != 3 {
 		t.Fatalf("preconditions = %+v", preview.Preconditions)
 	}
 	pre0 := preview.Preconditions[0]
@@ -502,20 +513,24 @@ func TestFinishFileWriteExistingPreviewBackupAndJournal(t *testing.T) {
 	if pre1.Kind != "dir" || pre1.Target != "/etc/nginx" || !pre1.OK {
 		t.Fatalf("dir precondition = %+v", preview.Preconditions[1])
 	}
+	pre2 := preview.Preconditions[2]
+	if pre2.Kind != "writable" || pre2.Target != filePath || pre2.Expected != target.ExpectedWritable || !pre2.OK {
+		t.Fatalf("writable precondition = %+v", preview.Preconditions[2])
+	}
 
 	events, err := journal.Read(tp.journal)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 4 {
+	if len(events) != 6 {
 		t.Fatalf("journal events = %d: %+v", len(events), events)
 	}
-	for _, ev := range events[:3] {
+	for _, ev := range events[:5] {
 		if ev.Type != journal.TypeCommand || ev.Actor != journal.ActorOps || ev.ExitCode == nil || *ev.ExitCode != 0 {
 			t.Fatalf("read event = %+v", ev)
 		}
 	}
-	backupEv := events[3]
+	backupEv := events[5]
 	if backupEv.Content != "backup "+preview.Backup || backupEv.ExitCode == nil || *backupEv.ExitCode != 0 {
 		t.Fatalf("backup event = %+v", backupEv)
 	}
@@ -545,7 +560,7 @@ func TestFinishFileWriteNewFilePreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{}`))
+	plan, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -559,8 +574,9 @@ func TestFinishFileWriteNewFilePreview(t *testing.T) {
 	if strings.Join(preview.RiskTags, ",") != "new_file" {
 		t.Fatalf("risk tags = %v", preview.RiskTags)
 	}
-	if len(preview.Preconditions) != 2 || preview.Preconditions[0].Kind != "file" ||
-		preview.Preconditions[0].Expected != target.ExpectedMissing || !preview.Preconditions[0].OK {
+	if len(preview.Preconditions) != 3 || preview.Preconditions[0].Kind != "file" ||
+		preview.Preconditions[0].Expected != target.ExpectedMissing || !preview.Preconditions[0].OK ||
+		preview.Preconditions[2].Kind != "writable" || !preview.Preconditions[2].OK {
 		t.Fatalf("preconditions = %+v", preview.Preconditions)
 	}
 	if !strings.Contains(preview.Diff, "+mode=dev") {
@@ -582,7 +598,7 @@ func TestFinishFileWriteRefusals(t *testing.T) {
 		File:   &domain.FileAction{Path: filePath, Content: "same\n"},
 		Repeat: 1,
 	}}
-	_, err := unchanged.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`))
+	_, err := unchanged.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`), nil)
 	if err == nil || !strings.Contains(err.Error(), "unchanged") {
 		t.Fatalf("unchanged err = %v", err)
 	}
@@ -597,7 +613,7 @@ func TestFinishFileWriteRefusals(t *testing.T) {
 		File:   &domain.FileAction{Path: dirPath, Content: "x"},
 		Repeat: 1,
 	}}
-	_, err = directory.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`))
+	_, err = directory.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`), nil)
 	if err == nil || !strings.Contains(err.Error(), "is a directory") {
 		t.Fatalf("directory err = %v", err)
 	}
@@ -613,7 +629,7 @@ func TestFinishFileWriteRefusals(t *testing.T) {
 		File:   &domain.FileAction{Path: filePath, Content: "x"},
 		Repeat: 1,
 	}}
-	_, err = unreadable.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`))
+	_, err = unreadable.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`), nil)
 	if err == nil || !strings.Contains(err.Error(), "cannot read current content") {
 		t.Fatalf("unreadable err = %v", err)
 	}
@@ -641,7 +657,7 @@ func TestFinishFileWriteRefusals(t *testing.T) {
 		File:   &domain.FileAction{Path: "/opt/nope/file", Content: "x"},
 		Repeat: 1,
 	}}
-	_, err = missingDir.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`))
+	_, err = missingDir.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`), nil)
 	var preErr *PreconditionError
 	if !errors.As(err, &preErr) || preErr.Preconditions[0].Kind != "dir" {
 		t.Fatalf("missing dir err = %v", err)
@@ -693,7 +709,7 @@ func TestPlanPersistenceAndRefusalDoesNotMoveCounter(t *testing.T) {
 		t.Fatalf("loaded task = %+v", loaded)
 	}
 
-	plan, err := p.Finish(context.Background(), loaded.Draft, "7", 1, []byte(`{}`))
+	plan, err := p.Finish(context.Background(), loaded.Draft, "7", 1, []byte(`{}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -736,7 +752,7 @@ func TestPlanPersistenceAndRefusalDoesNotMoveCounter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := bad.planner.Finish(context.Background(), badTask.Draft, "8", 1, []byte(`{}`)); err == nil {
+	if _, err := bad.planner.Finish(context.Background(), badTask.Draft, "8", 1, []byte(`{}`), nil); err == nil {
 		t.Fatal("expected planner refusal")
 	}
 	afterBad, err := badRepo.Get("8")
@@ -772,7 +788,7 @@ func TestFinishFileWriteEmptyExistingFile(t *testing.T) {
 	if _, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[{"kind":"file_write","file":{"path":"`+filePath+`","content":"server {}\n"}}]}`)); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := tp.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`))
+	plan, err := tp.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`), nil)
 	if err != nil {
 		t.Fatalf("finish: %v", err)
 	}
@@ -806,7 +822,7 @@ func TestFinishFileWriteSymlinkRefused(t *testing.T) {
 	if _, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[{"kind":"file_write","file":{"path":"`+filePath+`","content":"x=1\n"}}]}`)); err != nil {
 		t.Fatal(err)
 	}
-	_, err := tp.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`))
+	_, err := tp.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`), nil)
 	if err == nil || !strings.Contains(err.Error(), "unsupported file type") {
 		t.Fatalf("symlink err = %v", err)
 	}
@@ -831,7 +847,7 @@ func TestFinishFileWriteTruncatedContentRefused(t *testing.T) {
 	if _, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[{"kind":"file_write","file":{"path":"`+filePath+`","content":"x=1\n"}}]}`)); err != nil {
 		t.Fatal(err)
 	}
-	_, err := tp.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`))
+	_, err := tp.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`), nil)
 	if err == nil || !strings.Contains(err.Error(), "truncated") {
 		t.Fatalf("truncated read err = %v", err)
 	}
@@ -861,7 +877,7 @@ func TestFinishBackupFailureRefusesAndJournalsError(t *testing.T) {
 		t.Fatal(err)
 	}
 	filePath := "/etc/hosts"
-	stub := target.NewScripted([]target.ScriptedEntry{
+	stub := target.NewScripted(target.WithResolvedAliases([]target.ScriptedEntry{
 		{
 			Argv:   []string{"stat", "-c", "%F", "--", filePath},
 			Result: target.Result{ExitCode: 0, Stdout: []byte("regular file\n")},
@@ -871,7 +887,7 @@ func TestFinishBackupFailureRefusesAndJournalsError(t *testing.T) {
 			Argv:   []string{"stat", "-c", "%F", "--", "/etc"},
 			Result: target.Result{ExitCode: 0, Stdout: []byte("directory\n")},
 		},
-	})
+	})).SetFallback(target.DefaultResolutionFallback())
 	p, err := New(Options{
 		Limits:      defaultLimits(),
 		Classifier:  reloader,
@@ -887,17 +903,17 @@ func TestFinishBackupFailureRefusesAndJournalsError(t *testing.T) {
 	if _, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[{"kind":"file_write","file":{"path":"`+filePath+`","content":"new\n"}}]}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{}`)); err == nil {
+	if _, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{}`), nil); err == nil {
 		t.Fatal("expected backup failure")
 	}
 	events, err := journal.Read(journalPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 4 {
+	if len(events) != 6 {
 		t.Fatalf("journal events = %+v", events)
 	}
-	backupEv := events[3]
+	backupEv := events[5]
 	if backupEv.Content != "backup "+filepath.Join(blocked, "7", "1", "1", "original") ||
 		backupEv.ExitCode == nil || *backupEv.ExitCode != 1 {
 		t.Fatalf("backup event = %+v", backupEv)
@@ -915,7 +931,7 @@ func TestFinishWrappedCommandRiskAndPreconditions(t *testing.T) {
 	]}`)); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{}`))
+	plan, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -923,9 +939,13 @@ func TestFinishWrappedCommandRiskAndPreconditions(t *testing.T) {
 	if strings.Join(preview.RiskTags, ",") != "service_restart" || plan.Risk != domain.RiskHigh {
 		t.Fatalf("wrapped command risk = %v / %s", preview.RiskTags, plan.Risk)
 	}
-	if len(preview.Preconditions) != 1 || preview.Preconditions[0].Kind != "unit" ||
-		preview.Preconditions[0].Target != "nginx" || !preview.Preconditions[0].OK {
+	if len(preview.Preconditions) != 9 || preview.Preconditions[8].Kind != "unit" ||
+		preview.Preconditions[8].Target != "nginx" || !preview.Preconditions[8].OK {
 		t.Fatalf("wrapped command preconditions = %+v", preview.Preconditions)
+	}
+	if preview.Preconditions[0].Kind != "binary_path" || preview.Preconditions[0].Target != "/usr/bin/sudo" ||
+		preview.Preconditions[4].Kind != "binary_path" || preview.Preconditions[4].Target != "/usr/bin/systemctl" {
+		t.Fatalf("wrapped binary preconditions = %+v", preview.Preconditions)
 	}
 }
 
@@ -963,7 +983,7 @@ func TestRuleErrorNestedCauseAndReadAction(t *testing.T) {
 		Repeat:  1,
 	}}}
 	beforeDraft, _ := json.Marshal(forbiddenDraft)
-	if _, err := p.Finish(context.Background(), &forbiddenDraft, "7", 1, []byte(`{}`)); err == nil {
+	if _, err := p.Finish(context.Background(), &forbiddenDraft, "7", 1, []byte(`{}`), nil); err == nil {
 		t.Fatal("finish accepted nested forbidden action")
 	} else if ruleErr, ok := err.(*RuleError); !ok || ruleErr.Rule != "forbidden-rm" ||
 		ruleErr.Cause != "rm -rf /" ||
@@ -981,7 +1001,7 @@ func TestRuleErrorNestedCauseAndReadAction(t *testing.T) {
 	]}`)); err != nil {
 		t.Fatalf("read action rejected: %v", err)
 	}
-	plan, err := p.Finish(context.Background(), &readDraft, "7", 2, []byte(`{}`))
+	plan, err := p.Finish(context.Background(), &readDraft, "7", 2, []byte(`{}`), nil)
 	if err != nil {
 		t.Fatalf("finish with read action: %v", err)
 	}
@@ -1007,7 +1027,7 @@ func TestScriptActionValidationPreviewRiskAndRollback(t *testing.T) {
 		t.Fatalf("draft = %+v", draft)
 	}
 
-	plan, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{"summary":"run script"}`))
+	plan, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{"summary":"run script"}`), nil)
 	if err != nil {
 		t.Fatalf("finish script: %v", err)
 	}
@@ -1063,7 +1083,7 @@ func TestScriptPreviewFailsWhenInterpreterMissing(t *testing.T) {
 	]}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tp.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`)); err == nil ||
+	if _, err := tp.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`), nil); err == nil ||
 		!strings.HasPrefix(err.Error(), "precondition_failed:") {
 		t.Fatalf("finish err = %v, want precondition_failed", err)
 	}
@@ -1090,7 +1110,7 @@ func TestCommandAbsoluteScriptPathRejectedBeforeApproval(t *testing.T) {
 	const scriptPath = "/usr/local/bin/lab-cleanup-test-users"
 	entries := []target.ScriptedEntry{
 		{Argv: []string{"readlink", "-f", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte(scriptPath + "\n")}},
-		{Argv: []string{"stat", "-c", "%F", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("regular file\n")}},
+		{Argv: []string{"stat", "-c", "%F %a %d %i", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("regular file 755 1 42\n")}},
 		{Argv: []string{"head", "-c", "4", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("#!")}},
 	}
 	tp := newTestPlanner(t, entries, defaultLimits())
@@ -1107,8 +1127,8 @@ func TestCommandAbsoluteScriptPathRejectedBeforeApproval(t *testing.T) {
 		t.Fatalf("draft changed: %s", after)
 	}
 	calls := tp.stub.Calls()
-	if len(calls) != 3 {
-		t.Fatalf("target calls = %d (%+v), want readlink/stat/head reads", len(calls), calls)
+	if len(calls) != 7 {
+		t.Fatalf("target calls = %d (%+v), want sudo + command resolution reads", len(calls), calls)
 	}
 	journalEvents := readJournal(t, tp.journal)
 	commandEvents := 0
@@ -1117,8 +1137,8 @@ func TestCommandAbsoluteScriptPathRejectedBeforeApproval(t *testing.T) {
 			commandEvents++
 		}
 	}
-	if commandEvents != 3 {
-		t.Fatalf("journal command events = %d, want 3 reads", commandEvents)
+	if commandEvents != 7 {
+		t.Fatalf("journal command events = %d, want 7 reads", commandEvents)
 	}
 }
 
@@ -1229,7 +1249,7 @@ func TestCommandExecutableCheckRejectsWrappersAndSymlinkScripts(t *testing.T) {
 	const targetPath = "/usr/local/lib/tool.sh"
 	tp := newTestPlanner(t, []target.ScriptedEntry{
 		{Argv: []string{"readlink", "-f", "--", linkPath}, Result: target.Result{ExitCode: 0, Stdout: []byte(targetPath + "\n")}},
-		{Argv: []string{"stat", "-c", "%F", "--", targetPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("regular file\n")}},
+		{Argv: []string{"stat", "-c", "%F %a %d %i", "--", targetPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("regular file 755 1 42\n")}},
 		{Argv: []string{"head", "-c", "4", "--", targetPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("#!")}},
 	}, defaultLimits())
 	draft := tp.planner.StartDraft("symlink")
@@ -1249,7 +1269,7 @@ func TestCommandExecutableCheckFailClosedAndAllowsBinary(t *testing.T) {
 	readEntries := func(readlink, stat, head target.Result) []target.ScriptedEntry {
 		return []target.ScriptedEntry{
 			{Argv: []string{"readlink", "-f", "--", tool}, Result: readlink},
-			{Argv: []string{"stat", "-c", "%F", "--", tool}, Result: stat},
+			{Argv: []string{"stat", "-c", "%F %a %d %i", "--", tool}, Result: stat},
 			{Argv: []string{"head", "-c", "4", "--", tool}, Result: head},
 		}
 	}
@@ -1261,8 +1281,8 @@ func TestCommandExecutableCheckFailClosedAndAllowsBinary(t *testing.T) {
 	}{
 		{"readlink failure", readEntries(target.Result{ExitCode: 1}, target.Result{}, target.Result{}), "script_action_required", true},
 		{"stat timeout", readEntries(target.Result{Stdout: []byte(tool + "\n")}, target.Result{TimedOut: true, ExitCode: target.TimeoutExitCode}, target.Result{}), "timed out", true},
-		{"head timeout", readEntries(target.Result{Stdout: []byte(tool + "\n")}, target.Result{Stdout: []byte("regular file\n")}, target.Result{TimedOut: true, ExitCode: target.TimeoutExitCode}), "timed out", true},
-		{"head failure", readEntries(target.Result{Stdout: []byte(tool + "\n")}, target.Result{Stdout: []byte("regular file\n")}, target.Result{ExitCode: 1}), "script_action_required", true},
+		{"head timeout", readEntries(target.Result{Stdout: []byte(tool + "\n")}, target.Result{Stdout: []byte("regular file 755 1 42\n")}, target.Result{TimedOut: true, ExitCode: target.TimeoutExitCode}), "timed out", true},
+		{"head failure", readEntries(target.Result{Stdout: []byte(tool + "\n")}, target.Result{Stdout: []byte("regular file 755 1 42\n")}, target.Result{ExitCode: 1}), "script_action_required", true},
 		{"readlink transport error", []target.ScriptedEntry{{Argv: []string{"readlink", "-f", "--", tool}, Err: errors.New("ssh down")}}, "planner: resolve command path", true},
 	}
 	for _, tc := range cases {
@@ -1289,7 +1309,7 @@ func TestCommandExecutableCheckFailClosedAndAllowsBinary(t *testing.T) {
 
 	tp := newTestPlanner(t, []target.ScriptedEntry{
 		{Argv: []string{"readlink", "-f", "--", "/usr/bin/ls"}, Result: target.Result{Stdout: []byte("/usr/bin/ls\n")}},
-		{Argv: []string{"stat", "-c", "%F", "--", "/usr/bin/ls"}, Result: target.Result{Stdout: []byte("regular file\n")}},
+		{Argv: []string{"stat", "-c", "%F %a %d %i", "--", "/usr/bin/ls"}, Result: target.Result{Stdout: []byte("regular file 755 1 42\n")}},
 		{Argv: []string{"head", "-c", "4", "--", "/usr/bin/ls"}, Result: target.Result{Stdout: []byte("\x7fELF")}},
 	}, defaultLimits())
 	draft := tp.planner.StartDraft("binary")
@@ -1438,7 +1458,7 @@ func TestSameDraftFileWritePathBlocksCommand(t *testing.T) {
 		{Index: 1, Kind: domain.ActionKindCommand, Command: &domain.CommandAction{Argv: []string{tool}}, Repeat: 1},
 		{Index: 2, Kind: domain.ActionKindFileWrite, File: &domain.FileAction{Path: tool, Content: "id\n"}, Repeat: 1},
 	}}
-	_, err = tp.planner.Finish(context.Background(), &crafted, "7", 1, []byte(`{}`))
+	_, err = tp.planner.Finish(context.Background(), &crafted, "7", 1, []byte(`{}`), nil)
 	if err == nil || !strings.Contains(err.Error(), "script_action_required") {
 		t.Fatalf("crafted finish err = %v", err)
 	}
@@ -1477,7 +1497,7 @@ func TestCommandNonELFRejected(t *testing.T) {
 	const tool = "/usr/local/bin/plain"
 	tp := newTestPlanner(t, []target.ScriptedEntry{
 		{Argv: []string{"readlink", "-f", "--", tool}, Result: target.Result{Stdout: []byte(tool + "\n")}},
-		{Argv: []string{"stat", "-c", "%F", "--", tool}, Result: target.Result{Stdout: []byte("regular file\n")}},
+		{Argv: []string{"stat", "-c", "%F %a %d %i", "--", tool}, Result: target.Result{Stdout: []byte("regular file 755 1 42\n")}},
 		{Argv: []string{"head", "-c", "4", "--", tool}, Result: target.Result{Stdout: []byte("id\n")}},
 	}, defaultLimits())
 	draft := tp.planner.StartDraft("text executable")

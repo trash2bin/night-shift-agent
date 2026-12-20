@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -96,6 +97,12 @@ func (defaultClassifier) EffectiveArgv(argv []string) ([]string, bool) {
 }
 func (defaultClassifier) IsScriptCommand(argv []string) bool {
 	return gate.IsScriptCommand(argv)
+}
+func (defaultClassifier) AnalyzeCommand(argv []string, stdin, cwd string) gate.CommandAnalysis {
+	return gate.AnalyzeCommand(argv, stdin, cwd)
+}
+func (defaultClassifier) ExecDirs() []string {
+	return gate.ExecDirs()
 }
 
 type fakeSandbox struct {
@@ -326,7 +333,7 @@ func newHarnessWith(t *testing.T, opts harnessOptions) *testHarness {
 			t.Fatal(err)
 		}
 	}
-	scripted := target.NewScripted(opts.entries)
+	scripted := target.NewScripted(target.WithResolvedAliases(opts.entries)).SetFallback(target.DefaultResolutionFallback())
 	limits := defaultLimits()
 	if opts.limits != nil {
 		limits = *opts.limits
@@ -419,6 +426,39 @@ func (h *testHarness) journalEvents(t *testing.T) []journal.Event {
 		t.Fatal(err)
 	}
 	return events
+}
+
+// isPlannerReadContent отличает служебные чтения планировщика и предусловий от исполнения действия.
+func isPlannerReadContent(content string) bool {
+	for _, prefix := range []string{
+		"readlink -f -- ", "stat -c ", "head -c ", "sha256sum -- ", "command -v ", "pwd",
+		"systemctl cat ", "cat -- ",
+	} {
+		if content == strings.TrimSpace(prefix) || strings.HasPrefix(content, prefix) {
+			return true
+		}
+	}
+	return strings.Contains(content, "for dir in $PATH") || strings.Contains(content, "not-writable")
+}
+
+func (h *testHarness) executedCommandEvents(t *testing.T) []journal.Event {
+	t.Helper()
+	var out []journal.Event
+	for _, ev := range h.journalEvents(t) {
+		if ev.Type == journal.TypeCommand && !isPlannerReadContent(ev.Content) {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+func (h *testHarness) executedCommandContents(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	for _, ev := range h.executedCommandEvents(t) {
+		out = append(out, ev.Content)
+	}
+	return out
 }
 
 func (h *testHarness) countEvents(t *testing.T, typ journal.EventType) int {

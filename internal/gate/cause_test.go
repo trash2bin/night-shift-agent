@@ -26,7 +26,7 @@ func TestResultCause(t *testing.T) {
 		{name: "empty", command: "   ", class: Mutate, rule: "empty", cause: "empty"},
 		{name: "subshell read", command: "(ss -ltnp || netstat -ltnp) | head -20", class: Read},
 		{name: "if test read", command: "if test -f /etc/nginx/nginx.conf; then cat /etc/nginx/nginx.conf; fi", class: Read},
-		{name: "nested awk", command: "echo ok; if true; then awk '{print}' /etc/hosts; fi", class: Mutate, rule: "unknown-command", contains: "awk"},
+		{name: "nested awk", command: "echo ok; if true; then awk '{print}' /etc/hosts; fi", class: Forbidden, rule: "unprovable-interpreter", contains: "awk"},
 		{name: "nested forbidden", command: "(cat /etc/hosts && rm -rf /)", class: Forbidden, rule: "forbidden-rm", cause: "rm -rf /"},
 		{name: "assignment cause", command: `for f in a b; do echo "$f"; done; x=1`, class: Mutate, rule: "assignment", cause: "x=1"},
 		{name: "background cause", command: "cat /etc/hosts &", class: Mutate, rule: "background", cause: "background"},

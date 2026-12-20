@@ -105,7 +105,7 @@ func newRuntimeHarnessAt(
 	if err != nil {
 		t.Fatal(err)
 	}
-	scripted := target.NewScripted(entries)
+	scripted := target.NewScripted(target.WithResolvedAliases(entries)).SetFallback(target.DefaultResolutionFallback())
 	plan, err := planner.New(planner.Options{
 		Limits: planner.Limits{
 			MaxActions: cfg.PlanMaxActions, AddBatchMax: cfg.PlanAddBatchMax,

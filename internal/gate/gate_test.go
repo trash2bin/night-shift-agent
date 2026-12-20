@@ -23,7 +23,7 @@ func TestClassifyAST(t *testing.T) {
 		{"assignment only", "FOO=bar", Mutate},
 		{"syntax error", "cat 'unterminated", Forbidden},
 		{"empty", "   ", Mutate},
-		{"nested unknown", "echo ok; if true; then awk '{print}' /etc/hosts; fi", Mutate},
+		{"nested awk interpreter", "echo ok; if true; then awk '{print}' /etc/hosts; fi", Forbidden},
 		{"nested forbidden", "(cat /etc/hosts && rm -rf /)", Forbidden},
 		{"shell state assignment", `for f in a b; do echo "$f"; done; x=1`, Mutate},
 		{"function declaration", "f() { cat /etc/hosts; }", Mutate},

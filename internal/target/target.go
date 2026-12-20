@@ -87,7 +87,10 @@ func ShellCommand(command string) Command {
 	return Command{Argv: []string{"/bin/bash", "-c", command}}
 }
 
-// CommandLine печатает argv одной строкой: простые аргументы как есть, остальные в кавычках.
+// CommandLine печатает argv одной строкой для login shell сервера: простые аргументы как
+// есть, остальные в одинарных кавычках, чтобы метасимволы и пробелы приходили данными.
+// Исполнение command-действия идёт только по абсолютному ResolvedArgv, а не по bare argv[0]:
+// login shell перехватывает shell builtins/keywords (let, declare, printf -v) по имени.
 func CommandLine(argv []string) string {
 	parts := make([]string, len(argv))
 	for i, arg := range argv {

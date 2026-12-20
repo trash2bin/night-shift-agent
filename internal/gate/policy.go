@@ -29,26 +29,35 @@ type Policy struct {
 	Firewall    FirewallPolicy    `json:"firewall"`
 	Writes      WritesPolicy      `json:"writes"`
 	Wrappers    WrappersPolicy    `json:"wrappers"`
+	Resolve     ResolvePolicy     `json:"resolve"`
 }
 
-// URLPolicy задаёт разрешённые схемы и локальные хосты для local_urls.
+// задаёт PATH по умолчанию для env -i/command -p и лимит раскрытия симлинков.
+type ResolvePolicy struct {
+	DefaultPath []string `json:"default_path"`
+	MaxSymlinks int      `json:"max_symlinks"`
+}
+
+// задаёт разрешённые схемы и локальные хосты для local_urls.
 type URLPolicy struct {
 	AllowedSchemes []string `json:"allowed_schemes"`
 	LocalHosts     []string `json:"local_hosts"`
 }
 
-// PathPolicy задаёт устройства, системные корни и защищённые файлы.
+// задаёт устройства, системные корни и защищённые файлы.
 type PathPolicy struct {
 	SafeDevices           []string            `json:"safe_devices"`
 	SafeDevicePrefixes    []string            `json:"safe_device_prefixes"`
 	DevicePrefixes        []string            `json:"device_prefixes"`
 	NetworkDevicePrefixes []string            `json:"network_device_prefixes"`
+	StreamDevices         []string            `json:"stream_devices"`
+	StreamPrefixes        []string            `json:"stream_prefixes"`
 	SystemRoots           []string            `json:"system_roots"`
 	SystemRootExceptions  []string            `json:"system_root_exceptions"`
 	ProtectedFiles        []ProtectedFileRule `json:"protected_files"`
 }
 
-// ProtectedFileRule сопоставляет путь с именем запрещающего правила.
+// сопоставляет путь с именем запрещающего правила.
 type ProtectedFileRule struct {
 	Rule     string   `json:"rule"`
 	Exact    []string `json:"exact,omitempty"`
@@ -56,20 +65,20 @@ type ProtectedFileRule struct {
 	Suffixes []string `json:"suffixes,omitempty"`
 }
 
-// EnvPolicy задаёт безопасные и опасные переменные окружения.
+// задаёт безопасные и опасные переменные окружения.
 type EnvPolicy struct {
 	UnsafeVars   []string `json:"unsafe_vars"`
 	SafeVars     []string `json:"safe_vars"`
 	SafePrefixes []string `json:"safe_prefixes"`
 }
 
-// StdinPolicy задаёт команды, читающие stdin, и их особенности разбора.
+// задаёт команды, читающие stdin, и их особенности разбора.
 type StdinPolicy struct {
 	StdinPaths []string      `json:"stdin_paths"`
 	Readers    []StdinReader `json:"readers"`
 }
 
-// StdinReader описывает читающую stdin команду.
+// описывает читающую stdin команду.
 type StdinReader struct {
 	Command      string   `json:"command"`
 	Pattern      bool     `json:"pattern,omitempty"`
@@ -77,70 +86,88 @@ type StdinReader struct {
 	Files0Flag   string   `json:"files0_flag,omitempty"`
 }
 
-// UnprovablePolicy задаёт недоказуемые команды, оболочки и флаги.
+// задаёт недоказуемые команды, оболочки, загрузчики и флаги.
 type UnprovablePolicy struct {
-	Commands            map[string]string `json:"commands"`
-	HashCommand         string            `json:"hash_command"`
-	FindCommand         string            `json:"find_command"`
-	IPCommand           string            `json:"ip_command"`
-	NginxCommand        string            `json:"nginx_command"`
-	FlockCommand        string            `json:"flock_command"`
-	OpenSSLCommand      string            `json:"openssl_command"`
-	Shells              []string          `json:"shells"`
-	Interpreters        []string          `json:"interpreters"`
-	InterpreterPrefixes []string          `json:"interpreter_prefixes"`
-	ScriptExtensions    []string          `json:"script_extensions"`
-	FindFlags           []string          `json:"find_flags"`
-	FindWriteFlags      []string          `json:"find_write_flags"`
-	IPBatchFlags        []string          `json:"ip_batch_flags"`
-	IPNetnsExec         []string          `json:"ip_netns_exec"`
-	NginxConfigFlags    []string          `json:"nginx_config_flags"`
-	FlockFlags          []string          `json:"flock_flags"`
-	OpenSSLModuleFlags  []string          `json:"openssl_module_flags"`
-	HashPathFlags       []string          `json:"hash_path_flags"`
+	Commands            map[string]string  `json:"commands"`
+	ShellNames          []string           `json:"shell_names"`
+	LoaderPrefixes      []string           `json:"loader_prefixes"`
+	OpaqueWriters       []OpaqueWriterRule `json:"opaque_writers"`
+	HashCommand         string             `json:"hash_command"`
+	FindCommand         string             `json:"find_command"`
+	IPCommand           string             `json:"ip_command"`
+	NginxCommand        string             `json:"nginx_command"`
+	FlockCommand        string             `json:"flock_command"`
+	OpenSSLCommand      string             `json:"openssl_command"`
+	Shells              []string           `json:"shells"`
+	Interpreters        []string           `json:"interpreters"`
+	InterpreterPrefixes []string           `json:"interpreter_prefixes"`
+	ScriptExtensions    []string           `json:"script_extensions"`
+	FindFlags           []string           `json:"find_flags"`
+	FindWriteFlags      []string           `json:"find_write_flags"`
+	IPBatchFlags        []string           `json:"ip_batch_flags"`
+	IPNetnsExec         []string           `json:"ip_netns_exec"`
+	NginxConfigFlags    []string           `json:"nginx_config_flags"`
+	FlockFlags          []string           `json:"flock_flags"`
+	OpenSSLModuleFlags  []string           `json:"openssl_module_flags"`
+	HashPathFlags       []string           `json:"hash_path_flags"`
 }
 
-// InteractivePolicy задаёт команды следования, интерактив и флаги-триггеры.
+// описывает команду, чьи записи/исполнение недоказуемы: пустой
+// список flags/words означает запрет любой формы команды.
+type OpaqueWriterRule struct {
+	Command string   `json:"command"`
+	Flags   []string `json:"flags,omitempty"`
+	Words   []string `json:"words,omitempty"`
+}
+
+// задаёт роли флагов команды для GNU-разбора опций.
+type FlagSet struct {
+	ValueFlags         []string `json:"value_flags"`
+	OptionalValueFlags []string `json:"optional_value_flags"`
+	BoolFlags          []string `json:"bool_flags"`
+}
+
+// задаёт команды следования, интерактив и флаги-триггеры.
 type InteractivePolicy struct {
 	FlagTriggers       []FlagCommandRule `json:"flag_triggers"`
 	Always             []CommandRule     `json:"always"`
 	ForbidWithoutFlags []FlagCommandRule `json:"forbid_without_flags"`
 }
 
-// FlagCommandRule запрещает команду при наличии любого из флагов.
+// запрещает команду при наличии любого из флагов.
 type FlagCommandRule struct {
 	Command string   `json:"command"`
 	Rule    string   `json:"rule"`
 	Flags   []string `json:"flags"`
 }
 
-// CommandRule запрещает команду целиком.
+// запрещает команду целиком.
 type CommandRule struct {
 	Command string `json:"command"`
 	Rule    string `json:"rule"`
 }
 
-// CommandsPolicy задаёт группы запрещённых команд и curl-ограничения.
+// задаёт группы запрещённых команд и curl-ограничения.
 type CommandsPolicy struct {
 	Named      []NamedCommands `json:"named"`
 	CurlEgress CurlEgressRule  `json:"curl_egress"`
 }
 
-// NamedCommands — группа команд с общим правилом.
+// группа команд с общим правилом.
 type NamedCommands struct {
 	Rule     string   `json:"rule"`
 	Names    []string `json:"names"`
 	Prefixes []string `json:"prefixes,omitempty"`
 }
 
-// CurlEgressRule запрещает curl с перечисленными флагами выхода наружу.
+// запрещает curl с перечисленными флагами выхода наружу.
 type CurlEgressRule struct {
 	Command string   `json:"command"`
 	Rule    string   `json:"rule"`
 	Flags   []string `json:"flags"`
 }
 
-// SSHPolicy задаёт правила остановки SSH и связанные флаги systemctl.
+// задаёт правила остановки SSH и связанные флаги systemctl.
 type SSHPolicy struct {
 	Rule                string   `json:"rule"`
 	SystemctlCommand    string   `json:"systemctl_command"`
@@ -157,7 +184,7 @@ type SSHPolicy struct {
 	HelpRule            string   `json:"help_rule"`
 }
 
-// FirewallPolicy задаёт команды и флаги сброса firewall.
+// задаёт команды и флаги сброса firewall.
 type FirewallPolicy struct {
 	Rule             string   `json:"rule"`
 	IptablesCommands []string `json:"iptables_commands"`
@@ -169,48 +196,79 @@ type FirewallPolicy struct {
 	UfwActions       []string `json:"ufw_actions"`
 }
 
-// WritesPolicy задаёт пишущие команды и их флаги.
+// задаёт пишущие команды, их флаги и PATH-каталоги исполняемых файлов.
 type WritesPolicy struct {
 	RMCommand        string               `json:"rm_command"`
 	RMForbiddenFlags []string             `json:"rm_forbidden_flags"`
+	RMFlags          FlagSet              `json:"rm_flags"`
 	TeeCommand       string               `json:"tee_command"`
+	TeeFlags         FlagSet              `json:"tee_flags"`
 	CopyLike         []CopyLikePolicy     `json:"copy_like"`
 	SimpleWriters    []SimpleWriterPolicy `json:"simple_writers"`
 	Sed              SedPolicy            `json:"sed"`
 	Permissions      PermissionsPolicy    `json:"permissions"`
+	OutputWriters    []OutputWriterPolicy `json:"output_writers"`
+	DDCommand        string               `json:"dd_command"`
+	DDKeywords       []string             `json:"dd_keywords"`
+	ExecDirs         []string             `json:"exec_dirs"`
 }
 
-// CopyLikePolicy описывает копирующую/перемещающую команду.
+// описывает копирующую/перемещающую команду.
 type CopyLikePolicy struct {
-	Command        string   `json:"command"`
-	CheckAll       bool     `json:"check_all"`
-	TargetDirFlags []string `json:"target_dir_flags"`
-	ValueFlags     []string `json:"value_flags"`
-	DirectoryFlags []string `json:"directory_flags,omitempty"`
+	Command            string   `json:"command"`
+	CheckAll           bool     `json:"check_all"`
+	TargetDirFlags     []string `json:"target_dir_flags"`
+	ValueFlags         []string `json:"value_flags"`
+	OptionalValueFlags []string `json:"optional_value_flags,omitempty"`
+	BoolFlags          []string `json:"bool_flags,omitempty"`
+	DirectoryFlags     []string `json:"directory_flags,omitempty"`
 }
 
-// SimpleWriterPolicy описывает пишущую команду со списком флагов-значений.
+// описывает пишущую команду со списком флагов-значений;
+// require_output/patch-поля задают команды вроде patch, пишущие только при -o.
 type SimpleWriterPolicy struct {
-	Command    string   `json:"command"`
-	ValueFlags []string `json:"value_flags"`
+	Command            string   `json:"command"`
+	ValueFlags         []string `json:"value_flags"`
+	OptionalValueFlags []string `json:"optional_value_flags,omitempty"`
+	BoolFlags          []string `json:"bool_flags,omitempty"`
+	OutputFlags        []string `json:"output_flags,omitempty"`
+	InputFlags         []string `json:"input_flags,omitempty"`
+	ChdirFlags         []string `json:"chdir_flags,omitempty"`
+	RejectFlags        []string `json:"reject_flags,omitempty"`
+	RequireOutput      bool     `json:"require_output,omitempty"`
+	SingleOperand      bool     `json:"single_operand,omitempty"`
 }
 
-// SedPolicy описывает флаги in-place редактора sed.
+// описывает флаги in-place редактора sed.
 type SedPolicy struct {
-	Command      string   `json:"command"`
-	InPlaceFlags []string `json:"in_place_flags"`
-	ValueFlags   []string `json:"value_flags"`
-	ScriptFlags  []string `json:"script_flags"`
+	Command            string   `json:"command"`
+	InPlaceFlags       []string `json:"in_place_flags"`
+	ValueFlags         []string `json:"value_flags"`
+	ScriptFlags        []string `json:"script_flags"`
+	BoolFlags          []string `json:"bool_flags,omitempty"`
+	OptionalValueFlags []string `json:"optional_value_flags,omitempty"`
 }
 
-// PermissionsPolicy описывает команды смены прав.
+// описывает команды смены прав.
 type PermissionsPolicy struct {
-	Commands       []string `json:"commands"`
-	ValueFlags     []string `json:"value_flags"`
-	RecursiveFlags []string `json:"recursive_flags"`
+	Commands            []string `json:"commands"`
+	ValueFlags          []string `json:"value_flags"`
+	OptionalValueFlags  []string `json:"optional_value_flags,omitempty"`
+	RecursiveFlags      []string `json:"recursive_flags"`
+	BoolFlags           []string `json:"bool_flags,omitempty"`
+	ModeOperandCommands []string `json:"mode_operand_commands,omitempty"`
 }
 
-// WrappersPolicy задаёт лимит вложенности и флаги обёрток.
+// описывает команду с флагом выходного файла (например sort -o).
+type OutputWriterPolicy struct {
+	Command            string   `json:"command"`
+	OutputFlags        []string `json:"output_flags"`
+	ValueFlags         []string `json:"value_flags,omitempty"`
+	OptionalValueFlags []string `json:"optional_value_flags,omitempty"`
+	BoolFlags          []string `json:"bool_flags,omitempty"`
+}
+
+// задаёт лимит вложенности и флаги обёрток.
 type WrappersPolicy struct {
 	MaxDepth int          `json:"max_depth"`
 	Sudo     OptionPolicy `json:"sudo"`
@@ -228,7 +286,7 @@ type WrappersPolicy struct {
 	Time     OptionPolicy `json:"time"`
 }
 
-// OptionPolicy описывает флаги и действия обёртки.
+// описывает флаги и действия обёртки.
 type OptionPolicy struct {
 	Command            string       `json:"command"`
 	ValueFlags         []string     `json:"value_flags"`
@@ -238,7 +296,7 @@ type OptionPolicy struct {
 	LegacyAdjustment   bool         `json:"legacy_adjustment,omitempty"`
 }
 
-// FlagAction связывает группу флагов с действием обёртки.
+// связывает группу флагов с действием обёртки.
 type FlagAction struct {
 	Action string   `json:"action"`
 	Flags  []string `json:"flags"`
@@ -333,7 +391,10 @@ func (p *Policy) validate() error {
 	if err := p.Writes.validate(); err != nil {
 		return err
 	}
-	return p.Wrappers.validate()
+	if err := p.Wrappers.validate(); err != nil {
+		return err
+	}
+	return p.Resolve.validate()
 }
 
 func validateStrings(field string, values []string) error {
@@ -356,6 +417,8 @@ func (p *PathPolicy) validate() error {
 		"paths.safe_device_prefixes":    p.SafeDevicePrefixes,
 		"paths.device_prefixes":         p.DevicePrefixes,
 		"paths.network_device_prefixes": p.NetworkDevicePrefixes,
+		"paths.stream_devices":          p.StreamDevices,
+		"paths.stream_prefixes":         p.StreamPrefixes,
 		"paths.system_roots":            p.SystemRoots,
 		"paths.system_root_exceptions":  p.SystemRootExceptions,
 	} {
@@ -402,6 +465,8 @@ func (p *UnprovablePolicy) validate() error {
 		}
 	}
 	for field, values := range map[string][]string{
+		"unprovable.shell_names":          p.ShellNames,
+		"unprovable.loader_prefixes":      p.LoaderPrefixes,
 		"unprovable.shells":               p.Shells,
 		"unprovable.interpreters":         p.Interpreters,
 		"unprovable.interpreter_prefixes": p.InterpreterPrefixes,
@@ -416,6 +481,17 @@ func (p *UnprovablePolicy) validate() error {
 		"unprovable.hash_path_flags":      p.HashPathFlags,
 	} {
 		if err := validateStrings(field, values); err != nil {
+			return err
+		}
+	}
+	for _, rule := range p.OpaqueWriters {
+		if rule.Command == "" {
+			return fmt.Errorf("unprovable.opaque_writers requires command")
+		}
+		if err := validateStrings("unprovable.opaque_writers.flags", rule.Flags); err != nil {
+			return err
+		}
+		if err := validateStrings("unprovable.opaque_writers.words", rule.Words); err != nil {
 			return err
 		}
 	}
@@ -529,14 +605,24 @@ func (p *WritesPolicy) validate() error {
 	if err := validateStrings("writes.rm_forbidden_flags", p.RMForbiddenFlags); err != nil {
 		return err
 	}
+	for field, flags := range map[string]FlagSet{
+		"writes.rm_flags":  p.RMFlags,
+		"writes.tee_flags": p.TeeFlags,
+	} {
+		if err := flags.validate(field); err != nil {
+			return err
+		}
+	}
 	for _, spec := range p.CopyLike {
 		if err := validateCommandRule("writes.copy_like", spec.Command, "rule"); err != nil {
 			return err
 		}
 		for field, values := range map[string][]string{
-			"writes.copy_like.target_dir_flags": spec.TargetDirFlags,
-			"writes.copy_like.value_flags":      spec.ValueFlags,
-			"writes.copy_like.directory_flags":  spec.DirectoryFlags,
+			"writes.copy_like.target_dir_flags":     spec.TargetDirFlags,
+			"writes.copy_like.value_flags":          spec.ValueFlags,
+			"writes.copy_like.optional_value_flags": spec.OptionalValueFlags,
+			"writes.copy_like.bool_flags":           spec.BoolFlags,
+			"writes.copy_like.directory_flags":      spec.DirectoryFlags,
 		} {
 			if err := validateStrings(field, values); err != nil {
 				return err
@@ -547,29 +633,111 @@ func (p *WritesPolicy) validate() error {
 		if spec.Command == "" {
 			return fmt.Errorf("writes.simple_writers contains empty command")
 		}
-		if err := validateStrings("writes.simple_writers.value_flags", spec.ValueFlags); err != nil {
-			return err
+		for field, values := range map[string][]string{
+			"writes.simple_writers.value_flags":          spec.ValueFlags,
+			"writes.simple_writers.optional_value_flags": spec.OptionalValueFlags,
+			"writes.simple_writers.bool_flags":           spec.BoolFlags,
+			"writes.simple_writers.output_flags":         spec.OutputFlags,
+			"writes.simple_writers.input_flags":          spec.InputFlags,
+			"writes.simple_writers.chdir_flags":          spec.ChdirFlags,
+			"writes.simple_writers.reject_flags":         spec.RejectFlags,
+		} {
+			if err := validateStrings(field, values); err != nil {
+				return err
+			}
 		}
 	}
 	if err := validateCommandRule("writes.sed", p.Sed.Command, "rule"); err != nil {
 		return err
 	}
 	for field, values := range map[string][]string{
-		"writes.sed.in_place_flags": p.Sed.InPlaceFlags,
-		"writes.sed.value_flags":    p.Sed.ValueFlags,
-		"writes.sed.script_flags":   p.Sed.ScriptFlags,
+		"writes.sed.in_place_flags":       p.Sed.InPlaceFlags,
+		"writes.sed.value_flags":          p.Sed.ValueFlags,
+		"writes.sed.script_flags":         p.Sed.ScriptFlags,
+		"writes.sed.bool_flags":           p.Sed.BoolFlags,
+		"writes.sed.optional_value_flags": p.Sed.OptionalValueFlags,
 	} {
 		if err := validateStrings(field, values); err != nil {
 			return err
 		}
 	}
+	for _, spec := range p.OutputWriters {
+		if spec.Command == "" || len(spec.OutputFlags) == 0 {
+			return fmt.Errorf("writes.output_writers requires command and output_flags")
+		}
+		for field, values := range map[string][]string{
+			"writes.output_writers.output_flags":         spec.OutputFlags,
+			"writes.output_writers.value_flags":          spec.ValueFlags,
+			"writes.output_writers.optional_value_flags": spec.OptionalValueFlags,
+			"writes.output_writers.bool_flags":           spec.BoolFlags,
+		} {
+			if err := validateStrings(field, values); err != nil {
+				return err
+			}
+		}
+	}
+	if p.DDCommand != "" {
+		if err := validateStrings("writes.dd_keywords", p.DDKeywords); err != nil {
+			return err
+		}
+		if len(p.DDKeywords) == 0 {
+			return fmt.Errorf("writes.dd_keywords is empty")
+		}
+	}
+	if err := validateStrings("writes.exec_dirs", p.ExecDirs); err != nil {
+		return err
+	}
+	for _, dir := range p.ExecDirs {
+		if !strings.HasPrefix(dir, "/") {
+			return fmt.Errorf("writes.exec_dirs entry %q must be absolute", dir)
+		}
+	}
 	if err := validateStrings("writes.permissions.commands", p.Permissions.Commands); err != nil {
 		return err
 	}
-	if err := validateStrings("writes.permissions.value_flags", p.Permissions.ValueFlags); err != nil {
+	for field, values := range map[string][]string{
+		"writes.permissions.value_flags":           p.Permissions.ValueFlags,
+		"writes.permissions.optional_value_flags":  p.Permissions.OptionalValueFlags,
+		"writes.permissions.recursive_flags":       p.Permissions.RecursiveFlags,
+		"writes.permissions.bool_flags":            p.Permissions.BoolFlags,
+		"writes.permissions.mode_operand_commands": p.Permissions.ModeOperandCommands,
+	} {
+		if err := validateStrings(field, values); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *FlagSet) validate(field string) error {
+	for name, values := range map[string][]string{
+		field + ".value_flags":          p.ValueFlags,
+		field + ".optional_value_flags": p.OptionalValueFlags,
+		field + ".bool_flags":           p.BoolFlags,
+	} {
+		if err := validateStrings(name, values); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *ResolvePolicy) validate() error {
+	if err := validateStrings("resolve.default_path", p.DefaultPath); err != nil {
 		return err
 	}
-	return validateStrings("writes.permissions.recursive_flags", p.Permissions.RecursiveFlags)
+	for _, dir := range p.DefaultPath {
+		if !strings.HasPrefix(dir, "/") {
+			return fmt.Errorf("resolve.default_path entry %q must be absolute", dir)
+		}
+	}
+	if len(p.DefaultPath) == 0 {
+		return fmt.Errorf("resolve.default_path is empty")
+	}
+	if p.MaxSymlinks <= 0 {
+		return fmt.Errorf("resolve.max_symlinks must be positive")
+	}
+	return nil
 }
 
 func (p *WrappersPolicy) validate() error {

@@ -100,8 +100,8 @@ func (t *Toolbox) executePlanAction(
 	t.executed[key] = max(t.executed[key], res.ExecutionsUsed)
 	if _, err := t.coordinator.Mutate(ctx, "", func(cur *domain.Task) error {
 		setExecutionsUsed(cur, in.PlanID, in.Index, res.ExecutionsUsed)
-		if res.WrittenPath != "" {
-			cur.WrittenPaths = appendUniquePath(cur.WrittenPaths, res.WrittenPath)
+		for _, written := range res.WrittenPaths {
+			cur.WrittenPaths = appendUniquePath(cur.WrittenPaths, written)
 		}
 		cur.Executions = append(cur.Executions, fact)
 		cur.Message = ""

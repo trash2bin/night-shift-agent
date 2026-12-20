@@ -420,7 +420,7 @@ func TestPlanRejectsBypassScriptsAndKeepsDraft(t *testing.T) {
 	const scriptPath = "/usr/local/bin/lab-cleanup-test-users"
 	h := newHarness(t,
 		target.ScriptedEntry{Argv: []string{"readlink", "-f", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte(scriptPath + "\n")}},
-		target.ScriptedEntry{Argv: []string{"stat", "-c", "%F", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("regular file\n")}},
+		target.ScriptedEntry{Argv: []string{"stat", "-c", "%F %a %d %i", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("regular file 755 1 42\n")}},
 		target.ScriptedEntry{Argv: []string{"head", "-c", "4", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("#!")}},
 	)
 	if _, err := h.call(t, "start_plan", `{}`); err != nil {
@@ -448,8 +448,7 @@ func TestPlanRejectsBypassScriptsAndKeepsDraft(t *testing.T) {
 		t.Fatalf("draft changed after bypass refusal: %+v", task.Draft)
 	}
 	for _, ev := range h.journalEvents(t) {
-		if ev.Type == "command" && ev.Content != "readlink -f -- "+scriptPath &&
-			ev.Content != "stat -c %F -- "+scriptPath && ev.Content != "head -c 4 -- "+scriptPath {
+		if ev.Type == "command" && !isPlannerReadContent(ev.Content) {
 			t.Fatalf("unexpected journal command: %+v", ev)
 		}
 	}

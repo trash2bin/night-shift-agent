@@ -229,6 +229,76 @@ func TestScriptActionJSONHashAndOldTask(t *testing.T) {
 	}
 }
 
+func TestCommandLaunchBoundaryPreviewPreconditionsAndHash(t *testing.T) {
+	action := Action{
+		Index:   1,
+		Kind:    ActionKindCommand,
+		Command: &CommandAction{Argv: []string{"true"}},
+		Reason:  "probe",
+		Repeat:  1,
+		Preview: Preview{
+			ResolvedArgv: []string{"/usr/bin/true"},
+			WritePaths:   []string{"/tmp/a", "/tmp/b"},
+			Preconditions: []Precondition{
+				{Kind: "binary_path", Target: "/usr/bin/true", Expected: "/usr/bin/true", OK: true},
+				{Kind: "binary_sha256", Target: "/usr/bin/true", Expected: "abc", OK: true},
+				{Kind: "binary_inode", Target: "/usr/bin/true", Expected: "1:2", OK: true},
+				{Kind: "binary_mode", Target: "/usr/bin/true", Expected: "755", OK: true},
+				{Kind: "writable", Target: "/tmp/a", Expected: "writable", OK: true, User: "postgres"},
+			},
+		},
+	}
+	raw, err := json.Marshal(action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"resolved_argv":["/usr/bin/true"]`,
+		`"write_paths":["/tmp/a","/tmp/b"]`,
+		`"user":"postgres"`,
+		`"kind":"binary_path"`,
+		`"kind":"writable"`,
+	} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("action JSON = %s, missing %s", raw, want)
+		}
+	}
+	withoutUser := Precondition{Kind: "writable", Target: "/tmp/a", Expected: "writable", OK: true}
+	raw, err = json.Marshal(withoutUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"user"`) {
+		t.Fatalf("empty user must be omitted: %s", raw)
+	}
+
+	baseActions := []Action{{
+		Index: 1, Kind: ActionKindCommand,
+		Command: &CommandAction{Argv: []string{"true"}}, Reason: "probe", Repeat: 1,
+	}}
+	hash := HashActions(baseActions)
+	withPreview := append([]Action(nil), baseActions...)
+	withPreview[0].Preview = action.Preview
+	if HashActions(withPreview) != hash {
+		t.Fatal("resolved_argv/write_paths/preconditions must not change plan_hash")
+	}
+
+	var old Plan
+	if err := json.Unmarshal([]byte(`{"id":"7-1","task":"7","summary":"s","risk":"low","actions":[{"index":1,"kind":"command","command":{"argv":["true"]},"repeat":1,"preview":{"diff":"","new_file":false,"size_before":0,"sha256_before":"","backup":"","rollback":"","risk_tags":[],"preconditions":[],"model_claims_mismatch":[]}}],"plan_hash":"h"}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	if len(old.Actions) != 1 || old.Actions[0].Preview.ResolvedArgv != nil || old.Actions[0].Preview.WritePaths != nil {
+		t.Fatalf("old plan preview = %+v", old.Actions)
+	}
+	if got, err := json.Marshal(Preview{}); err != nil || strings.Contains(string(got), "resolved_argv") ||
+		strings.Contains(string(got), "write_paths") {
+		t.Fatalf("empty preview JSON = %s, err=%v", got, err)
+	}
+	if Risk("high").Valid() == false {
+		t.Fatal("high risk must stay valid")
+	}
+}
+
 func TestExecutionFactScriptEchoJSON(t *testing.T) {
 	assertJSON(t, ExecutionFact{
 		PlanID: "7-1", Index: 1, Kind: ActionKindScript,

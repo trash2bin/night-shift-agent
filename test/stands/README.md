@@ -3,6 +3,18 @@
 Каталог `test/stands/<scenario>/` содержит отдельный compose-проект с общим `target` или
 собственным образом; общие помощники лежат в `common/`.
 
+## Документированное исключение: privileged и cgroup у target-стендов
+
+Стенды в `test/stands/*` и учебный `target` под профилем `lab` в корневом `docker-compose.yaml`
+поднимают systemd (и проверяют системные сценарии), поэтому их compose-файлы используют
+`privileged: true` и `cgroup: host`. Это **тестовые фикстуры**, а не поставка агента: основной
+`docker compose up` без профиля `lab` поднимает только сервис `agent`, который остаётся
+непривилегированным (`read_only`, `cap_drop: ALL`, `no-new-privileges`, без `privileged` и
+`cgroup: host`). `scripts/acceptance_lib.py::check_compose_config` проверяет отсутствие
+`privileged: true` и `cgroup: host` у `agent` и отклоняет такую поставку. Полный отказ от
+`privileged`/`cgroup: host` у стендов с systemd требует отдельного change с заменой
+systemd-контейнеров и в этот change не входит.
+
 ## Сценарные стенды с агентом
 
 `s1-nginx-down`, `s2-missing-env`, `s3-crash-loop`, `s6-rejected-plan`,

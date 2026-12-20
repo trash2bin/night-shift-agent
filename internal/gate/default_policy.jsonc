@@ -26,6 +26,16 @@
       "/dev/tcp/",
       "/dev/udp/"
     ],
+    // Потоки не являются файловой записью.
+    "stream_devices": [
+      "/dev/stdout",
+      "/dev/stderr",
+      "/dev/null"
+    ],
+    "stream_prefixes": [
+      "/dev/fd/",
+      "/proc/self/fd/"
+    ],
     // Системные корни для проверки опасных целей удаления и прав.
     "system_roots": [
       "/",
@@ -259,6 +269,181 @@
       "ash",
       "mksh"
     ],
+    // Опасные shell builtins/keywords: command не запускает их по имени без '/'.
+    "shell_names": [
+      "let",
+      "declare",
+      "typeset",
+      "local",
+      "export",
+      "readonly",
+      "unset",
+      "printf",
+      "read",
+      "eval",
+      "source",
+      ".",
+      "trap",
+      "alias",
+      "unalias",
+      "enable",
+      "bind",
+      "hash",
+      "fc",
+      "exec",
+      "command",
+      "builtin",
+      "time",
+      "if",
+      "then",
+      "else",
+      "elif",
+      "fi",
+      "for",
+      "while",
+      "until",
+      "do",
+      "done",
+      "case",
+      "esac",
+      "select",
+      "function",
+      "coproc",
+      "in",
+      "!",
+      "{",
+      "}",
+      "[[",
+      "]]"
+    ],
+    // Динамические загрузчики: запуск ими произвольного ELF-кода недоказуем.
+    "loader_prefixes": [
+      "ld.so",
+      "ld-linux"
+    ],
+    // Команды с непрозрачной записью/исполнением: пустые flags/words значат любую форму.
+    "opaque_writers": [
+      {
+        "command": "tar",
+        "flags": [
+          "-x",
+          "--extract",
+          "--get",
+          "-c",
+          "--create",
+          "-r",
+          "--append",
+          "-u",
+          "--update",
+          "--delete",
+          "--to-command",
+          "--checkpoint-action"
+        ]
+      },
+      {
+        "command": "cpio"
+      },
+      {
+        "command": "unzip"
+      },
+      {
+        "command": "zip"
+      },
+      {
+        "command": "bsdtar"
+      },
+      {
+        "command": "gzip"
+      },
+      {
+        "command": "rsync"
+      },
+      {
+        "command": "scp"
+      },
+      {
+        "command": "sftp"
+      },
+      {
+        "command": "git"
+      },
+      {
+        "command": "make"
+      },
+      {
+        "command": "xargs"
+      },
+      {
+        "command": "curl",
+        "flags": [
+          "-o",
+          "--output",
+          "-O",
+          "--remote-name",
+          "--remote-name-all",
+          "-T",
+          "--upload-file",
+          "-c",
+          "--cookie-jar",
+          "-D",
+          "--dump-header",
+          "-K",
+          "--config",
+          "-w",
+          "--write-out",
+          "--trace",
+          "--trace-ascii",
+          "--trace-config",
+          "--libcurl",
+          "--hsts",
+          "--alt-svc",
+          "--etag-save",
+          "--output-dir",
+          "--stderr",
+          "-d",
+          "--data",
+          "--data-ascii",
+          "--data-raw",
+          "--data-binary",
+          "--data-urlencode",
+          "--json",
+          "-F",
+          "--form",
+          "--form-string",
+          "-X",
+          "--request",
+          "-L",
+          "--location",
+          "--location-trusted",
+          "-x",
+          "--proxy",
+          "--preproxy",
+          "--connect-to",
+          "--resolve",
+          "--socks4",
+          "--socks4a",
+          "--socks5",
+          "--socks5-hostname"
+        ]
+      },
+      {
+        "command": "wget"
+      },
+      {
+        "command": "find",
+        "flags": [
+          "-exec",
+          "-execdir",
+          "-ok",
+          "-okdir",
+          "-delete",
+          "-fprint",
+          "-fprint0",
+          "-fls",
+          "-fprintf"
+        ]
+      }
+    ],
     "interpreters": [
       "python",
       "node",
@@ -266,7 +451,11 @@
       "perl",
       "ruby",
       "php",
-      "lua"
+      "lua",
+      "awk",
+      "gawk",
+      "mawk",
+      "nawk"
     ],
     "interpreter_prefixes": [
       "python2",
@@ -512,12 +701,6 @@
         ]
       },
       {
-        "rule": "forbidden-dd",
-        "names": [
-          "dd"
-        ]
-      },
-      {
         "rule": "forbidden-mkfs",
         "names": [
           "mkfs",
@@ -651,13 +834,52 @@
       "reset"
     ]
   },
-  // Команды записи и их опасные флаги.
+  // Команды записи, их флаги, PATH-каталоги исполняемых файлов и разбор целей записи.
   "writes": {
     "rm_command": "rm",
     "rm_forbidden_flags": [
       "--no-preserve-root"
     ],
+    "rm_flags": {
+      "value_flags": [],
+      "optional_value_flags": [
+        "--interactive",
+        "--preserve-root"
+      ],
+      "bool_flags": [
+        "-f",
+        "--force",
+        "-i",
+        "-I",
+        "-r",
+        "-R",
+        "--recursive",
+        "-d",
+        "--dir",
+        "-v",
+        "--verbose",
+        "--one-file-system",
+        "--no-preserve-root",
+        "--help",
+        "--version"
+      ]
+    },
     "tee_command": "tee",
+    "tee_flags": {
+      "value_flags": [],
+      "optional_value_flags": [
+        "--output-error"
+      ],
+      "bool_flags": [
+        "-a",
+        "--append",
+        "-i",
+        "--ignore-interrupts",
+        "-p",
+        "--help",
+        "--version"
+      ]
+    },
     // copy_like: цель — последний аргумент или все при check_all=true;
     // target_dir_flags задают каталог назначения, directory_flags — создание каталога.
     "copy_like": [
@@ -671,7 +893,54 @@
         "value_flags": [
           "-S",
           "--suffix",
-          "--backup"
+          "--no-preserve",
+          "--sparse"
+        ],
+        "optional_value_flags": [
+          "--backup",
+          "--preserve",
+          "--reflink",
+          "--context",
+          "-Z",
+          "--update"
+        ],
+        "bool_flags": [
+          "-a",
+          "--archive",
+          "--attributes-only",
+          "-b",
+          "-d",
+          "-f",
+          "--force",
+          "-H",
+          "-i",
+          "--interactive",
+          "-l",
+          "--link",
+          "-L",
+          "--dereference",
+          "-n",
+          "--no-clobber",
+          "-P",
+          "--no-dereference",
+          "-p",
+          "-R",
+          "--recursive",
+          "-r",
+          "-s",
+          "--symbolic-link",
+          "--strip-trailing-slashes",
+          "-T",
+          "--no-target-directory",
+          "-u",
+          "-v",
+          "--verbose",
+          "-x",
+          "--one-file-system",
+          "--parents",
+          "--remove-destination",
+          "--help",
+          "--version"
         ]
       },
       {
@@ -683,8 +952,32 @@
         ],
         "value_flags": [
           "-S",
-          "--suffix",
-          "--backup"
+          "--suffix"
+        ],
+        "optional_value_flags": [
+          "--backup",
+          "--context",
+          "-Z",
+          "--update"
+        ],
+        "bool_flags": [
+          "-b",
+          "-f",
+          "--force",
+          "-i",
+          "--interactive",
+          "-n",
+          "--no-clobber",
+          "-u",
+          "-v",
+          "--verbose",
+          "-T",
+          "--no-target-directory",
+          "--strip-trailing-slashes",
+          "--no-copy",
+          "--exchange",
+          "--help",
+          "--version"
         ]
       },
       {
@@ -694,20 +987,43 @@
           "-t",
           "--target-directory"
         ],
+        "directory_flags": [
+          "-d",
+          "--directory"
+        ],
         "value_flags": [
-          "-S",
-          "--suffix",
-          "--backup",
           "-m",
           "--mode",
           "-o",
           "--owner",
           "-g",
-          "--group"
+          "--group",
+          "-S",
+          "--suffix",
+          "--strip-program"
         ],
-        "directory_flags": [
-          "-d",
-          "--directory"
+        "optional_value_flags": [
+          "--backup",
+          "--context",
+          "-Z"
+        ],
+        "bool_flags": [
+          "-b",
+          "-c",
+          "-C",
+          "--compare",
+          "-D",
+          "-p",
+          "--preserve-timestamps",
+          "-s",
+          "--strip",
+          "-v",
+          "--verbose",
+          "-T",
+          "--no-target-directory",
+          "--preserve-context",
+          "--help",
+          "--version"
         ]
       },
       {
@@ -719,8 +1035,35 @@
         ],
         "value_flags": [
           "-S",
-          "--suffix",
+          "--suffix"
+        ],
+        "optional_value_flags": [
           "--backup"
+        ],
+        "bool_flags": [
+          "-s",
+          "--symbolic",
+          "-f",
+          "--force",
+          "-i",
+          "--interactive",
+          "-n",
+          "--no-dereference",
+          "-v",
+          "--verbose",
+          "-b",
+          "-d",
+          "--directory",
+          "-L",
+          "--logical",
+          "-P",
+          "--physical",
+          "-r",
+          "--relative",
+          "-T",
+          "--no-target-directory",
+          "--help",
+          "--version"
         ]
       }
     ],
@@ -732,6 +1075,14 @@
           "--size",
           "-r",
           "--reference"
+        ],
+        "bool_flags": [
+          "-c",
+          "--no-create",
+          "-o",
+          "--io-blocks",
+          "--help",
+          "--version"
         ]
       },
       {
@@ -742,6 +1093,22 @@
           "-s",
           "--size",
           "--random-source"
+        ],
+        "optional_value_flags": [
+          "-u",
+          "--remove"
+        ],
+        "bool_flags": [
+          "-f",
+          "--force",
+          "-v",
+          "--verbose",
+          "-x",
+          "--exact",
+          "-z",
+          "--zero",
+          "--help",
+          "--version"
         ]
       },
       {
@@ -751,7 +1118,19 @@
           "--date",
           "-r",
           "--reference",
-          "-t"
+          "-t",
+          "--time"
+        ],
+        "bool_flags": [
+          "-a",
+          "-c",
+          "--no-create",
+          "-f",
+          "-h",
+          "--no-dereference",
+          "-m",
+          "--help",
+          "--version"
         ]
       },
       {
@@ -759,25 +1138,55 @@
         "value_flags": [
           "-m",
           "--mode"
+        ],
+        "optional_value_flags": [
+          "-Z",
+          "--context"
+        ],
+        "bool_flags": [
+          "-p",
+          "--parents",
+          "-v",
+          "--verbose",
+          "--help",
+          "--version"
         ]
       },
       {
         "command": "unlink",
-        "value_flags": []
+        "single_operand": true,
+        "value_flags": [],
+        "bool_flags": [
+          "--help",
+          "--version"
+        ]
       },
       {
         "command": "patch",
-        "value_flags": [
-          "-i",
-          "--input",
+        "require_output": true,
+        "output_flags": [
           "-o",
-          "--output",
+          "--output"
+        ],
+        "input_flags": [
+          "-i",
+          "--input"
+        ],
+        "chdir_flags": [
+          "-d",
+          "--directory"
+        ],
+        "reject_flags": [
+          "-r",
+          "--reject-file"
+        ],
+        "value_flags": [
           "-p",
           "--strip",
-          "-d",
-          "--directory",
-          "-b",
-          "--backup",
+          "-o",
+          "--output",
+          "-i",
+          "--input",
           "-r",
           "--reject-file",
           "-B",
@@ -786,10 +1195,64 @@
           "--basename-prefix",
           "-z",
           "--suffix",
+          "-V",
+          "--version-control",
+          "-d",
+          "--directory",
+          "-D",
+          "--ifdef",
           "-F",
           "--fuzz",
-          "-V",
-          "--version-control"
+          "-x",
+          "--debug",
+          "--quoting-style",
+          "--reject-format"
+        ],
+        "optional_value_flags": [
+          "--merge"
+        ],
+        "bool_flags": [
+          "-R",
+          "--reverse",
+          "-N",
+          "--forward",
+          "--dry-run",
+          "-b",
+          "--backup",
+          "-E",
+          "--remove-empty-files",
+          "-Z",
+          "--set-utc",
+          "-T",
+          "--set-time",
+          "-f",
+          "--force",
+          "-t",
+          "--batch",
+          "-s",
+          "--silent",
+          "--quiet",
+          "-l",
+          "--ignore-whitespace",
+          "--binary",
+          "--follow-symlinks",
+          "--no-backup-if-mismatch",
+          "--backup-if-mismatch",
+          "--posix",
+          "-v",
+          "--verbose",
+          "--help",
+          "--version",
+          "-u",
+          "--unified",
+          "-c",
+          "--context",
+          "-e",
+          "--ed",
+          "-n",
+          "--normal",
+          "-a",
+          "--text"
         ]
       }
     ],
@@ -813,6 +1276,30 @@
         "--expression",
         "-f",
         "--file"
+      ],
+      "optional_value_flags": [
+        "-i",
+        "--in-place"
+      ],
+      "bool_flags": [
+        "-n",
+        "--quiet",
+        "--silent",
+        "-E",
+        "-r",
+        "--regexp-extended",
+        "-s",
+        "--separate",
+        "-z",
+        "--null-data",
+        "-u",
+        "--unbuffered",
+        "--debug",
+        "--follow-symlinks",
+        "--sandbox",
+        "--posix",
+        "--help",
+        "--version"
       ]
     },
     // permissions: recursive_flags включают проверку системных путей.
@@ -822,14 +1309,134 @@
         "chown",
         "chgrp"
       ],
+      "mode_operand_commands": [
+        "chmod"
+      ],
       "value_flags": [
-        "--reference"
+        "--reference",
+        "--from"
       ],
       "recursive_flags": [
         "-R",
         "--recursive"
+      ],
+      "bool_flags": [
+        "-c",
+        "--changes",
+        "-f",
+        "--silent",
+        "--quiet",
+        "-v",
+        "--verbose",
+        "-R",
+        "--recursive",
+        "-h",
+        "-H",
+        "-L",
+        "-P",
+        "--dereference",
+        "--no-dereference",
+        "--preserve-root",
+        "--no-preserve-root",
+        "--help",
+        "--version"
       ]
-    }
+    },
+    // output_writers: команда с флагом выходного файла (sort -o).
+    "output_writers": [
+      {
+        "command": "sort",
+        "output_flags": [
+          "-o",
+          "--output"
+        ],
+        "value_flags": [
+          "-o",
+          "--output",
+          "-k",
+          "--key",
+          "-t",
+          "--field-separator",
+          "-S",
+          "--buffer-size",
+          "-T",
+          "--temporary-directory",
+          "--parallel",
+          "--files0-from",
+          "--compress-program",
+          "--random-source",
+          "--batch-size",
+          "--sort"
+        ],
+        "bool_flags": [
+          "-b",
+          "--ignore-leading-blanks",
+          "-d",
+          "--dictionary-order",
+          "-f",
+          "--ignore-case",
+          "-g",
+          "--general-numeric-sort",
+          "-i",
+          "--ignore-nonprinting",
+          "-M",
+          "--month-sort",
+          "-h",
+          "--human-numeric-sort",
+          "-V",
+          "--version-sort",
+          "-n",
+          "--numeric-sort",
+          "-R",
+          "--random-sort",
+          "-r",
+          "--reverse",
+          "-s",
+          "--stable",
+          "-u",
+          "--unique",
+          "-z",
+          "--zero-terminated",
+          "-c",
+          "--check",
+          "-C",
+          "-m",
+          "--merge",
+          "--debug",
+          "--help",
+          "--version"
+        ]
+      }
+    ],
+    // dd: операнды key=value; запись определяется of=, неизвестный ключ — fail-closed.
+    "dd_command": "dd",
+    "dd_keywords": [
+      "if",
+      "of",
+      "ibs",
+      "obs",
+      "bs",
+      "cbs",
+      "skip",
+      "iseek",
+      "seek",
+      "oseek",
+      "count",
+      "conv",
+      "iflag",
+      "oflag",
+      "status",
+      "progress"
+    ],
+    // Системные PATH-каталоги: запись в них command запрещена.
+    "exec_dirs": [
+      "/bin",
+      "/sbin",
+      "/usr/bin",
+      "/usr/sbin",
+      "/usr/local/bin",
+      "/usr/local/sbin"
+    ]
   },
   // Обёртки, их флаги, действия и предел рекурсии.
   "wrappers": {
@@ -1107,5 +1714,13 @@
       ],
       "actions": []
     }
+  },
+  // PATH по умолчанию для env -i/command -p и лимит раскрытия симлинков.
+  "resolve": {
+    "default_path": [
+      "/bin",
+      "/usr/bin"
+    ],
+    "max_symlinks": 40
   }
 }

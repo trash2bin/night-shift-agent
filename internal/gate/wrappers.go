@@ -111,6 +111,9 @@ func (e *Engine) classifyArgs(args []arg, ctx callContext) (res Result) {
 	if res, ok := e.checkPermanent(base, args); ok {
 		return res
 	}
+	if first == base && base == "printf" && anyFlagPresent(args[1:], []string{"-v"}) {
+		return Result{Class: Forbidden, Rule: "forbidden-shell-builtin"}
+	}
 	res = e.matchArgs(args)
 	if res.Class == Read {
 		if reader, ok := e.stdinReader(base); ok {
@@ -208,94 +211,141 @@ func lookupPolicyFlag(spec OptionPolicy, flag string) (kind, action string) {
 }
 
 func scanOptions(rest []arg, spec OptionPolicy) (int, []string, string) {
-	index := 0
-	var actions []string
-	for index < len(rest) {
-		a := rest[index]
+	parser := policyOptionParser{rest: rest, spec: spec}
+	if errKind := parser.parse(); errKind != "" {
+		return 0, nil, errKind
+	}
+	return parser.index, parser.actions, ""
+}
+
+type policyOptionParser struct {
+	rest    []arg
+	spec    OptionPolicy
+	index   int
+	actions []string
+}
+
+func (p *policyOptionParser) parse() string {
+	for p.index < len(p.rest) {
+		a := p.rest[p.index]
 		if !a.static {
-			return 0, nil, "dynamic"
+			return "dynamic"
 		}
 		value := a.value
 		if value == "--" {
-			return index + 1, actions, ""
+			p.index++
+			return ""
 		}
-		if spec.LegacyAdjustment && isNiceAdjustment(value) {
-			index++
+		if p.skipLegacyAdjustment(value) {
 			continue
 		}
 		if value == "-" || !strings.HasPrefix(value, "-") {
-			return index, actions, ""
+			return ""
 		}
+		var errKind string
 		if strings.HasPrefix(value, "--") {
-			name, _, hasValue := strings.Cut(value[2:], "=")
-			flag := "--" + name
-			kind, action := lookupPolicyFlag(spec, flag)
-			switch kind {
-			case "value":
-				if hasValue {
-					index++
-					continue
-				}
-				if index+1 >= len(rest) || !rest[index+1].static {
-					return 0, nil, "value"
-				}
-				index += 2
-			case "optional":
-				index++
-			case "bool":
-				if hasValue {
-					return 0, nil, "flag"
-				}
-				index++
-			case "action":
-				if hasValue {
-					return 0, nil, "flag"
-				}
-				actions = append(actions, action)
-				index++
-			default:
-				return 0, nil, "flag"
-			}
-			continue
-		}
-		cluster := value[1:]
-		consumedNext := false
-		for j := 0; j < len(cluster); {
-			flag := "-" + string(cluster[j])
-			kind, action := lookupPolicyFlag(spec, flag)
-			switch kind {
-			case "value":
-				if j+1 < len(cluster) {
-					j = len(cluster)
-					continue
-				}
-				if index+1 >= len(rest) || !rest[index+1].static {
-					return 0, nil, "value"
-				}
-				consumedNext = true
-				j = len(cluster)
-			case "optional":
-				if j+1 < len(cluster) {
-					j = len(cluster)
-				} else {
-					j++
-				}
-			case "bool":
-				j++
-			case "action":
-				actions = append(actions, action)
-				j++
-			default:
-				return 0, nil, "flag"
-			}
-		}
-		if consumedNext {
-			index += 2
+			errKind = p.parseLongFlag(value)
 		} else {
-			index++
+			errKind = p.parseShortCluster(value)
+		}
+		if errKind != "" {
+			return errKind
 		}
 	}
-	return index, actions, ""
+	return ""
+}
+
+func (p *policyOptionParser) skipLegacyAdjustment(value string) bool {
+	if !p.spec.LegacyAdjustment || !isNiceAdjustment(value) {
+		return false
+	}
+	p.index++
+	return true
+}
+
+// Длинные флаги ищутся точно (без префикса); имя отделяется только по '='.
+func (p *policyOptionParser) parseLongFlag(value string) string {
+	name, _, hasValue := strings.Cut(value[2:], "=")
+	flag := "--" + name
+	kind, action := lookupPolicyFlag(p.spec, flag)
+	switch kind {
+	case "value":
+		return p.consumeLongValue(hasValue)
+	case "optional":
+		p.index++
+		return ""
+	case "bool":
+		if hasValue {
+			return "flag"
+		}
+		p.index++
+		return ""
+	case "action":
+		if hasValue {
+			return "flag"
+		}
+		p.actions = append(p.actions, action)
+		p.index++
+		return ""
+	default:
+		return "flag"
+	}
+}
+
+func (p *policyOptionParser) consumeLongValue(hasValue bool) string {
+	if hasValue {
+		p.index++
+		return ""
+	}
+	if p.index+1 >= len(p.rest) || !p.rest[p.index+1].static {
+		return "value"
+	}
+	p.index += 2
+	return ""
+}
+
+func (p *policyOptionParser) parseShortCluster(value string) string {
+	consumedNext, errKind := p.parseShortClusterFlags(value[1:])
+	if errKind != "" {
+		return errKind
+	}
+	if consumedNext {
+		p.index += 2
+	} else {
+		p.index++
+	}
+	return ""
+}
+
+func (p *policyOptionParser) parseShortClusterFlags(cluster string) (bool, string) {
+	consumedNext := false
+	for j := 0; j < len(cluster); {
+		flag := "-" + string(cluster[j])
+		kind, action := lookupPolicyFlag(p.spec, flag)
+		switch kind {
+		case "value":
+			if j+1 < len(cluster) {
+				j = len(cluster)
+				continue
+			}
+			if p.index+1 >= len(p.rest) || !p.rest[p.index+1].static {
+				return false, "value"
+			}
+			consumedNext = true
+			j = len(cluster)
+		case "optional":
+			_, width := shortOptionalValue(cluster, j)
+			j += width
+		case "bool":
+			j++
+		case "action":
+			p.actions = append(p.actions, action)
+			j++
+		default:
+			return false, "flag"
+		}
+	}
+	return consumedNext, ""
 }
 
 func assignmentToken(token string) (string, bool) {
@@ -517,6 +567,9 @@ func (e *Engine) IsScriptCommand(argv []string) bool {
 	unprovable := &e.policy.Unprovable
 	return slices.Contains(unprovable.Shells, base) ||
 		slices.Contains(unprovable.Interpreters, base) ||
+		slices.ContainsFunc(unprovable.LoaderPrefixes, func(prefix string) bool {
+			return strings.HasPrefix(base, prefix)
+		}) ||
 		slices.ContainsFunc(unprovable.InterpreterPrefixes, func(prefix string) bool {
 			return strings.HasPrefix(base, prefix)
 		})

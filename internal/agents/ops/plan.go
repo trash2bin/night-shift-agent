@@ -153,7 +153,7 @@ func (t *Toolbox) finishPlan(ctx context.Context, _ string, in FinishPlanInput) 
 		return struct{}{}, err
 	}
 	if task.Draft == nil || len(task.Draft.Actions) == 0 {
-		_, planErr := t.planner.Finish(ctx, task.Draft, task.ID, task.PlansCount+1, raw)
+		_, planErr := t.planner.Finish(ctx, task.Draft, task.ID, task.PlansCount+1, raw, task.WrittenPaths)
 		return struct{}{}, planErr
 	}
 	if t.limits.PlansPerTask != -1 && task.PlansCount >= t.limits.PlansPerTask {
@@ -163,7 +163,7 @@ func (t *Toolbox) finishPlan(ctx context.Context, _ string, in FinishPlanInput) 
 		return struct{}{}, fmt.Errorf("plans_limit: task already has the maximum number of accepted plans (%d)",
 			t.limits.PlansPerTask)
 	}
-	plan, err := t.planner.Finish(ctx, task.Draft, task.ID, task.PlansCount+1, raw)
+	plan, err := t.planner.Finish(ctx, task.Draft, task.ID, task.PlansCount+1, raw, task.WrittenPaths)
 	if err != nil {
 		return struct{}{}, err
 	}

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -38,6 +37,8 @@ type Classifier interface {
 	ClassifyFileWritePath(raw string) gate.Result
 	EffectiveArgv(argv []string) ([]string, bool)
 	IsScriptCommand(argv []string) bool
+	AnalyzeCommand(argv []string, stdin, cwd string) gate.CommandAnalysis
+	ExecDirs() []string
 }
 
 // Зависимости планировщика; Reader нужен для предпросмотра и предусловий,
@@ -203,23 +204,71 @@ func (p *Planner) AddActions(
 		return AddResult{}, fmt.Errorf("plan_limit: draft would have %d actions, limit %d", total, p.limits.MaxActions)
 	}
 
-	added := make([]domain.Action, 0, len(args.Actions))
+	candidates := make([]domain.Action, len(args.Actions))
 	nextIndex := len(draft.Actions) + 1
-	knownPaths := collectWrittenPaths(draft.Actions, writtenPaths)
-	for _, input := range args.Actions {
-		if input.Kind == domain.ActionKindFileWrite && input.File != nil &&
-			strings.TrimSpace(input.File.Path) != "" {
-			knownPaths = append(knownPaths, input.File.Path)
-		}
-	}
-	for _, input := range args.Actions {
-		action, err := p.parseAction(ctx, taskID, knownPaths, input, nextIndex)
+	for i, input := range args.Actions {
+		action, err := p.parseActionInput(input, nextIndex+i)
 		if err != nil {
 			return AddResult{}, err
 		}
-		added = append(added, action)
-		nextIndex++
+		candidates[i] = action
 	}
+
+	run := p.newRun(taskID)
+	knownRaw := writtenCollected(writtenPaths)
+	for _, existing := range draft.Actions {
+		paths, err := run.actionPaths(ctx, existing)
+		if err != nil {
+			return AddResult{}, err
+		}
+		if existing.Kind == domain.ActionKindCommand {
+			paths, err = run.expandCommandPaths(ctx, paths)
+			if err != nil {
+				return AddResult{}, err
+			}
+		}
+		knownRaw = append(knownRaw, paths...)
+	}
+	analyses := make([]gate.CommandAnalysis, len(candidates))
+	for i := range candidates {
+		action := candidates[i]
+		switch action.Kind {
+		case domain.ActionKindCommand:
+			analysis, err := run.staticCommand(ctx, action.Command.Argv, action.Command.Stdin)
+			if err != nil {
+				return AddResult{}, err
+			}
+			if err := checkCommandStdinShebang(action, analysis); err != nil {
+				return AddResult{}, err
+			}
+			analyses[i] = analysis
+			paths, err := run.expandCommandPaths(ctx, analysisCollectedPaths(analysis))
+			if err != nil {
+				return AddResult{}, err
+			}
+			knownRaw = append(knownRaw, paths...)
+		case domain.ActionKindFileWrite:
+			if err := p.checkFileWriteAction(action); err != nil {
+				return AddResult{}, err
+			}
+			knownRaw = append(knownRaw, collectedPath{path: action.File.Path, content: true})
+		}
+	}
+	known := makeKnownPaths(knownRaw)
+	for i := range candidates {
+		action := candidates[i]
+		switch action.Kind {
+		case domain.ActionKindCommand:
+			if err := p.validateCommandAction(ctx, run, action, analyses[i], known); err != nil {
+				return AddResult{}, err
+			}
+		case domain.ActionKindFileWrite:
+			if err := p.checkFileWriteWritable(ctx, run, action.File.Path); err != nil {
+				return AddResult{}, err
+			}
+		}
+	}
+	added := candidates
 
 	next := *draft
 	next.Actions = append(append([]domain.Action(nil), draft.Actions...), added...)
@@ -238,13 +287,7 @@ func (p *Planner) AddActions(
 	}, nil
 }
 
-func (p *Planner) parseAction(
-	ctx context.Context,
-	taskID domain.TaskID,
-	writtenPaths []string,
-	input ActionInput,
-	index int,
-) (domain.Action, error) {
+func (p *Planner) parseActionInput(input ActionInput, index int) (domain.Action, error) {
 	reason := truncateRunes(strings.TrimSpace(input.Reason), reasonMaxRunes)
 	switch input.Kind {
 	case domain.ActionKindCommand:
@@ -258,20 +301,13 @@ func (p *Planner) parseAction(
 		if err != nil {
 			return domain.Action{}, err
 		}
-		action := domain.Action{
+		return domain.Action{
 			Index:   index,
 			Kind:    domain.ActionKindCommand,
 			Command: &domain.CommandAction{Argv: append([]string(nil), input.Command.Argv...), Stdin: input.Command.Stdin},
 			Reason:  reason,
 			Repeat:  repeat,
-		}
-		if err := p.checkCommandAction(action); err != nil {
-			return domain.Action{}, err
-		}
-		if err := p.checkCommandExecutable(ctx, taskID, action.Command.Argv, writtenPaths); err != nil {
-			return domain.Action{}, err
-		}
-		return action, nil
+		}, nil
 	case domain.ActionKindFileWrite:
 		if input.File == nil || input.Command != nil || input.Script != nil {
 			return domain.Action{}, errors.New("schema_error: file_write action requires only file field")
@@ -285,17 +321,13 @@ func (p *Planner) parseAction(
 		if strings.ContainsRune(input.File.Content, 0) {
 			return domain.Action{}, errors.New("schema_error: file content must not contain NUL")
 		}
-		action := domain.Action{
+		return domain.Action{
 			Index:  index,
 			Kind:   domain.ActionKindFileWrite,
 			File:   &domain.FileAction{Path: input.File.Path, Content: input.File.Content},
 			Reason: reason,
 			Repeat: 1,
-		}
-		if err := p.checkFileWriteAction(action); err != nil {
-			return domain.Action{}, err
-		}
-		return action, nil
+		}, nil
 	case domain.ActionKindScript:
 		if input.Script == nil || input.Command != nil || input.File != nil {
 			return domain.Action{}, errors.New("schema_error: script action requires only script field")
@@ -329,6 +361,9 @@ func validateCommandInput(cmd *CommandInput) error {
 			return errors.New("schema_error: command argv must not contain NUL")
 		}
 	}
+	if strings.ContainsRune(cmd.Stdin, 0) {
+		return errors.New("schema_error: command stdin must not contain NUL")
+	}
 	return nil
 }
 
@@ -344,15 +379,6 @@ func (p *Planner) parseRepeat(value *int) (int, error) {
 		return 0, fmt.Errorf("plan_limit: repeat %d exceeds limit %d", repeat, p.limits.ActionRepeat)
 	}
 	return repeat, nil
-}
-
-func (p *Planner) checkCommandAction(action domain.Action) error {
-	line := target.CommandLine(action.Command.Argv)
-	res := p.classifier.Classify(line)
-	if res.Class == gate.Forbidden {
-		return &RuleError{Rule: res.Rule, Class: res.Class, Subject: "command " + line, Cause: res.Cause}
-	}
-	return nil
 }
 
 func (p *Planner) checkFileWriteAction(action domain.Action) error {
@@ -390,95 +416,44 @@ func (p *Planner) validateScriptAction(action domain.Action) error {
 	return nil
 }
 
-func (p *Planner) checkCommandExecutable(
-	ctx context.Context,
-	taskID domain.TaskID,
-	argv []string,
-	writtenPaths []string,
-) error {
-	effective, ok := p.classifier.EffectiveArgv(argv)
-	if !ok {
-		return errors.New("script_action_required: command wrapper cannot be resolved; use a script action")
-	}
-	if len(effective) == 0 {
-		return errors.New("script_action_required: empty command; use a script action")
-	}
-	if p.classifier.IsScriptCommand(effective) {
-		return fmt.Errorf("script_action_required: command runs %s; use a script action", effective[0])
-	}
-	if matchesWrittenPath(effective[0], writtenPaths) {
-		return fmt.Errorf("script_action_required: use a script action for %s", effective[0])
-	}
-	if !filepath.IsAbs(effective[0]) {
-		return nil
-	}
-	path := filepath.Clean(effective[0])
-	readlinkRes, err := p.read(ctx, taskID, []string{"readlink", "-f", "--", path}, nil)
-	if err != nil {
-		return fmt.Errorf("planner: resolve command path %s: %w", path, err)
-	}
-	if readlinkRes.TimedOut {
-		return fmt.Errorf("planner: resolve command path %s: timed out", path)
-	}
-	if readlinkRes.ExitCode != 0 {
-		return fmt.Errorf("script_action_required: use a script action for %s", path)
-	}
-	resolved := strings.TrimSpace(string(readlinkRes.Stdout))
-	if resolved == "" {
-		return fmt.Errorf("script_action_required: use a script action for %s", path)
-	}
-	if matchesWrittenPath(resolved, writtenPaths) {
-		return fmt.Errorf("script_action_required: use a script action for %s", path)
-	}
-	statRes, err := p.read(ctx, taskID, []string{"stat", "-c", "%F", "--", resolved}, nil)
-	if err != nil {
-		return fmt.Errorf("planner: inspect command path %s: %w", path, err)
-	}
-	if statRes.TimedOut {
-		return fmt.Errorf("planner: inspect command path %s: timed out", path)
-	}
-	if statRes.ExitCode != 0 || target.NormalizeStatType(string(statRes.Stdout)) != "regular file" {
-		return fmt.Errorf("script_action_required: use a script action for %s", path)
-	}
-	headRes, err := p.read(ctx, taskID, []string{"head", "-c", "4", "--", resolved}, nil)
-	if err != nil {
-		return fmt.Errorf("planner: inspect command path %s: %w", path, err)
-	}
-	if headRes.TimedOut {
-		return fmt.Errorf("planner: inspect command path %s: timed out", path)
-	}
-	if headRes.ExitCode != 0 {
-		return fmt.Errorf("script_action_required: use a script action for %s", path)
-	}
-	if !bytes.Equal(headRes.Stdout, []byte{0x7f, 'E', 'L', 'F'}) {
-		return fmt.Errorf("script_action_required: use a script action for %s", path)
-	}
-	return nil
-}
-
-func matchesWrittenPath(candidate string, writtenPaths []string) bool {
-	clean := filepath.Clean(candidate)
-	base := filepath.Base(clean)
-	for _, written := range writtenPaths {
-		cleanWritten := filepath.Clean(written)
-		if clean == cleanWritten {
-			return true
-		}
-		if !filepath.IsAbs(candidate) && base == filepath.Base(cleanWritten) {
-			return true
-		}
-	}
-	return false
-}
-
-func collectWrittenPaths(actions []domain.Action, writtenPaths []string) []string {
-	out := append([]string(nil), writtenPaths...)
-	for _, action := range actions {
-		if action.Kind == domain.ActionKindFileWrite && action.File != nil {
-			out = append(out, action.File.Path)
+// actionPaths возвращает уже вычисленные пути записи сохранённого действия черновика.
+func writtenCollected(paths []string) []collectedPath {
+	out := make([]collectedPath, 0, len(paths))
+	for _, path := range paths {
+		if path != "" {
+			out = append(out, collectedPath{path: path, content: true})
 		}
 	}
 	return out
+}
+
+func (r *planRun) actionPaths(ctx context.Context, action domain.Action) ([]collectedPath, error) {
+	switch action.Kind {
+	case domain.ActionKindFileWrite:
+		if action.File == nil || action.File.Path == "" {
+			return nil, nil
+		}
+		return []collectedPath{{path: action.File.Path, content: true}}, nil
+	case domain.ActionKindCommand:
+		if action.Command == nil {
+			return nil, nil
+		}
+		cwd := ""
+		if r.cwdKnown {
+			cwd = r.cwd
+		}
+		analysis := r.p.classifier.AnalyzeCommand(action.Command.Argv, action.Command.Stdin, cwd)
+		if analysis.NeedsCwd && !r.cwdKnown {
+			resolved, err := r.targetCwd(ctx)
+			if err != nil {
+				return nil, err
+			}
+			analysis = r.p.classifier.AnalyzeCommand(action.Command.Argv, action.Command.Stdin, resolved)
+		}
+		return analysisCollectedPaths(analysis), nil
+	default:
+		return nil, nil
+	}
 }
 
 // Схема аргументов finish_plan; риск модель не передаёт, лишнее поле отклоняется.
@@ -494,6 +469,7 @@ func (p *Planner) Finish(
 	taskID domain.TaskID,
 	planSeq int,
 	rawArgs []byte,
+	writtenPaths []string,
 ) (domain.Plan, error) {
 	if draft == nil {
 		return domain.Plan{}, errors.New("no_open_draft: plan draft is not open")
@@ -514,18 +490,53 @@ func (p *Planner) Finish(
 
 	actions := make([]domain.Action, len(draft.Actions))
 	copy(actions, draft.Actions)
-	knownPaths := collectWrittenPaths(actions, nil)
 	for i := range actions {
-		action := &actions[i]
-		if err := p.validateStoredAction(action); err != nil {
+		if err := p.validateStoredActionSchema(&actions[i]); err != nil {
 			return domain.Plan{}, err
 		}
-		if action.Kind == domain.ActionKindCommand {
-			if err := p.checkCommandExecutable(ctx, taskID, action.Command.Argv, knownPaths); err != nil {
+	}
+	run := p.newRun(taskID)
+	knownRaw := writtenCollected(writtenPaths)
+	analyses := make([]gate.CommandAnalysis, len(actions))
+	for i := range actions {
+		action := &actions[i]
+		switch action.Kind {
+		case domain.ActionKindCommand:
+			analysis, err := run.staticCommand(ctx, action.Command.Argv, action.Command.Stdin)
+			if err != nil {
 				return domain.Plan{}, err
 			}
+			if err := checkCommandStdinShebang(*action, analysis); err != nil {
+				return domain.Plan{}, err
+			}
+			analyses[i] = analysis
+			paths, err := run.expandCommandPaths(ctx, analysisCollectedPaths(analysis))
+			if err != nil {
+				return domain.Plan{}, err
+			}
+			knownRaw = append(knownRaw, paths...)
+		case domain.ActionKindFileWrite:
+			if err := p.checkFileWriteAction(*action); err != nil {
+				return domain.Plan{}, err
+			}
+			knownRaw = append(knownRaw, collectedPath{path: action.File.Path, content: true})
 		}
-		preview, err := p.previewAction(ctx, taskID, planSeq, *action)
+	}
+	known := makeKnownPaths(knownRaw)
+	for i := range actions {
+		action := &actions[i]
+		var preview domain.Preview
+		var err error
+		switch action.Kind {
+		case domain.ActionKindCommand:
+			preview, err = p.previewCommand(ctx, run, *action, analyses[i], known)
+		case domain.ActionKindFileWrite:
+			preview, err = p.previewFileWrite(ctx, taskID, planSeq, *action)
+		case domain.ActionKindScript:
+			preview, err = p.previewScript(ctx, taskID, *action)
+		default:
+			err = fmt.Errorf("schema_error: unknown action kind %q", action.Kind)
+		}
 		if err != nil {
 			return domain.Plan{}, err
 		}
@@ -550,7 +561,7 @@ func (p *Planner) Finish(
 	return plan, nil
 }
 
-func (p *Planner) validateStoredAction(action *domain.Action) error {
+func (p *Planner) validateStoredActionSchema(action *domain.Action) error {
 	if action.Index < 1 {
 		return fmt.Errorf("schema_error: action index %d must be 1-based", action.Index)
 	}
@@ -569,7 +580,7 @@ func (p *Planner) validateStoredAction(action *domain.Action) error {
 		if action.Repeat < 1 || exceeds(action.Repeat, p.limits.ActionRepeat) {
 			return fmt.Errorf("plan_limit: repeat %d out of range 1..%d", action.Repeat, p.limits.ActionRepeat)
 		}
-		return p.checkCommandAction(*action)
+		return nil
 	case domain.ActionKindFileWrite:
 		if action.File == nil || action.Command != nil || action.Script != nil {
 			return errors.New("schema_error: file_write action requires file field only")
@@ -577,8 +588,14 @@ func (p *Planner) validateStoredAction(action *domain.Action) error {
 		if action.Repeat != 0 && action.Repeat != 1 {
 			return fmt.Errorf("schema_error: file_write repeat %d is not accepted", action.Repeat)
 		}
+		if strings.TrimSpace(action.File.Path) == "" {
+			return errors.New("schema_error: file path must not be empty")
+		}
+		if strings.ContainsRune(action.File.Content, 0) {
+			return errors.New("schema_error: file content must not contain NUL")
+		}
 		action.Repeat = 1
-		return p.checkFileWriteAction(*action)
+		return nil
 	case domain.ActionKindScript:
 		if action.Script == nil || action.Command != nil || action.File != nil {
 			return errors.New("schema_error: script action requires script field only")
@@ -592,24 +609,6 @@ func (p *Planner) validateStoredAction(action *domain.Action) error {
 		return p.validateScriptAction(*action)
 	default:
 		return fmt.Errorf("schema_error: unknown action kind %q", action.Kind)
-	}
-}
-
-func (p *Planner) previewAction(
-	ctx context.Context,
-	taskID domain.TaskID,
-	planSeq int,
-	action domain.Action,
-) (domain.Preview, error) {
-	switch action.Kind {
-	case domain.ActionKindCommand:
-		return p.previewCommand(ctx, taskID, action)
-	case domain.ActionKindFileWrite:
-		return p.previewFileWrite(ctx, taskID, planSeq, action)
-	case domain.ActionKindScript:
-		return p.previewScript(ctx, taskID, action)
-	default:
-		return domain.Preview{}, fmt.Errorf("schema_error: unknown action kind %q", action.Kind)
 	}
 }
 

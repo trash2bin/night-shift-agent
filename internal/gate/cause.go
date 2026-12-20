@@ -45,6 +45,24 @@ func quoteCauseArg(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
+func nodeSource(node syntax.Node) string {
+	if node == nil {
+		return ""
+	}
+	var buf bytes.Buffer
+	if err := syntax.NewPrinter().Print(&buf, node); err != nil {
+		return ""
+	}
+	return normalizeCause(buf.String())
+}
+
+func nodeCause(node syntax.Node, fallback string) string {
+	if cause := nodeSource(node); cause != "" {
+		return cause
+	}
+	return normalizeCause(fallback)
+}
+
 func wordSource(w *syntax.Word) string {
 	if w == nil {
 		return ""

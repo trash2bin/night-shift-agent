@@ -192,7 +192,7 @@ func TestComponentBackupChangeRestore(t *testing.T) {
 	if _, err := pl.AddActions(ctx, "1", &draft, nil, addArgs); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := pl.Finish(ctx, &draft, "1", 1, []byte(`{"summary":"component update"}`))
+	plan, err := pl.Finish(ctx, &draft, "1", 1, []byte(`{"summary":"component update"}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -663,7 +663,7 @@ func TestComponentScriptActionBashAndPython(t *testing.T) {
 	if _, err := pl.AddActions(ctx, "1", &draft, nil, addArgs); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := pl.Finish(ctx, &draft, "1", 1, []byte(`{"summary":"component scripts"}`))
+	plan, err := pl.Finish(ctx, &draft, "1", 1, []byte(`{"summary":"component scripts"}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -734,7 +734,7 @@ func TestComponentScriptActionBashAndPython(t *testing.T) {
 	if _, err := pl.AddActions(ctx, "2", &staleDraft, nil, staleArgs); err != nil {
 		t.Fatal(err)
 	}
-	stalePlan, err := pl.Finish(ctx, &staleDraft, "2", 1, []byte(`{"summary":"stale script"}`))
+	stalePlan, err := pl.Finish(ctx, &staleDraft, "2", 1, []byte(`{"summary":"stale script"}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -767,4 +767,210 @@ func TestComponentScriptActionBashAndPython(t *testing.T) {
 			t.Fatalf("stale script executed: %+v", event)
 		}
 	}
+}
+
+func componentPlanner(
+	t *testing.T,
+	dir string,
+	ssh *target.SSH,
+	journalPath string,
+) (*planner.Planner, *journal.Writer, *journal.Outputs) {
+	t.Helper()
+	writer, err := journal.Open(journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outputs, err := journal.NewOutputs(filepath.Join(dir, "outputs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloader, _, err := gate.NewReloader("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl, err := planner.New(planner.Options{
+		Limits: planner.Limits{
+			MaxActions: 10, AddBatchMax: 10, AddCallsMax: 5, ActionRepeat: 3,
+		},
+		Classifier: reloader, Reader: ssh, Journal: writer, Outputs: outputs,
+		BackupsRoot: filepath.Join(dir, "backups"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pl, writer, outputs
+}
+
+func TestComponentApprovedCommandUsesResolvedArgv(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	ssh := openSSH(t, dir)
+	journalPath := filepath.Join(dir, "journal.jsonl")
+	pl, writer, outputs := componentPlanner(t, dir, ssh, journalPath)
+	t.Cleanup(func() { _ = writer.Close() })
+
+	draft := pl.StartDraft("component true")
+	addArgs := json.RawMessage(`{"actions":[{"kind":"command","command":{"argv":["true"]},"reason":"probe"}]}`)
+	if _, err := pl.AddActions(ctx, "1", &draft, nil, addArgs); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := pl.Finish(ctx, &draft, "1", 1, []byte(`{"summary":"component true"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Actions) != 1 {
+		t.Fatalf("plan actions = %+v", plan.Actions)
+	}
+	resolved := plan.Actions[0].Preview.ResolvedArgv
+	if len(resolved) != 1 || !strings.HasPrefix(resolved[0], "/") || strings.Join(resolved, " ") == "true" {
+		t.Fatalf("resolved argv = %v, want absolute resolved true", resolved)
+	}
+	exec, err := executor.New(executor.Options{
+		Host: componentHost, Reader: ssh, Executor: ssh, Journal: writer,
+		Outputs: outputs, Lock: executor.NewChangeLock(),
+		CommandTimeout: config.DefaultConfig().CommandTimeoutMax.Duration(), Logger: discardLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := domain.Task{
+		ID: "1", State: domain.StateExecuting, Plan: &plan,
+		Decision: &domain.Decision{
+			PlanID: plan.ID, PlanHash: plan.PlanHash, Decision: domain.DecisionApprove,
+		},
+	}
+	if err := executor.ApprovePlan(&task, false); err != nil {
+		t.Fatal(err)
+	}
+	res, err := exec.ExecuteAction(ctx, &task, plan.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ExitCode != 0 || res.Action.Command == nil ||
+		strings.Join(res.Action.Command.Argv, " ") != "true" {
+		t.Fatalf("approved command result = %+v", res)
+	}
+	events, err := journal.Read(journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundOriginal := false
+	for _, event := range events {
+		if event.Type == journal.TypeCommand && event.Actor == journal.ActorOps &&
+			event.Content == "true" && event.ExitCode != nil && *event.ExitCode == 0 {
+			foundOriginal = true
+		}
+	}
+	if !foundOriginal {
+		t.Fatalf("journal missing original argv execution event: %+v", events)
+	}
+}
+
+func TestComponentCommandBuiltinRejectedBeforeSSH(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	ssh := openSSH(t, dir)
+	marker := fmt.Sprintf("/tmp/component-let-marker-%d", time.Now().UnixNano())
+	cleanupRemote(t, ssh, marker)
+
+	pl, writer, _ := componentPlanner(t, dir, ssh, filepath.Join(dir, "journal.jsonl"))
+	t.Cleanup(func() { _ = writer.Close() })
+	for _, payload := range []string{
+		`{"actions":[{"kind":"command","command":{"argv":["let","x[$(touch ` + marker + `)]=1"]}}]}`,
+		`{"actions":[{"kind":"command","command":{"argv":["declare","-a","a[$(touch ` + marker + `)]=1"]}}]}`,
+		`{"actions":[{"kind":"command","command":{"argv":["printf","-v","a[$(touch ` + marker + `)]","x"]}}]}`,
+	} {
+		draft := pl.StartDraft("builtin")
+		_, err := pl.AddActions(ctx, "1", &draft, nil, []byte(payload))
+		if err == nil || !strings.Contains(err.Error(), "script_action_required") {
+			t.Fatalf("payload %s err = %v, want script_action_required", payload, err)
+		}
+		if len(draft.Actions) != 0 {
+			t.Fatalf("draft changed after refusal: %+v", draft)
+		}
+	}
+	if res, err := ssh.Read(ctx, target.Command{Argv: []string{"stat", "-c", "%F", "--", marker}}); err == nil && res.ExitCode == 0 {
+		t.Fatalf("shell builtin marker was created on target")
+	}
+}
+
+func TestComponentBinaryTamperedAfterApprovalIsStale(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	ssh := openSSH(t, dir)
+	elf := readRemote(t, ctx, ssh, "/usr/bin/true")
+	toolPath := fmt.Sprintf("/tmp/component-tool-%d", time.Now().UnixNano())
+	writeRemote(t, ctx, ssh, toolPath, elf)
+	cleanupRemote(t, ssh, toolPath)
+	if _, err := ssh.Exec(ctx, target.Command{Argv: []string{"chmod", "755", toolPath}}); err != nil {
+		t.Fatal(err)
+	}
+
+	pl, writer, outputs := componentPlanner(t, dir, ssh, filepath.Join(dir, "journal.jsonl"))
+	t.Cleanup(func() { _ = writer.Close() })
+	exec, err := executor.New(executor.Options{
+		Host: componentHost, Reader: ssh, Executor: ssh, Journal: writer,
+		Outputs: outputs, Lock: executor.NewChangeLock(),
+		CommandTimeout: config.DefaultConfig().CommandTimeoutMax.Duration(), Logger: discardLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newTask := func(t *testing.T, plan domain.Plan) domain.Task {
+		t.Helper()
+		task := domain.Task{
+			ID: "1", State: domain.StateExecuting, Plan: &plan,
+			Decision: &domain.Decision{
+				PlanID: plan.ID, PlanHash: plan.PlanHash, Decision: domain.DecisionApprove,
+			},
+		}
+		if err := executor.ApprovePlan(&task, false); err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	buildPlan := func(t *testing.T, reason string) domain.Plan {
+		t.Helper()
+		draft := pl.StartDraft(reason)
+		payload := fmt.Sprintf(`{"actions":[{"kind":"command","command":{"argv":["%s"]},"reason":"%s"}]}`, toolPath, reason)
+		if _, err := pl.AddActions(ctx, "1", &draft, nil, []byte(payload)); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := pl.Finish(ctx, &draft, "1", 2, []byte(`{}`), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan
+	}
+
+	t.Run("content replaced", func(t *testing.T) {
+		plan := buildPlan(t, "content")
+		task := newTask(t, plan)
+		falseElf := readRemote(t, ctx, ssh, "/usr/bin/false")
+		writeRemote(t, ctx, ssh, toolPath, falseElf)
+		if _, err := ssh.Exec(ctx, target.Command{Argv: []string{"chmod", "755", toolPath}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := exec.ExecuteAction(ctx, &task, plan.ID, 1); !errors.Is(err, executor.ErrPlanStale) {
+			t.Fatalf("tampered binary err = %v, want ErrPlanStale", err)
+		}
+		if task.Pool[0].ExecutionsUsed != 0 {
+			t.Fatalf("stale action marked used: %+v", task.Pool)
+		}
+		writeRemote(t, ctx, ssh, toolPath, elf)
+		if _, err := ssh.Exec(ctx, target.Command{Argv: []string{"chmod", "755", toolPath}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("mode changed", func(t *testing.T) {
+		plan := buildPlan(t, "mode")
+		task := newTask(t, plan)
+		if _, err := ssh.Exec(ctx, target.Command{Argv: []string{"chmod", "700", toolPath}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := exec.ExecuteAction(ctx, &task, plan.ID, 1); !errors.Is(err, executor.ErrPlanStale) {
+			t.Fatalf("mode changed err = %v, want ErrPlanStale", err)
+		}
+	})
 }

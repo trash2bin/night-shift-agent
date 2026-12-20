@@ -14,7 +14,7 @@ type Risk string
 const (
 	RiskLow    Risk = "low"    // только теги без записи на сервер
 	RiskMedium Risk = "medium" // есть запись: config_write, file_overwrite, new_file или package_install
-	RiskHigh   Risk = "high"   // есть service_restart, target_script или data_write
+	RiskHigh   Risk = "high"   // есть service_restart, target_script, executable_write или data_write
 )
 
 // Сообщает, входит ли значение в словарь low/medium/high.
@@ -64,21 +64,25 @@ type ScriptAction struct {
 
 // Предпросмотр действия, посчитанный кодом до одобрения плана. Модель эти поля не задаёт.
 type Preview struct {
-	Diff                string         `json:"diff"`                  // unified diff a/ b/, 3 строки контекста
-	NewFile             bool           `json:"new_file"`              // файла до записи не существовало
-	SizeBefore          int            `json:"size_before"`           // размер оригинала в байтах
-	SHA256Before        string         `json:"sha256_before"`         // hex sha256 оригинала
-	Backup              string         `json:"backup"`                // путь к бэкапу оригинала на volume состояния
-	Rollback            string         `json:"rollback"`              // как откатить действие
-	RiskTags            []string       `json:"risk_tags"`             // теги риска по словарю контракта
-	Preconditions       []Precondition `json:"preconditions"`         // проверенные предусловия
-	ModelClaimsMismatch []string       `json:"model_claims_mismatch"` // расхождения цифр модели с посчитанными кодом
+	Diff                string         `json:"diff"`                    // unified diff a/ b/, 3 строки контекста
+	NewFile             bool           `json:"new_file"`                // файла до записи не существовало
+	SizeBefore          int            `json:"size_before"`             // размер оригинала в байтах
+	SHA256Before        string         `json:"sha256_before"`           // hex sha256 оригинала
+	Backup              string         `json:"backup"`                  // путь к бэкапу оригинала на volume состояния
+	Rollback            string         `json:"rollback"`                // как откатить действие
+	RiskTags            []string       `json:"risk_tags"`               // теги риска по словарю контракта
+	Preconditions       []Precondition `json:"preconditions"`           // проверенные предусловия
+	ModelClaimsMismatch []string       `json:"model_claims_mismatch"`   // расхождения цифр модели с посчитанными кодом
+	ResolvedArgv        []string       `json:"resolved_argv,omitempty"` // argv с абсолютными путями исполняемых слотов
+	WritePaths          []string       `json:"write_paths,omitempty"`   // вычисленные цели записи действия
 }
 
-// Проверенное предусловие действия: unit, dir, file, content_sha256 или executable.
+// Проверенное предусловие действия: unit, dir, file, content_sha256, executable,
+// binary_path, binary_sha256, binary_inode, binary_mode или writable.
 type Precondition struct {
-	Kind     string `json:"kind"`     // unit | dir | file | content_sha256 | executable
-	Target   string `json:"target"`   // что проверяется: имя юнита, путь и т. п.
-	Expected string `json:"expected"` // ожидаемое значение
-	OK       bool   `json:"ok"`       // предусловие выполнено на момент предпросмотра
+	Kind     string `json:"kind"`           // вид предусловия по словарю контракта
+	Target   string `json:"target"`         // что проверяется: имя юнита, путь и т. п.
+	Expected string `json:"expected"`       // ожидаемое значение
+	OK       bool   `json:"ok"`             // предусловие выполнено на момент предпросмотра
+	User     string `json:"user,omitempty"` // эффективный пользователь; пусто — текущий SSH-пользователь
 }

@@ -159,6 +159,8 @@ func (s *SSH) run(ctx context.Context, cmd Command) (Result, error) {
 		}
 	}()
 
+	// sshd разбирает строку login shell пользователя: CommandLine квотирует argv как данные,
+	// а планировщик/исполнитель передают сюда абсолютный ResolvedArgv проверенного ELF.
 	runErr := session.Run(CommandLine(cmd.Argv))
 	result := Result{
 		Stdout:    stdout.bytes(),

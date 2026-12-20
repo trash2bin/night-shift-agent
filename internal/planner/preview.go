@@ -13,31 +13,72 @@ import (
 	"strings"
 
 	"github.com/trash2bin/night-shift-agent/internal/domain"
+	"github.com/trash2bin/night-shift-agent/internal/gate"
 	"github.com/trash2bin/night-shift-agent/internal/target"
 )
 
 // Признак отсутствия файла в stderr stat; остальное — ошибка чтения (fail-closed).
 const statNotFoundMessage = "No such file or directory"
 
-func (p *Planner) previewCommand(ctx context.Context, task domain.TaskID, action domain.Action) (domain.Preview, error) {
+func (p *Planner) previewCommand(
+	ctx context.Context,
+	run *planRun,
+	action domain.Action,
+	analysis gate.CommandAnalysis,
+	known []knownPath,
+) (domain.Preview, error) {
 	argv := action.Command.Argv
-	effective, ok := p.classifier.EffectiveArgv(argv)
-	if !ok {
-		effective = argv
+	if err := checkCommandStdinShebang(action, analysis); err != nil {
+		return domain.Preview{}, err
 	}
-	evaluated, err := target.EvaluatePreconditions(ctx, taskReader{p: p, task: task}, inferCommandPreconditions(effective))
+	infos, err := run.resolveCommandSlots(ctx, analysis, known, true)
 	if err != nil {
 		return domain.Preview{}, err
 	}
-	if failed := failedPreconditions(evaluated); len(failed) > 0 {
-		return domain.Preview{}, &PreconditionError{Preconditions: failed}
+	writes, err := p.prepareCommandWrites(ctx, run, action, analysis, known, true)
+	if err != nil {
+		return domain.Preview{}, err
+	}
+	preconditions, err := run.buildPreconditions(ctx, infos, analysis.Effective, writes.writable)
+	if err != nil {
+		return domain.Preview{}, err
 	}
 	return domain.Preview{
 		Rollback:            commandRollback(argv),
-		RiskTags:            commandRiskTags(effective),
-		Preconditions:       evaluated,
+		RiskTags:            writes.riskTags,
+		Preconditions:       preconditions,
 		ModelClaimsMismatch: []string{},
+		ResolvedArgv:        buildResolvedArgv(argv, infos),
+		WritePaths:          writes.paths,
 	}, nil
+}
+
+func (p *Planner) validateCommandAction(
+	ctx context.Context,
+	run *planRun,
+	action domain.Action,
+	analysis gate.CommandAnalysis,
+	known []knownPath,
+) error {
+	if err := checkCommandStdinShebang(action, analysis); err != nil {
+		return err
+	}
+	if _, err := run.resolveCommandSlots(ctx, analysis, known, false); err != nil {
+		return err
+	}
+	_, err := p.prepareCommandWrites(ctx, run, action, analysis, known, false)
+	return err
+}
+
+func checkCommandStdinShebang(action domain.Action, analysis gate.CommandAnalysis) error {
+	if action.Command.Stdin == "" || !hasShebangPrefix(action.Command.Stdin) {
+		return nil
+	}
+	if !targetHasFromStdin(analysis) {
+		return nil
+	}
+	return fmt.Errorf("script_action_required: use a script action for stdin content of %s",
+		target.CommandLine(action.Command.Argv))
 }
 
 const scriptRollback = "no automatic rollback: script actions are not reversed; propose a new plan"
@@ -94,6 +135,7 @@ func (p *Planner) previewFileWrite(
 		RiskTags:            fileWriteRiskTags(filePath, !exists),
 		Preconditions:       preconditions,
 		ModelClaimsMismatch: []string{},
+		WritePaths:          []string{filepath.Clean(filePath)},
 	}
 	if exists {
 		oldHash := sha256Hex(oldContent)
@@ -134,6 +176,15 @@ func (p *Planner) fileWritePreconditions(
 		return nil, err
 	}
 	preconditions = append(preconditions, checked[0])
+	if failed := failedPreconditions(preconditions); len(failed) > 0 {
+		return nil, &PreconditionError{Preconditions: failed}
+	}
+	writablePre := domain.Precondition{Kind: "writable", Target: filePath, Expected: target.ExpectedWritable}
+	checkedWritable, err := target.EvaluatePreconditions(ctx, taskReader{p: p, task: task}, []domain.Precondition{writablePre})
+	if err != nil {
+		return nil, err
+	}
+	preconditions = append(preconditions, checkedWritable[0])
 	if failed := failedPreconditions(preconditions); len(failed) > 0 {
 		return nil, &PreconditionError{Preconditions: failed}
 	}

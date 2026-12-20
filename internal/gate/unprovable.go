@@ -39,6 +39,11 @@ func (e *Engine) checkUnprovable(base string, args []arg) (Result, bool) {
 	if rule, ok := unprovable.Commands[base]; ok {
 		return Result{Class: Forbidden, Rule: rule}, true
 	}
+	if slices.ContainsFunc(unprovable.LoaderPrefixes, func(prefix string) bool {
+		return strings.HasPrefix(base, prefix)
+	}) {
+		return Result{Class: Forbidden, Rule: "unprovable-loader"}, true
+	}
 	if slices.Contains(unprovable.Interpreters, base) ||
 		slices.ContainsFunc(unprovable.InterpreterPrefixes, func(prefix string) bool {
 			return strings.HasPrefix(base, prefix)

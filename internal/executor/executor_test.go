@@ -68,7 +68,7 @@ func commandAction(index int, argv []string, reason string, repeat int, pre ...d
 		Command: &domain.CommandAction{Argv: argv},
 		Reason:  reason,
 		Repeat:  repeat,
-		Preview: domain.Preview{Preconditions: pre, RiskTags: []string{}},
+		Preview: domain.Preview{Preconditions: pre, RiskTags: []string{}, ResolvedArgv: append([]string(nil), argv...)},
 	}
 }
 
@@ -846,8 +846,8 @@ func TestExecuteFileWriteReturnsWrittenPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.WrittenPath != resolved {
-		t.Fatalf("written path = %q, want %q", res.WrittenPath, resolved)
+	if len(res.WrittenPaths) != 1 || res.WrittenPaths[0] != resolved {
+		t.Fatalf("written paths = %v, want [%q]", res.WrittenPaths, resolved)
 	}
 }
 

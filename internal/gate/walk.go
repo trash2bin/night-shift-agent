@@ -209,14 +209,10 @@ func (w *walker) command(cmd syntax.Command, ctx callContext) {
 		w.merge(Result{Class: Mutate, Rule: "shell-construct", Cause: "arithmetic"})
 		w.substs(cmd, ctx)
 	case *syntax.DeclClause:
-		variant := "declaration"
-		if c.Variant != nil && c.Variant.Value != "" {
-			variant = "declaration " + c.Variant.Value
-		}
-		w.merge(Result{Class: Mutate, Rule: "shell-construct", Cause: variant})
+		w.merge(Result{Class: Forbidden, Rule: "forbidden-shell-builtin", Cause: nodeCause(cmd, "declaration")})
 		w.substs(cmd, ctx)
 	case *syntax.LetClause:
-		w.merge(Result{Class: Mutate, Rule: "shell-construct", Cause: "let"})
+		w.merge(Result{Class: Forbidden, Rule: "forbidden-shell-builtin", Cause: nodeCause(cmd, "let")})
 		w.substs(cmd, ctx)
 	case *syntax.TestDecl:
 		w.merge(Result{Class: Mutate, Rule: "shell-construct", Cause: "test-declaration"})

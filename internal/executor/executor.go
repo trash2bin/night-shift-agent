@@ -125,7 +125,7 @@ type ExecutionResult struct {
 	DurationMS      int        `json:"duration_ms"`
 	ExecutionsUsed  int        `json:"executions_used"`
 	ExecutionsLimit int        `json:"executions_limit"`
-	WrittenPath     string     `json:"-"`
+	WrittenPaths    []string   `json:"-"`
 }
 
 func locateAction(task *domain.Task, planID string, index int) (*domain.ApprovedAction, error) {
@@ -195,7 +195,7 @@ func (e *Executor) ExecuteAction(ctx context.Context, task *domain.Task, planID 
 
 	action := entry.Action
 	start := time.Now()
-	res, exitCode, writtenPath, execErr := e.execute(ctx, task.ID, action)
+	res, exitCode, writtenPaths, execErr := e.execute(ctx, task.ID, entry)
 	duration := time.Since(start)
 	if execErr != nil {
 		return ExecutionResult{}, execErr
@@ -219,7 +219,7 @@ func (e *Executor) ExecuteAction(ctx context.Context, task *domain.Task, planID 
 		DurationMS:      int(duration.Milliseconds()),
 		ExecutionsUsed:  entry.ExecutionsUsed,
 		ExecutionsLimit: entry.Repeat,
-		WrittenPath:     writtenPath,
+		WrittenPaths:    writtenPaths,
 	}, nil
 }
 
@@ -242,41 +242,54 @@ func (e *Executor) LockHolder() (domain.TaskID, bool) {
 func (e *Executor) execute(
 	ctx context.Context,
 	taskID domain.TaskID,
-	action domain.Action,
-) (target.Result, int, string, error) {
+	entry *domain.ApprovedAction,
+) (target.Result, int, []string, error) {
+	action := entry.Action
 	switch action.Kind {
 	case domain.ActionKindCommand:
-		return e.executeCommand(ctx, taskID, action)
+		return e.executeCommand(ctx, taskID, entry)
 	case domain.ActionKindFileWrite:
 		return e.executeFileWrite(ctx, taskID, action)
 	case domain.ActionKindScript:
 		return e.executeScript(ctx, taskID, action)
 	default:
-		return target.Result{}, 0, "", fmt.Errorf("executor: unknown action kind %q", action.Kind)
+		return target.Result{}, 0, nil, fmt.Errorf("executor: unknown action kind %q", action.Kind)
 	}
 }
 
 func (e *Executor) executeCommand(
 	ctx context.Context,
 	taskID domain.TaskID,
-	action domain.Action,
-) (target.Result, int, string, error) {
+	entry *domain.ApprovedAction,
+) (target.Result, int, []string, error) {
+	action := entry.Action
+	if action.Command == nil {
+		return target.Result{}, 0, nil, errors.New("executor: command action is missing command")
+	}
+	resolvedArgv := entry.Preview.ResolvedArgv
+	if len(resolvedArgv) == 0 {
+		return target.Result{}, 0, nil, fmt.Errorf("%w: command action has no resolved argv", ErrPlanStale)
+	}
 	execCtx, cancel := context.WithTimeout(ctx, e.commandTimeout)
 	defer cancel()
 	journaled := &JournaledExecutor{Executor: e.executor, Recorder: e.recorder, Task: taskID, Actor: journal.ActorOps}
-	cmd := target.Command{Argv: action.Command.Argv, Stdin: []byte(action.Command.Stdin)}
-	res, err := journaled.Exec(execCtx, cmd)
+	cmd := target.Command{Argv: append([]string(nil), resolvedArgv...), Stdin: []byte(action.Command.Stdin)}
+	res, err := journaled.ExecLabeled(execCtx, cmd, target.CommandLine(action.Command.Argv))
 	res = mapExecutionResult(res, err)
-	return res, res.ExitCode, "", nil
+	if err != nil && !target.IsTimeoutError(err) && !res.TimedOut {
+		return res, res.ExitCode, nil, nil
+	}
+	paths := append([]string(nil), entry.Preview.WritePaths...)
+	return res, res.ExitCode, paths, nil
 }
 
 func (e *Executor) executeScript(
 	ctx context.Context,
 	taskID domain.TaskID,
 	action domain.Action,
-) (target.Result, int, string, error) {
+) (target.Result, int, []string, error) {
 	if action.Script == nil {
-		return target.Result{}, 0, "", errors.New("executor: script action is missing script")
+		return target.Result{}, 0, nil, errors.New("executor: script action is missing script")
 	}
 	interpreter := action.Script.Interpreter
 	var argv []string
@@ -286,10 +299,10 @@ func (e *Executor) executeScript(
 	case "python3":
 		argv = []string{interpreter, "-"}
 	default:
-		return target.Result{}, 0, "", fmt.Errorf("executor: unsupported script interpreter %q", interpreter)
+		return target.Result{}, 0, nil, fmt.Errorf("executor: unsupported script interpreter %q", interpreter)
 	}
 	if strings.TrimSpace(action.Script.Content) == "" {
-		return target.Result{}, 0, "", errors.New("executor: script content is empty")
+		return target.Result{}, 0, nil, errors.New("executor: script content is empty")
 	}
 	execCtx, cancel := context.WithTimeout(ctx, e.commandTimeout)
 	defer cancel()
@@ -298,7 +311,7 @@ func (e *Executor) executeScript(
 	journaled := &JournaledExecutor{Executor: e.executor, Recorder: e.recorder, Task: taskID, Actor: journal.ActorOps}
 	res, err := journaled.ExecLabeled(execCtx, target.Command{Argv: argv, Stdin: []byte(action.Script.Content)}, label)
 	res = mapExecutionResult(res, err)
-	return res, res.ExitCode, "", nil
+	return res, res.ExitCode, nil, nil
 }
 
 func mapExecutionResult(res target.Result, err error) target.Result {
@@ -320,7 +333,7 @@ func (e *Executor) executeFileWrite(
 	ctx context.Context,
 	taskID domain.TaskID,
 	action domain.Action,
-) (target.Result, int, string, error) {
+) (target.Result, int, []string, error) {
 	execCtx, cancel := context.WithTimeout(ctx, e.commandTimeout)
 	defer cancel()
 	filePath := action.File.Path
@@ -329,9 +342,9 @@ func (e *Executor) executeFileWrite(
 	if resolveErr != nil {
 		res := failureResult(resolveErr)
 		if err := e.recordFileWrite(taskID, filePath, 1, res); err != nil {
-			return target.Result{}, 0, "", err
+			return target.Result{}, 0, nil, err
 		}
-		return res, 1, "", nil
+		return res, 1, nil, nil
 	}
 	if resolveRes.ExitCode != 0 || len(resolveRes.Stdout) == 0 {
 		res := target.Result{ExitCode: 1, TimedOut: resolveRes.TimedOut}
@@ -340,16 +353,16 @@ func (e *Executor) executeFileWrite(
 			res.Stderr = fmt.Appendf(nil, "cannot resolve path %s", filePath)
 		}
 		if err := e.recordFileWrite(taskID, filePath, 1, res); err != nil {
-			return target.Result{}, 0, "", err
+			return target.Result{}, 0, nil, err
 		}
-		return res, 1, "", nil
+		return res, 1, nil, nil
 	}
 	resolved := string(resolveRes.Stdout)
 	if len(resolved) > 0 && resolved[len(resolved)-1] == '\n' {
 		resolved = resolved[:len(resolved)-1]
 	}
 	if gateRes := gate.ClassifyFileWritePath(resolved); gateRes.Class != gate.Mutate {
-		return target.Result{}, 0, "", fmt.Errorf("%w: file_write path %s resolves to %s denied by rule %s",
+		return target.Result{}, 0, nil, fmt.Errorf("%w: file_write path %s resolves to %s denied by rule %s",
 			ErrPlanStale, filePath, resolved, gateRes.Rule)
 	}
 
@@ -371,12 +384,12 @@ func (e *Executor) executeFileWrite(
 		res.ExitCode = 1
 	}
 	if recErr := e.recordFileWrite(taskID, filePath, exitCode, res); recErr != nil {
-		return target.Result{}, 0, "", recErr
+		return target.Result{}, 0, nil, recErr
 	}
 	if exitCode != 0 {
-		return res, exitCode, "", nil
+		return res, exitCode, nil, nil
 	}
-	return res, exitCode, resolved, nil
+	return res, exitCode, []string{resolved}, nil
 }
 
 func (e *Executor) recordFileWrite(taskID domain.TaskID, filePath string, exitCode int, res target.Result) error {

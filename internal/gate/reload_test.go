@@ -73,6 +73,41 @@ func TestReloaderHotReload(t *testing.T) {
 	}
 }
 
+func commandPolicyJSON(t *testing.T, mutate func(map[string]any)) string {
+	t.Helper()
+	return string(mutatePolicyJSON(t, mutate))
+}
+
+func TestReloaderAnalyzeCommandAndExecDirs(t *testing.T) {
+	dir := t.TempDir()
+	policyPath := filepath.Join(dir, "policy.jsonc")
+	writeFileAt(t, policyPath, commandPolicyJSON(t, func(doc map[string]any) {
+		doc["writes"].(map[string]any)["exec_dirs"] = []any{"/srv/bin"}
+	}), time.Second)
+	reloader, _, err := NewReloader(policyPath, "")
+	if err != nil {
+		t.Fatalf("NewReloader: %v", err)
+	}
+	if got := reloader.ExecDirs(); len(got) != 1 || got[0] != "/srv/bin" {
+		t.Fatalf("ExecDirs = %v", got)
+	}
+	if got := reloader.AnalyzeCommand([]string{"tee", "-Z", "/tmp/x"}, "", "/home/ops"); len(got.Reasons) == 0 {
+		t.Fatalf("unknown tee flag must fail closed: %+v", got)
+	}
+	writeFileAt(t, policyPath, commandPolicyJSON(t, func(doc map[string]any) {
+		writes := doc["writes"].(map[string]any)
+		writes["exec_dirs"] = []any{"/opt/bin"}
+		tee := writes["tee_flags"].(map[string]any)
+		tee["bool_flags"] = append(tee["bool_flags"].([]any), "-Z")
+	}), 2*time.Second)
+	if got := reloader.ExecDirs(); len(got) != 1 || got[0] != "/opt/bin" {
+		t.Fatalf("ExecDirs after reload = %v", got)
+	}
+	if got := reloader.AnalyzeCommand([]string{"tee", "-Z", "/tmp/x"}, "", "/home/ops"); len(got.Reasons) != 0 {
+		t.Fatalf("reloaded tee flag must be accepted: %+v", got)
+	}
+}
+
 func TestNewReloaderRejectsBrokenInitialPolicy(t *testing.T) {
 	dir := t.TempDir()
 	policyPath := filepath.Join(dir, "policy.json")

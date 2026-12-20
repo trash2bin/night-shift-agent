@@ -4,6 +4,7 @@ package target
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"fmt"
 	"strings"
@@ -17,7 +18,53 @@ const (
 	ExpectedMissing     = "missing"
 	ExpectedDirectory   = "directory"
 	ExpectedRegularFile = "regular file"
+	ExpectedWritable    = "writable"
+	ActualNotWritable   = "not-writable"
 )
+
+// shellInterpreter — контрактный запуск проверочного скрипта через POSIX sh -c.
+const shellInterpreter = "sh"
+
+// writableScript проверяет право записи и проход родителя под текущим пользователем;
+// для симлинка путь раскрывается, отсутствующий файл проверяется по родительскому каталогу.
+//
+//go:embed scripts/writable.sh
+var writableScript string
+
+// PreconditionCommand строит argv читающей команды для предусловия; User оборачивает
+// проверку в sudo -n -u, чтобы право записи и метаданные проверялись от эффективного пользователя.
+func PreconditionCommand(p domain.Precondition) Command {
+	argv := preconditionArgv(p)
+	if p.User != "" {
+		argv = append([]string{"sudo", "-n", "-u", p.User}, argv...)
+	}
+	return Command{Argv: argv}
+}
+
+func preconditionArgv(p domain.Precondition) []string {
+	switch p.Kind {
+	case "unit":
+		return []string{"systemctl", "cat", p.Target}
+	case "dir", "file":
+		return []string{"stat", "-c", "%F", "--", p.Target}
+	case "executable":
+		return []string{"command", "-v", p.Target}
+	case "content_sha256":
+		return []string{"cat", "--", p.Target}
+	case "binary_path":
+		return []string{"readlink", "-f", "--", p.Target}
+	case "binary_sha256":
+		return []string{"sha256sum", "--", p.Target}
+	case "binary_inode":
+		return []string{"stat", "-c", "%d:%i", "--", p.Target}
+	case "binary_mode":
+		return []string{"stat", "-c", "%a", "--", p.Target}
+	case "writable":
+		return []string{shellInterpreter, "-c", writableScript, "_", p.Target}
+	default:
+		return nil
+	}
+}
 
 // NormalizeStatType приводит тип из `stat -c %F` к словарю контракта: GNU stat печатает
 // пустой обычный файл как "regular empty file".
@@ -44,28 +91,27 @@ func EvaluatePreconditions(ctx context.Context, reader Reader, pre []domain.Prec
 }
 
 func actualPreconditionValue(ctx context.Context, reader Reader, p domain.Precondition) (string, error) {
+	if strings.HasPrefix(p.User, "-") || strings.ContainsAny(p.User, " \t\r\n") {
+		return "", fmt.Errorf("precondition %s %s: invalid user %q", p.Kind, p.Target, p.User)
+	}
+	cmd := PreconditionCommand(p)
+	if len(cmd.Argv) == 0 {
+		return "", fmt.Errorf("precondition kind %q: unknown", p.Kind)
+	}
+	res, err := reader.Read(ctx, cmd)
+	if err != nil {
+		return "", fmt.Errorf("precondition %s %s: %w", p.Kind, p.Target, err)
+	}
+	if res.TimedOut {
+		return "", fmt.Errorf("precondition %s %s: command timed out", p.Kind, p.Target)
+	}
 	switch p.Kind {
 	case "unit":
-		res, err := reader.Read(ctx, Command{Argv: []string{"systemctl", "cat", p.Target}})
-		if err != nil {
-			return "", fmt.Errorf("precondition unit %s: %w", p.Target, err)
-		}
-		if res.TimedOut {
-			return "", fmt.Errorf("precondition unit %s: command timed out", p.Target)
-		}
 		if res.ExitCode == 0 {
 			return ExpectedExists, nil
 		}
 		return ExpectedMissing, nil
 	case "dir", "file":
-		res, err := reader.Read(ctx, Command{Argv: []string{"stat", "-c", "%F", "--", p.Target}})
-		if err != nil {
-			return "", fmt.Errorf("precondition %s %s: %w", p.Kind, p.Target, err)
-		}
-		// Таймаут — это не отсутствие файла: иначе предусловие `missing` прошло бы молча.
-		if res.TimedOut {
-			return "", fmt.Errorf("precondition %s %s: command timed out", p.Kind, p.Target)
-		}
 		if res.ExitCode != 0 {
 			return ExpectedMissing, nil
 		}
@@ -75,25 +121,11 @@ func actualPreconditionValue(ctx context.Context, reader Reader, p domain.Precon
 		}
 		return actual, nil
 	case "executable":
-		res, err := reader.Read(ctx, Command{Argv: []string{"command", "-v", p.Target}})
-		if err != nil {
-			return "", fmt.Errorf("precondition executable %s: %w", p.Target, err)
-		}
-		if res.TimedOut {
-			return "", fmt.Errorf("precondition executable %s: command timed out", p.Target)
-		}
 		if res.ExitCode == 0 && len(strings.TrimSpace(string(res.Stdout))) > 0 {
 			return ExpectedExists, nil
 		}
 		return ExpectedMissing, nil
 	case "content_sha256":
-		res, err := reader.Read(ctx, Command{Argv: []string{"cat", "--", p.Target}})
-		if err != nil {
-			return "", fmt.Errorf("precondition content_sha256 %s: %w", p.Target, err)
-		}
-		if res.TimedOut {
-			return "", fmt.Errorf("precondition content_sha256 %s: command timed out", p.Target)
-		}
 		if res.ExitCode != 0 {
 			return ExpectedMissing, nil
 		}
@@ -103,7 +135,70 @@ func actualPreconditionValue(ctx context.Context, reader Reader, p domain.Precon
 		}
 		sum := sha256.Sum256(res.Stdout)
 		return hex.EncodeToString(sum[:]), nil
+	case "binary_path":
+		if res.ExitCode != 0 {
+			return ExpectedMissing, nil
+		}
+		resolved := strings.TrimRight(string(res.Stdout), "\r\n")
+		if resolved == "" {
+			return ExpectedMissing, nil
+		}
+		return resolved, nil
+	case "binary_sha256":
+		if res.ExitCode != 0 {
+			return ExpectedMissing, nil
+		}
+		sum, ok := parseSHA256Sum(string(res.Stdout))
+		if !ok {
+			return "", fmt.Errorf("precondition binary_sha256 %s: unexpected sha256sum output", p.Target)
+		}
+		return sum, nil
+	case "binary_inode":
+		if res.ExitCode != 0 {
+			return ExpectedMissing, nil
+		}
+		value := strings.TrimSpace(string(res.Stdout))
+		if value == "" {
+			return ExpectedMissing, nil
+		}
+		return value, nil
+	case "binary_mode":
+		if res.ExitCode != 0 {
+			return ExpectedMissing, nil
+		}
+		value := strings.TrimSpace(string(res.Stdout))
+		if value == "" {
+			return ExpectedMissing, nil
+		}
+		return value, nil
+	case "writable":
+		if res.ExitCode != 0 {
+			return "", fmt.Errorf("precondition writable %s: exit %d: %s",
+				p.Target, res.ExitCode, strings.TrimSpace(string(res.Stderr)))
+		}
+		value := strings.TrimSpace(string(res.Stdout))
+		if value != ExpectedWritable && value != ActualNotWritable {
+			return "", fmt.Errorf("precondition writable %s: unexpected output %q", p.Target, value)
+		}
+		return value, nil
 	default:
 		return "", fmt.Errorf("precondition kind %q: unknown", p.Kind)
 	}
+}
+
+func parseSHA256Sum(out string) (string, bool) {
+	fields := strings.Fields(out)
+	if len(fields) == 0 {
+		return "", false
+	}
+	sum := strings.ToLower(fields[0])
+	if len(sum) != 64 {
+		return "", false
+	}
+	for _, r := range sum {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return "", false
+		}
+	}
+	return sum, true
 }

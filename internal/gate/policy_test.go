@@ -69,6 +69,61 @@ func TestPolicyValidationRejects(t *testing.T) {
 		func(doc map[string]any) {
 			doc["stdin"].(map[string]any)["readers"] = []any{}
 		},
+		func(doc map[string]any) {
+			doc["resolve"].(map[string]any)["default_path"] = []any{"bin"}
+		},
+		func(doc map[string]any) {
+			doc["resolve"].(map[string]any)["default_path"] = []any{}
+		},
+		func(doc map[string]any) {
+			doc["resolve"].(map[string]any)["max_symlinks"] = 0
+		},
+		func(doc map[string]any) {
+			doc["writes"].(map[string]any)["exec_dirs"] = []any{"usr/bin"}
+		},
+		func(doc map[string]any) {
+			doc["writes"].(map[string]any)["output_writers"] = []any{
+				map[string]any{"command": "sort", "output_flags": []any{}},
+			}
+		},
+		func(doc map[string]any) {
+			doc["writes"].(map[string]any)["dd_command"] = "dd"
+			doc["writes"].(map[string]any)["dd_keywords"] = []any{}
+		},
+		func(doc map[string]any) {
+			doc["writes"].(map[string]any)["tee_flags"] = map[string]any{"value_flags": []any{""}}
+		},
+		func(doc map[string]any) {
+			doc["writes"].(map[string]any)["rm_flags"] = map[string]any{"bool_flags": []any{""}}
+		},
+		func(doc map[string]any) {
+			doc["writes"].(map[string]any)["permissions"].(map[string]any)["mode_operand_commands"] = []any{""}
+		},
+		func(doc map[string]any) {
+			doc["unprovable"].(map[string]any)["shell_names"] = []any{""}
+		},
+		func(doc map[string]any) {
+			doc["unprovable"].(map[string]any)["loader_prefixes"] = []any{""}
+		},
+		func(doc map[string]any) {
+			doc["unprovable"].(map[string]any)["opaque_writers"] = []any{
+				map[string]any{"command": ""},
+			}
+		},
+		func(doc map[string]any) {
+			doc["unprovable"].(map[string]any)["opaque_writers"] = []any{
+				map[string]any{"command": "tar", "flags": []any{""}},
+			}
+		},
+		func(doc map[string]any) {
+			doc["writes"].(map[string]any)["copy_like"].([]any)[0].(map[string]any)["optional_value_flags"] = []any{""}
+		},
+		func(doc map[string]any) {
+			doc["writes"].(map[string]any)["simple_writers"].([]any)[0].(map[string]any)["bool_flags"] = []any{""}
+		},
+		func(doc map[string]any) {
+			doc["writes"].(map[string]any)["sed"].(map[string]any)["bool_flags"] = []any{""}
+		},
 	}
 	for i, mutate := range mutations {
 		if _, err := parsePolicy(mutatePolicyJSON(t, mutate)); err == nil {

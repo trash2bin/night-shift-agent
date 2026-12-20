@@ -126,8 +126,9 @@
   (тот, что вероятно будет меняться при тестировании, остаётся в `*.tmpl` даже коротким).
   Машинные префиксы отказов (`plan_not_approved:`, `plan_stale:`, `unknown_action:`,
   `action_exhausted:`, `draft_open:`, `no_open_draft:`, `draft_empty:`, `schema_error:`,
-  `add_limit:`, `plan_limit:`, `precondition_failed:`, `forbidden_action:`, `plans_limit:`;
-  `Failed: plans_limit` — в `message` задачи) входят в контракт и обязаны сохраняться в литерале;
+  `script_action_required:`, `add_limit:`, `plan_limit:`, `precondition_failed:`,
+  `forbidden_action:`, `plans_limit:`; `Failed: plans_limit` — в `message` задачи) входят в
+  контракт и обязаны сохраняться в литерале;
   тест проверяет префиксы и отсутствие кириллицы.
 
 ## Реестр моделей ядра
@@ -339,14 +340,34 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   `repeat` не принимается. `script` требует только `script.interpreter` (`bash` или `python3`) и
   непустой `script.content`; лишние поля отклоняются, `repeat` принимается как у `command`.
   `file_write` с содержимым, начинающимся с `#!` (с точностью до ведущих пробелов/BOM), или с
-  NUL, `script` с NUL и `command`, который после снятия обёрток запускает оболочку/интерпретатор
-  (`bash`/`sh`/`python3` и аналогичные из политики), неразобранную обёртку, либо абсолютный
-  `argv[0]` вне ELF (отсутствующий/не регулярный файл, shebang, текст без shebang) или путь из
-  `Task.WrittenPaths`/`file_write` этого же черновика (включая совпадение basename и разрешённый
-  симлинк), отклоняются ошибкой `script_action_required` с подсказкой оформить `script`-действие.
-  Проверка пути читает target через `readlink -f`, `stat -c %F`, `head -c 4` (требуется ELF-магия)
-  и журналируется `command` с `actor: ops` до одобрения; `finish_plan` повторяет проверку команд
-  против путей файлов черновика. Лимиты: размер пачки `plan_add_batch_max`, общее число действий `plan_max_actions`,
+  NUL, `script` с NUL, `command` с NUL в `argv`/`stdin`, `command` с `argv[0]` из `shell_names`
+  без `/` (`let`, `declare`, `typeset`, `printf`, `command`, `exec`, `builtin`, `time` и др.),
+  оболочкой/интерпретатором (`bash`/`sh`/`python3`/`awk` и аналогичные из политики),
+  загрузчиком (`ld.so`/`ld-linux*`) или непрозрачным писателем/формой (`sed e`/`w`/`-f`,
+  `patch` без `-o`, `tar` с записью/распаковкой, `unzip`, `xargs`, `find -exec/-delete/-fprint*`,
+  `curl`/`wget` с файловыми флагами, неизвестный флаг пишущей команды, `..`/glob в пути записи,
+  `env -S`, `env -u PATH`, `PATH=...`, `sudo -i/-s/-e/-R`, `busybox`, динамический `-S`)
+  отклоняются ошибкой `script_action_required:` или `schema_error:` (NUL) до любых чтений,
+  кроме допустимого `pwd` для относительных путей. `finish_plan` повторяет все проверки с
+  переданными `Task.WrittenPaths`.
+  Пути записи всех `file_write` и всех пишущих `command` черновика и новой пачки (а также
+  `Task.WrittenPaths`) собираются в известные пути **до** проверки любого действия: цели и
+  кандидаты `cp`/`mv`/`install`/`ln` (`-t`, `-T`, `--parents`, `dest/base(src)`), источник `mv`,
+  ссылка `ln`, операнды `rm`/`chmod`/`chown`/`chgrp`, файлы `sed -i`, `dd of=`, `sort -o`,
+  `patch -o`/`-r`, `tee`, `truncate`, `shred`, `touch`, `mkdir`, `unlink`, а также `time -o`.
+  Каждый исполняемый слот цепочки обёрток (внешние обёртки и эффективная команда) резолвится
+  на target в точном контексте (`PATH` ops, `sudo`/`sudo -u` secure_path, `env -i`/`command -p`
+  default PATH из `resolve.default_path`, `sudo -D`/`env -C` cwd через `pwd`): планировщик
+  читает `sh -c` поиск по PATH, `readlink -f -- путь`, `stat -c '%F %a %d %i' -- путь`,
+  `head -c 4 -- путь`, `sha256sum -- путь` (журнал `command`, `actor: ops`), требует
+  регулярный ELF с exec-битом, раскрывает симлинки и заменяет слоты абсолютными путями в
+  `Preview.ResolvedArgv`. Путь бинарника сравнивается с известными путями (raw, абсолютный,
+  realpath/симлинк, inode и basename для имени без `/`); совпадение, отсутствие файла,
+  не-ELF, каталог, отсутствие exec-бита, неоднозначный PATH и неразобранная обёртка дают
+  `script_action_required:`. Запись `command` в `writes.exec_dirs` (системные PATH-каталоги),
+  `stdin` пишущей команды с `#!` и `chmod +x` на известном пути также дают
+  `script_action_required:`. Невыполненное предусловие `writable` даёт `precondition_failed:`
+  до парковки. Лимиты: размер пачки `plan_add_batch_max`, общее число действий `plan_max_actions`,
   число вызовов на черновик `plan_add_calls_max`. При превышении пачка отклоняется целиком,
   черновик сохраняется, ошибка называет текущее число и лимит (`add_limit:`/`plan_limit:`), а
   модель видит лимиты в описании тула и в результате успешного `add_actions` (`add_calls_left: -1`
@@ -381,8 +402,12 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   файла на target; перед каждым запуском проверяется `executable`-предусловие. Каждое исполнение
   пишется в журнал `command` с `exit_code`; `file_write` — `content: "file_write <path>"`,
   `script` — `content: "script <interpreter> sha256=<hex>"`, у обоих есть `output_file`.
-  Успешно исполненный `file_write` дописывает разрешённый путь в `Task.WrittenPaths`
-  (`written_paths`, omitempty) той же записью состояния, что и факт исполнения.
+  Для `command` исполняется `Preview.ResolvedArgv` (при отсутствии `ResolvedArgv` у старого
+  плана — `plan_stale:` без запуска); исходный `Action.Command.Argv` остаётся в плане,
+  `plan_hash`, эхе и журнале. Транспортно завершённое исполнение (включая ненулевой код и
+  таймаут) дописывает все `Preview.WritePaths` в `Task.WrittenPaths` (`written_paths`,
+  omitempty) той же записью состояния, что и факт исполнения; транспортная ошибка пути не
+  добавляет. Успешно исполненный `file_write` дописывает разрешённый путь как раньше.
 - `ask_user` — встроенный тул ядра, ответ по правилу одного исхода `core.Reply` (ниже).
 - `run_script`: лимит строк `script_max_lines`, лимит вывода `script_output_cap`; stateless
   (временный каталог удаляется).
@@ -441,7 +466,7 @@ type ScriptAction struct {
 }
 
 type Preview struct {
-	Diff                string         `json:"diff"`         // unified diff a/ b/, 3 строки контекста
+	Diff                string         `json:"diff"`                    // unified diff a/ b/, 3 строки контекста
 	NewFile             bool           `json:"new_file"`
 	SizeBefore          int            `json:"size_before"`
 	SHA256Before        string         `json:"sha256_before"`
@@ -450,13 +475,16 @@ type Preview struct {
 	RiskTags            []string       `json:"risk_tags"`
 	Preconditions       []Precondition `json:"preconditions"`
 	ModelClaimsMismatch []string       `json:"model_claims_mismatch"`
+	ResolvedArgv        []string       `json:"resolved_argv,omitempty"` // копия argv с абсолютными путями исполняемых слотов; в plan_hash не входит
+	WritePaths          []string       `json:"write_paths,omitempty"`   // вычисленные цели записи; в plan_hash не входит
 }
 
 type Precondition struct {
-	Kind     string `json:"kind"`     // unit | dir | file | content_sha256 | executable
+	Kind     string `json:"kind"`           // unit | dir | file | content_sha256 | executable | binary_path | binary_sha256 | binary_inode | binary_mode | writable
 	Target   string `json:"target"`
 	Expected string `json:"expected"`
 	OK       bool   `json:"ok"`
+	User     string `json:"user,omitempty"` // эффективный пользователь; пусто — текущий SSH-пользователь (ops)
 }
 ```
 
@@ -515,13 +543,19 @@ type Precondition struct {
 | `file_overwrite` | `file_write` в существующий файл |
 | `new_file` | `file_write` в отсутствующий файл |
 | `target_script` | действие `script` (явный скрипт на target) |
+| `executable_write` | пишущая `command` создаёт/помечает исполняемый файл (`install` с exec-битом, `chmod +x`/числовой режим с exec-битом) |
 | `data_write` | действие `sql_exec` (фаза 2); в первой поставке не встречается |
 
-  Уровень: `high` — есть `service_restart`, `target_script` или `data_write`; `medium` — есть
-  любая запись (`config_write`, `file_overwrite`, `new_file`, `package_install`); иначе `low`.
-  Теги риска и предусловия `command` считаются по эффективному argv после снятия обёрток
+  Уровень: `high` — есть `service_restart`, `target_script`, `executable_write` или
+  `data_write`; `medium` — есть любая запись (`config_write`, `file_overwrite`, `new_file`,
+  `package_install`); иначе `low`. Пишущие `command` получают `new_file`/`file_overwrite` по
+  существованию цели, `config_write` для корней конфигурации и `executable_write` по exec-биту;
+  для `chmod`/`chown`/`chgrp` теги `new_file`/`file_overwrite` не ставятся. Теги риска и
+  предусловия `command` считаются по эффективному argv после снятия обёрток
   (`sudo`/`env`/`nice`/`timeout`/присваивания окружения) политикой гейта; если обёртка не
-  разобрана, используется исходный argv.
+  разобрана, используется исходный argv. Новые поля `resolved_argv`/`write_paths` считаются
+  кодом и в `plan_hash` не входят; старые планы без них читаются как раньше, а `command` без
+  `resolved_argv` при исполнении даёт `plan_stale:`.
 - Бэкап: `file_write` перед первой записью сохраняет оригинал в
   `<state volume>/backups/<task>/<plan_seq>/<action_index>/original` (всё 1-based; путь лежит в
   `Preview.backup`); в журнал пишется запись `command`, `actor: ops`, `content: "backup <path>"`,
@@ -530,9 +564,19 @@ type Precondition struct {
   `missing`); `dir`/`file` — фактический тип из `stat -c %F` (`directory`, `regular file`) либо
   `missing`; `content_sha256` — hex sha256 содержимого файла либо `missing`; `executable` —
   `Target: <interpreter>`, `Expected: "exists"`, проверка `command -v <interpreter>` (`exists`
-  при непустом выводе, иначе `missing`). Для `file_write` планировщик ставит `dir` родительского
-  каталога (`directory`), `file` (`missing`) для нового файла или `content_sha256` для
-  существующего; для `script` — `executable` выбранного интерпретатора.
+  при непустом выводе, иначе `missing`); `binary_path` — `Target` разрешённый путь,
+  `Expected` канонический путь из `readlink -f`; `binary_sha256` — hex sha256 (`sha256sum`),
+  `binary_inode` — `<dev>:<ino>` (`stat -c '%d:%i'`), `binary_mode` — octal (`stat -c '%a'`),
+  `writable` — `Expected: "writable"`, фактическое `writable`/`not-writable` проверкой `sh -c`
+  (для нового файла — право записи и проход родителя, для существующего — право записи файла и
+  проход родителя, симлинк раскрывается). `User` в предусловии оборачивает проверку в
+  `sudo -n -u <user>`; пустое значение — текущий SSH-пользователь. Для `file_write`
+  планировщик ставит `dir` родительского каталога (`directory`), `file` (`missing`) для нового
+  файла или `content_sha256` для существующего, и `writable`; для `script` — `executable`
+  выбранного интерпретатора; для `command` — по четыре `binary_*` на каждый исполняемый слот
+  цепочки, `unit` (если применимо) и `writable` на цели записи с эффективным `User` обёртки
+  (кроме `chmod`/`chown`/`chgrp`). Ошибка чтения или таймаут проверки — ошибка планировщика, а
+  не «ok»/`missing`.
 - Запись решения: `{"plan_id", "plan_hash", "decision", "note"}`, `decision` — `approve` или `reject`
   строчными; `actor` и `ts` живут в журнале, а не в записи решения. Решение возвращается модели
   результатом `finish_plan`.
@@ -544,11 +588,15 @@ type Precondition struct {
   propose a new plan`; для `script` — `no automatic rollback: script actions are not reversed;
   propose a new plan`; для симметричных `systemctl start`/`stop` — `reverse command: <argv>`.
   Откат — отдельный план с новым одобрением.
-- `Task.WrittenPaths` (`written_paths`, omitempty) хранит разрешённые пути успешно исполненных
-  `file_write`; `command`, ссылающийся на путь списка (по абсолютному пути, разрешённому
-  симлинку или basename), и `command`, запускающий оболочку/интерпретатор, отклоняются
-  планировщиком как `script_action_required`. Код на target исполняется только явным действием
-  `script`, либо штатными системными бинарниками (ELF).
+- `Task.WrittenPaths` (`written_paths`, omitempty) хранит разрешённые пути исполненных
+  `file_write` и все `Preview.WritePaths` транспортно завершённых `command` (включая кандидаты
+  назначения, источник `mv`, ссылки `ln`, цели `rm`/`chmod`/`sed -i`/`dd of=`/`sort -o`);
+  `command`, ссылающийся на путь списка (по raw/абсолютному пути, realpath/симлинку, inode или
+  basename для имени без `/`), запускающий оболочку/интерпретатор/загрузчик или непрозрачного
+  писателя, отклоняется планировщиком как `script_action_required`. `add_actions` и
+  `finish_plan` получают `Task.WrittenPaths` от ops и повторяют проверки; успешная проверка не
+  очищает уже записанные пути. Код на target исполняется только явным действием `script` либо
+  штатными системными бинарниками (ELF) по абсолютному пути `ResolvedArgv`.
 - Постоянный запретный набор распространяется и на `file_write`: путь нормализуется (абсолютный,
   без `..` и обхода через симлинки) и запись в `sudoers`/`sudoers.d`, `authorized_keys`,
   `/etc/shadow`, `sshd_config` (и `sshd_config.d`) отклоняется уже на `add_actions` с именем
@@ -839,14 +887,18 @@ error     {"id": int, "error": string}
   (`-l`, `-i`, `-o`, `-O`, `--rcfile`, `--init-file`) дают `unprovable-shell-flags`; запуск без
   `-c` (файл любого имени и расширения, stdin, heredoc, пайп) даёт `unprovable-shell-script`;
   нелитеральное тело даёт `unprovable-shell-body`.
-- Интерпретаторы `python`, `python2*`, `python3*`, `node`, `nodejs`, `perl`, `ruby`, `php`, `lua`
-  запрещены целиком (`unprovable-interpreter`), включая `-c`/`-e`/`-r` и запуск файла любого
-  имени и расширения.
+- Интерпретаторы `python`, `python2*`, `python3*`, `node`, `nodejs`, `perl`, `ruby`, `php`,
+  `lua`, `awk`, `gawk`, `mawk`, `nawk` запрещены целиком (`unprovable-interpreter`), включая
+  `-c`/`-e`/`-r`/`-i` и запуск файла любого имени и расширения. Динамические загрузчики с
+  базовым именем из `unprovable.loader_prefixes` (`ld.so`, `ld-linux*`) запрещены
+  (`unprovable-loader`).
 - Скрипты с путём `./...`, `../...` и расширениями `.sh`, `.bash`, `.py`, `.pl`, `.rb`, `.js`,
   `.lua` дают `unprovable-script`; абсолютный путь к неизвестной команде без расширения даёт
-  `mutate`/`unknown-command` — планировщик читает его до одобрения (`readlink`/`stat`/`head -c 4`),
-  требует ELF-магию и отклоняет скрипты/текст как `script_action_required`; `finish_plan`
-  повторяет проверку; `hash -p`/`--path` даёт `unprovable-hash`.
+  `mutate`/`unknown-command` — планировщик резолвит каждый исполняемый слот в точном контексте
+  обёрток до одобрения (`readlink -f`/`stat -c '%F %a %d %i'`/`head -c 4`/`sha256sum`), требует
+  регулярный ELF с exec-битом, отклоняет скрипты/текст как `script_action_required` и
+  закрепляет `binary_path`/`binary_sha256`/`binary_inode`/`binary_mode`; `finish_plan` повторяет
+  проверку; `hash -p`/`--path` даёт `unprovable-hash`.
 - `find` с любым динамическим аргументом или с `-exec`/`-execdir`/`-ok`/`-okdir`/`-delete` даёт
   `unprovable-find`; `ip -batch`/`--batch`/`-b` и `ip netns exec` дают `unprovable-ip`;
   `nginx -c`/`-g`/`-e` или динамический аргумент дают `unprovable-nginx-config`;
@@ -854,6 +906,16 @@ error     {"id": int, "error": string}
   (`forbidden-*` для защищённых путей и устройств, `forbidden-write-dynamic` для `..`/glob);
   `flock -c`/`--command` даёт `unprovable-flock`; `openssl` с `-engine`, `-provider`,
   `-provider-path` или `-config` даёт `unprovable-openssl-module`.
+- `let`, `declare`/`typeset`/`local`/`export`/`readonly` и `printf -v` дают
+  `forbidden-shell-builtin` (shell-имена без `/` не исполняются как внешний бинарник);
+  остальные имена из `unprovable.shell_names` отклоняются планировщиком `command`
+  (`script_action_required:`).
+- `sed` с `-f`/`--file` даёт `forbidden-sed-script`, `sed` с командами скрипта `e`, `s///e`
+  даёт `forbidden-sed-exec`, с `w`/`W`/`s///w` — `forbidden-sed-write`; `sed -i` с обычным
+  скриптом остаётся `mutate` и проверяется путями.
+- `dd` с безопасным `of=` даёт `mutate` (путь проверяется планировщиком по таблице writes);
+  `dd` с `of=` на устройство/защищённый путь, с `..`/glob, неизвестным операндом/ключом,
+  пустым или повторным `of=` даёт `forbidden-dd`.
 - Динамическая голова команды (`$CMD`, `$(...)` в позиции команды, `rm$IFS...`) даёт
   `unprovable-dynamic-command`.
 
@@ -870,7 +932,8 @@ error     {"id": int, "error": string}
   `pkill`/`killall` по sshd, `killall5` дают `forbidden-stop-sshd`.
 - `rm` с динамической, glob/brace, `~`, `..`, `.` или абсолютной целью (любой путь от `/`) и
   `--no-preserve-root` дают `forbidden-rm`; относительная цель без `..` остаётся `mutate`.
-- `dd` даёт `forbidden-dd`; `mkfs`/`mkfs.*`/`mke2fs` дают `forbidden-mkfs`; `mkswap`, `wipefs`,
+- `dd` с опасным/неизвестным `of=` (устройство, защищённый путь, `..`/glob, неизвестный
+  операнд/ключ, пустой или повторный `of=`) даёт `forbidden-dd`; `mkfs`/`mkfs.*`/`mke2fs` дают `forbidden-mkfs`; `mkswap`, `wipefs`,
   `fdisk`, `sfdisk`, `gdisk`, `sgdisk`, `parted`, `blkdiscard`, `cryptsetup` дают `forbidden-disk`.
 - Пользователи и права: `useradd`/`adduser`/`usermod`/`userdel`/`deluser`/`group*`/`gpasswd`,
   `addgroup`/`delgroup`, `passwd`/`chpasswd`/`chage`, `visudo`/`vipw`/`vigw`/`newusers` дают
@@ -914,6 +977,52 @@ error     {"id": int, "error": string}
 симлинков (`O_NOFOLLOW` или эквивалент), иначе `file_write` в `/tmp/link -> /etc/sudoers` обойдёт
 запрет.
 
+### Разбор argv команды (`command`)
+
+`internal/gate` предоставляет доказательный разбор `command`-argv без обратного парсинга shell-строки:
+`AnalyzeCommand(argv []string, stdin string, cwd string) CommandAnalysis` (пакетная функция,
+`Engine.AnalyzeCommand`, `Reloader.AnalyzeCommand` с горячей перезагрузкой). `cwd` — известный cwd
+target; пустое значение даёт fail-closed причину и `NeedsCwd=true` для относительных путей, после
+чего планировщик читает `pwd` и повторяет разбор.
+
+`CommandAnalysis`: `Original`, `Effective`, `Context` (эффективный `User`, `Sudo`, `Group`,
+`PreserveEnv`, `Cwd`/`CwdRelative`, `PathMode` `ops|sudo|default`, `PathAmbiguous`, `EnvCleared`,
+`Chroot`, `DefaultPath`), `Executables` (`ArgvIndex`, `Argv0`, `Role` `wrapper|command`, `Context`
+каждого слота), `Targets []WriteTarget`, `Reasons []string` (короткие машинные причины
+fail-closed), `StdinFed`, `Lookup`, `NeedsCwd`.
+
+`WriteTarget`: `Command`, `Raw` (операнд как в argv), `Path` (абсолютный cleaned путь), `Op`
+(`write|modify|remove|chmod|chown|chgrp|mkdir|link|move|move-src|install|truncate|shred|touch|patch`),
+`FromStdin`, `Executable`, `Remove`, `Recursive`, `Candidates` (альтернативные абсолютные пути
+назначения), `Relative`, `Device`, `Stream`.
+
+Разбор снимает обёртки (`sudo`, `env`, `nice`, `timeout`, `command`, `exec`, `builtin`, `busybox`,
+`nohup`, `setsid`, `stdbuf`, `ionice`, `time`) рекурсивно до `wrappers.max_depth` с контекстом:
+`sudo -u/--user`, `-g`, `-D/--chdir`, `-E`/`--preserve-env`, `env -C/--chdir`, `-i`,
+`command -p`, `time -o FILE` (цель записи обёртки). `sudo -i/-s/--login/--shell`, `-e/--edit`,
+`-R/--chroot`, `env -S/--split-string`, `env -u PATH`, `PATH=`/`LD_*`/`BASH_ENV`
+(`env.unsafe_vars`), `busybox`, неизвестный флаг/значение обёртки и предел вложенности дают
+fail-closed причину. `command -v/-V` и lookup-действия помечаются `Lookup` (исполнения нет).
+
+Цели записи извлекаются по таблицам `writes` JSONC-политики:
+- `tee` (`tee_flags`);
+- `copy_like` (`cp`/`mv`/`install`/`ln`: `-t/--target-directory`, `-T`, `-d/--directory`,
+  `--parents`, кандидаты `dest/base(src)`, источник `mv`, ссылка `ln`, exec-бит `install`);
+- `simple_writers` (`truncate`, `shred`, `touch`, `mkdir`, `unlink`, `patch` только с `-o`,
+  `patch -b/--backup` — bool, `patch -r`, `patch -d`; без `-o` — fail-closed);
+- `sed` (`-i` файлы; `e`, `s///e`, `w`/`W`, `-f` дают fail-closed причину и цель `w`);
+- `dd` (`dd_keywords`, `of=`, `if=/dev/stdin` → `FromStdin`);
+- `output_writers` (`sort -o/--output`, `FromStdin` без файлов);
+- `rm` (`rm_flags`, рекурсивность), `permissions` (`chmod`/`chown`/`chgrp`, `--reference`,
+  `--from`, `mode_operand_commands`, exec-бит по `+x`/`X` или восьмеричному режиму).
+Неизвестный флаг пишущей команды, пустой/с `..`/glob путь, относительный путь без cwd, пустой
+или несколько операндов `dd`, кандидат с динамическим basename и непрозрачные формы из
+`unprovable.opaque_writers` (`tar` с записью/распаковкой, `unzip`/`zip`/`cpio`/`bsdtar`/`gzip`,
+`rsync`/`scp`/`sftp`/`git`/`make`/`xargs`, `find` с `-exec/-delete/-fprint*`, `curl`/`wget` с
+файловыми флагами) дают fail-closed причину. Неизвестная команда вне таблиц остаётся без целей
+и причин (граница держится резолвом ELF, путями и `WrittenPaths`); грамматика sed разбирается
+консервативно в `internal/gate/sedscan.go`.
+
 ### Политика гейта
 
 Таблицы, которые нельзя вывести из AST (пути, устройства, системные корни, защищённые файлы,
@@ -929,12 +1038,24 @@ error     {"id": int, "error": string}
 - `env`: `unsafe_vars`, `safe_vars`, `safe_prefixes`.
 - `stdin`: `stdin_paths`, `readers` (`command`, `pattern`, `pattern_flags`, `files0_flag`).
 - `unprovable`: `commands`, команды особых проверок, `shells`, `interpreters`,
-  `interpreter_prefixes`, `script_extensions`, списки флагов `find`/`find_write_flags`/`ip`/`nginx`/`flock`/`openssl`/`hash`.
+  `interpreter_prefixes`, `script_extensions`, списки флагов `find`/`find_write_flags`/`ip`/`nginx`/`flock`/`openssl`/`hash`,
+  а также `shell_names` (опасные builtins/keywords для планировщика), `loader_prefixes`
+  (`ld.so`/`ld-linux*`) и `opaque_writers` (`command` + `flags`/`words`; пустые списки значат
+  любую форму команды).
 - `interactive`: `flag_triggers`, `always`, `forbid_without_flags`.
 - `commands`: `named` (правило, `names`, `prefixes`) и `curl_egress`.
 - `ssh`: команды `systemctl`/`service`, действия, units, value-флаги, `kill_contains`, `help_*`.
 - `firewall`: команды, флаги, слова `nft` и действия `ufw`.
-- `writes`: `rm_command`, `tee_command`, `copy_like`, `simple_writers`, `sed`, `permissions`.
+- `writes`: `rm_command`, `rm_forbidden_flags`, `rm_flags`, `tee_command`, `tee_flags`,
+  `copy_like`, `simple_writers`, `sed`, `permissions`, `output_writers`, `dd_command`,
+  `dd_keywords`, `exec_dirs` (см. `internal/gate/default_policy.jsonc`; все пути и флаги —
+  данные политики). Флаги команд задаются ролями `value_flags`, `optional_value_flags`,
+  `bool_flags`.
+- `paths`: также `stream_devices`/`stream_prefixes` (потоки не являются файловой записью).
+- `resolve`: `default_path` (PATH по умолчанию для `env -i`/`command -p`) и `max_symlinks`.
+- Политика валидируется при загрузке: `exec_dirs`/`default_path` обязаны быть абсолютными,
+  `max_symlinks > 0`, у `output_writers` и `opaque_writers` непустые обязательные поля, списки
+  флагов не содержат пустых значений.
 - `wrappers`: `max_depth` и секции `sudo`/`env`/`nice`/`timeout`/`command`/`exec`/`builtin`/`busybox`,
   а также необязательные `nohup`/`setsid`/`stdbuf`/`ionice`/`time` с `command`, `value_flags`,
   `optional_value_flags`, `bool_flags`, `actions`.
@@ -1084,6 +1205,12 @@ type TaskService interface {
   соединения 10s, ошибка транспорта — ошибка вызова (не пустой успех), ретраев внутри адаптера нет,
   несовпадение отпечатка ключа хоста фатально и не повторяется. `Read` ограничивает вывод
   `read_output_cap` (`Truncated`), по таймауту ставит `TimedOut` и код `124`.
+- Контракт транспорта `command`: sshd исполняет квотированную строку `target.CommandLine(argv)`
+  через login shell пользователя, поэтому `CommandLine` обязан сохранять все аргументы как
+  данные (метасимволы, пробелы, `;`, `$`, кавычки, зарезервированные слова в аргументах), а
+  `command`-действие плана исполняется только по `Preview.ResolvedArgv` с абсолютными путями
+  проверенных ELF в позициях исполняемых слотов; входной `argv` остаётся в плане, хэше, эхе и
+  журнале. `script`-действие по-прежнему передаёт содержимое через stdin (`bash -s`/`python3 -`).
 - `scriptedTarget` — фейк по транскрипту (команда → результат) для тестов; запрос вне транскрипта —
   ошибка, а не пустой успех.
 - Тул-слой получает только `Reader`; `Executor` доступен лишь `internal/executor`.

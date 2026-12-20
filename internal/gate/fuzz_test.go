@@ -2,6 +2,7 @@
 package gate
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -201,4 +202,50 @@ func TestClassifyConcurrent(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+var analyzeSeeds = []string{
+	"sudo\x00tee\x00/tmp/a",
+	"let\x00x[$(id)]=1",
+	"cp\x00-t\x00/tmp\x00/etc/hosts",
+	"sed\x00-e\x001e id\x00/etc/hosts",
+	"env\x00-u\x00PATH\x00tee\x00/tmp/x",
+	"awk\x00BEGIN{system(\"id\")}",
+	"/lib64/ld-linux-x86-64.so.2\x00/tmp/x",
+	"patch\x00-b\x00-o\x00/tmp/out\x00-i\x00/tmp/f",
+	"",
+}
+
+func FuzzAnalyzeCommand(f *testing.F) {
+	for _, seed := range analyzeSeeds {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, encoded string) {
+		argv := splitFuzzArgv(encoded)
+		a := AnalyzeCommand(argv, "", "/home/ops")
+		b := AnalyzeCommand(argv, "", "/home/ops")
+		if strings.Join(a.Reasons, "|") != strings.Join(b.Reasons, "|") ||
+			len(a.Targets) != len(b.Targets) || len(a.Executables) != len(b.Executables) {
+			t.Fatalf("non-deterministic AnalyzeCommand(%q)", argv)
+		}
+		if len(argv) > 0 && isBareShellName(argv[0]) && len(a.Reasons) == 0 {
+			t.Fatalf("shell name %q must have fail-closed reason", argv[0])
+		}
+		for _, target := range a.Targets {
+			if target.Path != "" && !strings.HasPrefix(target.Path, "/") {
+				t.Fatalf("target path %q is not absolute for argv %q", target.Path, argv)
+			}
+		}
+	})
+}
+
+func splitFuzzArgv(encoded string) []string {
+	if encoded == "" {
+		return nil
+	}
+	return strings.Split(encoded, "\x00")
+}
+
+func isBareShellName(name string) bool {
+	return !strings.Contains(name, "/") && slices.Contains(defaultEngine.policy.Unprovable.ShellNames, name)
 }

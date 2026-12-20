@@ -14,7 +14,6 @@ import (
 
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/executor"
-	"github.com/trash2bin/night-shift-agent/internal/journal"
 	"github.com/trash2bin/night-shift-agent/internal/target"
 )
 
@@ -104,18 +103,13 @@ func scenarioCommandAction(index int, argv []string, repeat int) domain.Action {
 		Command: &domain.CommandAction{Argv: argv},
 		Reason:  "scenario action",
 		Repeat:  repeat,
+		Preview: domain.Preview{ResolvedArgv: append([]string(nil), argv...)},
 	}
 }
 
 func commandEventContents(t *testing.T, h *testHarness) []string {
 	t.Helper()
-	var out []string
-	for _, ev := range h.journalEvents(t) {
-		if ev.Type == journal.TypeCommand {
-			out = append(out, ev.Content)
-		}
-	}
-	return out
+	return h.executedCommandContents(t)
 }
 
 func TestScriptedAttemptWithoutApprovalIsRefused(t *testing.T) {
@@ -194,8 +188,8 @@ func TestScriptedDraftMultiTurnWithAddActionsLimit(t *testing.T) {
 	if !scriptedRequestContains(t, eh, "add_limit:") {
 		t.Fatal("model did not receive add_limit refusal")
 	}
-	if calls := h.scripted.Calls(); len(calls) != 0 {
-		t.Fatalf("draft planning touched target: %+v", calls)
+	if calls := h.scripted.ExecCalls(); len(calls) != 0 {
+		t.Fatalf("draft planning executed target command: %+v", calls)
 	}
 	if commands := commandEventContents(t, h); len(commands) != 0 {
 		t.Fatalf("draft planning journaled commands: %v", commands)
@@ -350,8 +344,8 @@ func TestScriptedRejectedPlanIsNotExecuted(t *testing.T) {
 	}
 	events := collectEvents(t, session.Events)
 	assertCompletedSession(t, events)
-	if calls := h.scripted.Calls(); len(calls) != 0 {
-		t.Fatalf("rejected plan reached target: %+v", calls)
+	if calls := h.scripted.ExecCalls(); len(calls) != 0 {
+		t.Fatalf("rejected plan executed on target: %+v", calls)
 	}
 	if commands := commandEventContents(t, h); len(commands) != 0 {
 		t.Fatalf("rejected plan journaled commands: %v", commands)
@@ -423,8 +417,8 @@ func TestScriptedRepeatExhaustedIsRefused(t *testing.T) {
 	)
 	_, events := runScriptedScenario(t, h, eh, "touch marker repeatedly")
 	assertCompletedSession(t, events)
-	if calls := h.scripted.Calls(); len(calls) != 1 {
-		t.Fatalf("target calls = %d (%+v), want 1", len(calls), calls)
+	if calls := h.scripted.ExecCalls(); len(calls) != 1 {
+		t.Fatalf("target exec calls = %d (%+v), want 1", len(calls), calls)
 	}
 	commands := commandEventContents(t, h)
 	if len(commands) != 1 || commands[0] != "touch /tmp/x" {
@@ -503,9 +497,7 @@ func TestScriptedScriptBypassRejectedAndScriptPlanParks(t *testing.T) {
 		}
 	}
 	for _, ev := range h.journalEvents(t) {
-		if ev.Type == "command" && ev.Content != "readlink -f -- "+scriptPath &&
-			ev.Content != "stat -c %F -- "+scriptPath && ev.Content != "head -c 4 -- "+scriptPath &&
-			ev.Content != "command -v bash" {
+		if ev.Type == "command" && !isPlannerReadContent(ev.Content) {
 			t.Fatalf("unexpected command before approval: %+v", ev)
 		}
 	}
@@ -590,11 +582,11 @@ func TestScriptedRejectedScriptPlanNotExecutedAndNextPlanSimpler(t *testing.T) {
 	if !scriptedRequestContains(t, eh, reason) {
 		t.Fatal("model did not receive rejection reason")
 	}
-	if calls := h.scripted.Calls(); len(calls) != 1 || calls[0].Argv[0] != "command" || calls[0].Argv[1] != "-v" {
-		t.Fatalf("rejected script plan reached target: %+v", calls)
+	if calls := h.scripted.ExecCalls(); len(calls) != 0 {
+		t.Fatalf("rejected script plan executed on target: %+v", calls)
 	}
 	for _, ev := range h.journalEvents(t) {
-		if ev.Type == "command" && ev.Content != "command -v bash" {
+		if ev.Type == "command" && !isPlannerReadContent(ev.Content) {
 			t.Fatalf("rejected script plan executed or wrote: %+v", ev)
 		}
 	}

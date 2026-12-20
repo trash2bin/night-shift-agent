@@ -91,25 +91,19 @@ func TestExecutePlanActionSuccessEchoAndCounters(t *testing.T) {
 	if task.State != domain.StateExecuting || len(task.Pool) != 1 || task.Pool[0].ExecutionsUsed != 1 {
 		t.Fatalf("task after execution = %+v", task)
 	}
-	events := h.journalEvents(t)
-	commandEvents := 0
-	for _, ev := range events {
-		if ev.Type == "command" {
-			commandEvents++
-			if ev.Content != "touch /tmp/x" || ev.ExitCode == nil || *ev.ExitCode != 0 || ev.Actor != "ops" {
-				t.Fatalf("command event = %+v", ev)
-			}
-		}
+	events := h.executedCommandEvents(t)
+	if len(events) != 1 {
+		t.Fatalf("journal execution events = %+v, want 1", events)
 	}
-	if commandEvents != 1 {
-		t.Fatalf("journal command events = %d, want 1; events=%+v", commandEvents, events)
+	if ev := events[0]; ev.Content != "touch /tmp/x" || ev.ExitCode == nil || *ev.ExitCode != 0 || ev.Actor != "ops" {
+		t.Fatalf("command event = %+v", ev)
 	}
 	_, err = h.call(t, "execute_plan_action", `{"plan_id":"7-1","index":1}`)
 	if err == nil || !strings.HasPrefix(err.Error(), "action_exhausted:") {
 		t.Fatalf("second execution = %v", err)
 	}
-	if got := len(h.scripted.Calls()); got != 1 {
-		t.Fatalf("target calls = %d, want 1", got)
+	if got := len(h.scripted.ExecCalls()); got != 1 {
+		t.Fatalf("target exec calls = %d, want 1", got)
 	}
 }
 
@@ -122,7 +116,7 @@ func TestExecutePlanActionRefusals(t *testing.T) {
 		if err == nil || !strings.HasPrefix(err.Error(), "plan_not_approved:") {
 			t.Fatalf("not approved error = %v", err)
 		}
-		if len(h.scripted.Calls()) != 0 || h.countEvents(t, "command") != 0 {
+		if len(h.scripted.ExecCalls()) != 0 || len(h.executedCommandEvents(t)) != 0 {
 			t.Fatal("unapproved action executed or journaled")
 		}
 	})
@@ -135,7 +129,7 @@ func TestExecutePlanActionRefusals(t *testing.T) {
 		if err == nil || !strings.HasPrefix(err.Error(), "plan_not_approved:") {
 			t.Fatalf("foreign plan error = %v", err)
 		}
-		if len(h.scripted.Calls()) != 0 || h.countEvents(t, "command") != 0 {
+		if len(h.scripted.ExecCalls()) != 0 || len(h.executedCommandEvents(t)) != 0 {
 			t.Fatal("foreign plan executed")
 		}
 	})
@@ -148,7 +142,7 @@ func TestExecutePlanActionRefusals(t *testing.T) {
 		if err == nil || !strings.HasPrefix(err.Error(), "unknown_action:") {
 			t.Fatalf("unknown action error = %v", err)
 		}
-		if len(h.scripted.Calls()) != 0 || h.countEvents(t, "command") != 0 {
+		if len(h.scripted.ExecCalls()) != 0 || len(h.executedCommandEvents(t)) != 0 {
 			t.Fatal("unknown action executed")
 		}
 	})
@@ -165,7 +159,7 @@ func TestExecutePlanActionRefusals(t *testing.T) {
 		if err == nil || !strings.HasPrefix(err.Error(), "plan_stale:") {
 			t.Fatalf("stale error = %v", err)
 		}
-		if len(h.scripted.Calls()) != 0 || h.countEvents(t, "command") != 0 {
+		if len(h.scripted.ExecCalls()) != 0 || len(h.executedCommandEvents(t)) != 0 {
 			t.Fatal("stale plan executed")
 		}
 	})
@@ -203,12 +197,7 @@ func TestMultipleExecuteCallsInOneTurnRunInOrder(t *testing.T) {
 	if len(events) == 0 || events[len(events)-1].Kind != core.EventCompleted {
 		t.Fatalf("session events = %+v", events)
 	}
-	var commands []string
-	for _, ev := range h.journalEvents(t) {
-		if ev.Type == "command" {
-			commands = append(commands, ev.Content)
-		}
-	}
+	commands := h.executedCommandContents(t)
 	if len(commands) != 2 || commands[0] != "touch /tmp/a" || commands[1] != "touch /tmp/b" {
 		t.Fatalf("command order = %v, want [touch /tmp/a touch /tmp/b]", commands)
 	}
@@ -262,8 +251,8 @@ func TestExecutePlanActionSaveFailureDoesNotAllowRepeatOverrun(t *testing.T) {
 	if err == nil || !strings.HasPrefix(err.Error(), "action_exhausted:") {
 		t.Fatalf("retry after save failure = %v, want action_exhausted", err)
 	}
-	if got := len(h.scripted.Calls()); got != 1 {
-		t.Fatalf("target calls = %d, want 1", got)
+	if got := len(h.scripted.ExecCalls()); got != 1 {
+		t.Fatalf("target exec calls = %d, want 1", got)
 	}
 }
 

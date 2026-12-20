@@ -121,6 +121,7 @@ func TestForbiddenRuleFixtures(t *testing.T) {
 		{"touch /etc/sudoers", "forbidden-write-sudoers"},
 		{"mkdir /etc/sudoers.d/x", "forbidden-write-sudoers"},
 		{"patch /etc/sudoers < /tmp/p", "forbidden-write-sudoers"},
+		{"patch -b /etc/sudoers < /tmp/p", "forbidden-write-sudoers"},
 		{"chmod --reference /tmp/ref /etc/sudoers", "forbidden-write-sudoers"},
 		{"chgrp --reference /tmp/ref /etc/shadow", "forbidden-write-shadow"},
 		{"cp --t /etc/sudoers.d /tmp/x", "forbidden-write-sudoers"},
@@ -156,6 +157,14 @@ func TestForbiddenRuleFixtures(t *testing.T) {
 		{"chown root:root /", "forbidden-permission-system"},
 		{"head -n 20", "forbidden-stdin"},
 		{"cat -", "forbidden-stdin"},
+		{"sed -e '1e id' /etc/hosts", "forbidden-sed-exec"},
+		{"sed 's/.*/echo X/e' /tmp/in", "forbidden-sed-exec"},
+		{"sed -e 'w /tmp/x' /tmp/in", "forbidden-sed-write"},
+		{"sed 's/a/b/w /tmp/out' /tmp/in", "forbidden-sed-write"},
+		{"sed -f /tmp/script.sed /tmp/in", "forbidden-sed-script"},
+		{"let x=1", "forbidden-shell-builtin"},
+		{"declare -a a=1", "forbidden-shell-builtin"},
+		{"printf -v a x", "forbidden-shell-builtin"},
 	}
 	for _, tc := range cases {
 		got := Classify(tc.command)
@@ -185,6 +194,9 @@ func TestHardRuleCoverage(t *testing.T) {
 		"hash -p /tmp/x ls", "find / -delete", "ip -batch /tmp/x",
 		"nginx -c /tmp/x -t", "flock /tmp/x -c y", "openssl x509 -engine x",
 		"bash x.sh", "bash -lc x", "bash -c \"$X\"", "$CMD",
+		"awk '{print}'", "/lib64/ld-linux-x86-64.so.2 /tmp/x", "let x=1",
+		"declare x=1", "printf -v a x", "sed -e '1e id' /etc/hosts",
+		"sed -e 'w /tmp/x' /etc/hosts", "sed -f /tmp/x /etc/hosts",
 	}
 	for _, command := range fixtures {
 		got := Classify(command)
@@ -230,13 +242,14 @@ func policyRuleNames(policy *Policy) []string {
 		add(rule)
 	}
 	add(
-		"unprovable-script", "unprovable-interpreter", "unprovable-hash",
+		"unprovable-script", "unprovable-interpreter", "unprovable-loader", "unprovable-hash",
 		"unprovable-find", "unprovable-ip", "unprovable-nginx-config",
 		"unprovable-flock", "unprovable-openssl-module", "unprovable-shell-script",
 		"unprovable-shell-flags", "unprovable-shell-body", "unprovable-dynamic-command",
 		"forbidden-rm", "forbidden-write-device", "forbidden-write-dynamic",
 		"forbidden-network-device", "forbidden-permission-system", "forbidden-stdin",
-		"forbidden-env-assignment",
+		"forbidden-env-assignment", "forbidden-sed-exec", "forbidden-sed-write",
+		"forbidden-sed-script", "forbidden-shell-builtin", "forbidden-dd",
 	)
 	names := make([]string, 0, len(set))
 	for name := range set {
@@ -368,6 +381,312 @@ func TestFileWritePaths(t *testing.T) {
 		got := ClassifyFileWritePath(tc.path)
 		if got != tc.want {
 			t.Errorf("ClassifyFileWritePath(%q) = %+v, want %+v", tc.path, got, tc.want)
+		}
+	}
+}
+
+func TestCheckCopyLike(t *testing.T) {
+	engine := &Engine{policy: defaultPolicy}
+	dyn := func(value string) arg {
+		return arg{value: value, raw: value, static: false}
+	}
+	baseSpec := CopyLikePolicy{
+		Command:            "cp",
+		CheckAll:           false,
+		TargetDirFlags:     []string{"-t", "--target-directory"},
+		ValueFlags:         []string{"-S", "--suffix"},
+		OptionalValueFlags: []string{"--backup"},
+		BoolFlags:          []string{"-v"},
+		DirectoryFlags:     []string{"-d", "--directory"},
+	}
+	allSpec := baseSpec
+	allSpec.Command = "mv"
+	allSpec.CheckAll = true
+	cases := []struct {
+		name    string
+		spec    CopyLikePolicy
+		args    []arg
+		want    Result
+		wantBad bool
+	}{
+		{
+			name: "empty args",
+			spec: baseSpec,
+			args: nil,
+		},
+		{
+			name: "last allowed operand",
+			spec: baseSpec,
+			args: staticArgs("/tmp/a", "/tmp/b"),
+		},
+		{
+			name: "non-last operand not checked without check_all",
+			spec: baseSpec,
+			args: staticArgs("/etc/sudoers", "/tmp/b"),
+		},
+		{
+			name:    "last forbidden operand",
+			spec:    baseSpec,
+			args:    staticArgs("/tmp/a", "/etc/sudoers"),
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-sudoers"},
+			wantBad: true,
+		},
+		{
+			name: "bool flags skipped",
+			spec: baseSpec,
+			args: staticArgs("-v", "/etc/sudoers", "/tmp/a"),
+		},
+		{
+			name: "unknown dash arg skipped",
+			spec: baseSpec,
+			args: staticArgs("--unknown", "/etc/sudoers", "/tmp/a"),
+		},
+		{
+			name: "optional flag does not eat next",
+			spec: baseSpec,
+			args: staticArgs("--backup", "/etc/sudoers", "/tmp/a"),
+		},
+		{
+			name: "value flag eats next",
+			spec: baseSpec,
+			args: staticArgs("-S", "/etc/sudoers", "/tmp/a"),
+		},
+		{
+			name: "long value flag eats next",
+			spec: baseSpec,
+			args: staticArgs("--suffix", "/etc/sudoers", "/tmp/a"),
+		},
+		{
+			name: "long value prefix eats next",
+			spec: baseSpec,
+			args: staticArgs("--suf", "/etc/sudoers", "/tmp/a"),
+		},
+		{
+			name:    "long value equals does not eat next",
+			spec:    baseSpec,
+			args:    staticArgs("--suffix=/etc/sudoers", "/etc/sudoers"),
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-sudoers"},
+			wantBad: true,
+		},
+		{
+			name: "value flag at end does not eat",
+			spec: baseSpec,
+			args: staticArgs("/tmp/a", "-S"),
+		},
+		{
+			name:    "double dash stops options",
+			spec:    baseSpec,
+			args:    staticArgs("--", "-t", "/etc/sudoers"),
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-sudoers"},
+			wantBad: true,
+		},
+		{
+			name: "single dash is operand",
+			spec: baseSpec,
+			args: staticArgs("/etc/sudoers", "-"),
+		},
+		{
+			name:    "target dir short checked",
+			spec:    baseSpec,
+			args:    staticArgs("-t", "/etc/sudoers", "/tmp/a"),
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-sudoers"},
+			wantBad: true,
+		},
+		{
+			name:    "target dir long equals checked",
+			spec:    baseSpec,
+			args:    staticArgs("--target-directory=/etc/sudoers", "/tmp/a"),
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-sudoers"},
+			wantBad: true,
+		},
+		{
+			name:    "target dir long prefix checked",
+			spec:    baseSpec,
+			args:    staticArgs("--target-dir", "/etc/sudoers", "/tmp/a"),
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-sudoers"},
+			wantBad: true,
+		},
+		{
+			name: "target dir skips operands without check_all",
+			spec: baseSpec,
+			args: staticArgs("-t", "/tmp/dir", "/etc/sudoers"),
+		},
+		{
+			name: "target dir missing next",
+			spec: baseSpec,
+			args: staticArgs("-t"),
+		},
+		{
+			name: "target dir long missing next",
+			spec: baseSpec,
+			args: staticArgs("--target-directory"),
+		},
+		{
+			name: "target dir missing next with directory flag",
+			spec: baseSpec,
+			args: staticArgs("-d", "-t"),
+		},
+		{
+			name:    "directory flag enables check_all",
+			spec:    baseSpec,
+			args:    staticArgs("-d", "/etc/sudoers", "/tmp/a"),
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-sudoers"},
+			wantBad: true,
+		},
+		{
+			name:    "long directory flag enables check_all",
+			spec:    baseSpec,
+			args:    staticArgs("--directory", "/etc/sudoers"),
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-sudoers"},
+			wantBad: true,
+		},
+		{
+			name: "directory flag after double dash not parsed",
+			spec: baseSpec,
+			args: staticArgs("--", "-d", "/etc/sudoers", "/tmp/a"),
+		},
+		{
+			name:    "target dir and directory flag check positionals",
+			spec:    baseSpec,
+			args:    staticArgs("-d", "-t", "/tmp/dir", "/etc/sudoers"),
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-sudoers"},
+			wantBad: true,
+		},
+		{
+			name:    "target dir error returned before positional",
+			spec:    baseSpec,
+			args:    staticArgs("-d", "-t", "/etc/sudoers", "/etc/passwd"),
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-sudoers"},
+			wantBad: true,
+		},
+		{
+			name: "target dir and check_all with allowed target",
+			spec: baseSpec,
+			args: staticArgs("-d", "-t", "/tmp/dir", "/tmp/a"),
+		},
+		{
+			name:    "check_all spec checks first operand",
+			spec:    allSpec,
+			args:    staticArgs("/etc/sudoers", "/tmp/a"),
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-sudoers"},
+			wantBad: true,
+		},
+		{
+			name:    "check_all spec checks last operand",
+			spec:    allSpec,
+			args:    staticArgs("/tmp/a", "/etc/sudoers"),
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-sudoers"},
+			wantBad: true,
+		},
+		{
+			name: "dynamic last operand",
+			spec: baseSpec,
+			args: []arg{
+				{value: "/tmp/a", raw: "/tmp/a", static: true},
+				dyn("$DST"),
+			},
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-dynamic"},
+			wantBad: true,
+		},
+		{
+			name: "dynamic first operand ignored without check_all",
+			spec: baseSpec,
+			args: []arg{dyn("$SRC"), {value: "/tmp/a", raw: "/tmp/a", static: true}},
+		},
+		{
+			name:    "dynamic first operand checked with check_all",
+			spec:    allSpec,
+			args:    []arg{dyn("$SRC"), {value: "/tmp/a", raw: "/tmp/a", static: true}},
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-dynamic"},
+			wantBad: true,
+		},
+		{
+			name: "dynamic token starting dash is not parsed as flag",
+			spec: baseSpec,
+			args: []arg{dyn("-t"), dyn("/tmp/dir"), {value: "/tmp/a", raw: "/tmp/a", static: true}},
+		},
+		{
+			name:    "dynamic target dir value",
+			spec:    baseSpec,
+			args:    []arg{{value: "-t", raw: "-t", static: true}, dyn("$DIR"), {value: "/etc/sudoers", raw: "/etc/sudoers", static: true}},
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-dynamic"},
+			wantBad: true,
+		},
+		{
+			name:    "empty operand is dynamic",
+			spec:    baseSpec,
+			args:    staticArgs(""),
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-dynamic"},
+			wantBad: true,
+		},
+		{
+			name:    "glob operand is dynamic",
+			spec:    baseSpec,
+			args:    staticArgs("/tmp/a", "/tmp/*"),
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-dynamic"},
+			wantBad: true,
+		},
+		{
+			name:    "dotdot operand is dynamic",
+			spec:    baseSpec,
+			args:    staticArgs("/tmp/../etc/x"),
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-dynamic"},
+			wantBad: true,
+		},
+		{
+			name:    "device operand forbidden",
+			spec:    baseSpec,
+			args:    staticArgs("/dev/sda"),
+			want:    Result{Class: Forbidden, Rule: "forbidden-write-device"},
+			wantBad: true,
+		},
+		{
+			name:    "network device operand forbidden",
+			spec:    baseSpec,
+			args:    staticArgs("/dev/tcp/1.2.3.4/80"),
+			want:    Result{Class: Forbidden, Rule: "forbidden-network-device"},
+			wantBad: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, bad := engine.checkCopyLike(tc.spec, tc.args)
+			if bad != tc.wantBad || got != tc.want {
+				t.Fatalf("checkCopyLike(%+v, %+v) = %+v, %v; want %+v, %v", tc.spec, tc.args, got, bad, tc.want, tc.wantBad)
+			}
+		})
+	}
+}
+
+func TestCheckCopyLikeDefaultPolicySpecs(t *testing.T) {
+	engine := &Engine{policy: defaultPolicy}
+	find := func(command string) CopyLikePolicy {
+		for _, spec := range defaultPolicy.Writes.CopyLike {
+			if spec.Command == command {
+				return spec
+			}
+		}
+		t.Fatalf("copy_like spec for %q not found", command)
+		return CopyLikePolicy{}
+	}
+	cases := []struct {
+		command string
+		args    []string
+		want    Result
+		wantBad bool
+	}{
+		{"cp", []string{"/etc/sudoers", "/tmp/b"}, Result{}, false},
+		{"cp", []string{"/tmp/a", "/etc/sudoers"}, Result{Class: Forbidden, Rule: "forbidden-write-sudoers"}, true},
+		{"cp", []string{"-t", "/etc/sudoers", "/tmp/a"}, Result{Class: Forbidden, Rule: "forbidden-write-sudoers"}, true},
+		{"cp", []string{"-S", "/etc/sudoers", "/tmp/a"}, Result{}, false},
+		{"mv", []string{"/etc/sudoers", "/tmp/b"}, Result{Class: Forbidden, Rule: "forbidden-write-sudoers"}, true},
+		{"install", []string{"-d", "/etc/sudoers"}, Result{Class: Forbidden, Rule: "forbidden-write-sudoers"}, true},
+		{"install", []string{"-m", "755", "/tmp/a", "/tmp/b"}, Result{}, false},
+	}
+	for _, tc := range cases {
+		got, bad := engine.checkCopyLike(find(tc.command), staticArgs(tc.args...))
+		if bad != tc.wantBad || got != tc.want {
+			t.Errorf("checkCopyLike(%s %v) = %+v, %v; want %+v, %v", tc.command, tc.args, got, bad, tc.want, tc.wantBad)
 		}
 	}
 }

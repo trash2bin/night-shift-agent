@@ -161,7 +161,12 @@ func (e *Engine) checkProtectedWrites(base string, rest []arg) (Result, bool) {
 		return e.checkRm(rest)
 	case base == writes.TeeCommand:
 		return e.checkTee(rest)
+	case writes.DDCommand != "" && base == writes.DDCommand:
+		return e.checkDD(rest)
 	case base == writes.Sed.Command:
+		if res, ok := e.checkSedForbidden(writes.Sed, rest); ok {
+			return res, true
+		}
 		return e.checkSed(writes.Sed, rest)
 	case slices.Contains(writes.Permissions.Commands, base):
 		return e.checkPermissions(writes.Permissions, rest)
@@ -202,6 +207,84 @@ func (e *Engine) checkRm(rest []arg) (Result, bool) {
 		}
 		if paths.isDangerousRmTarget(value) {
 			return Result{Class: Forbidden, Rule: "forbidden-rm"}, true
+		}
+	}
+	return Result{}, false
+}
+
+func (e *Engine) checkDD(rest []arg) (Result, bool) {
+	of := ""
+	ofCount := 0
+	keywords := e.policy.Writes.DDKeywords
+	for _, a := range rest {
+		if !a.static {
+			return Result{Class: Forbidden, Rule: "forbidden-dd"}, true
+		}
+		name, value, ok := strings.Cut(a.value, "=")
+		if !ok || !slices.Contains(keywords, name) {
+			return Result{Class: Forbidden, Rule: "forbidden-dd"}, true
+		}
+		if name != "of" {
+			continue
+		}
+		ofCount++
+		if ofCount > 1 || value == "" {
+			return Result{Class: Forbidden, Rule: "forbidden-dd"}, true
+		}
+		of = value
+	}
+	if of == "" {
+		return Result{}, false
+	}
+	if res, bad := e.checkWritePathArg(arg{value: of, static: true}); bad {
+		_ = res
+		return Result{Class: Forbidden, Rule: "forbidden-dd"}, true
+	}
+	return Result{}, false
+}
+
+func (e *Engine) checkSedForbidden(spec SedPolicy, rest []arg) (Result, bool) {
+	values := make([]string, len(rest))
+	for i, a := range rest {
+		if !a.static {
+			return Result{Class: Forbidden, Rule: "forbidden-sed-script"}, true
+		}
+		values[i] = a.value
+	}
+	flags := FlagSet{
+		ValueFlags:         spec.ValueFlags,
+		OptionalValueFlags: append([]string(nil), spec.OptionalValueFlags...),
+		BoolFlags:          spec.BoolFlags,
+	}
+	if !slices.Contains(flags.OptionalValueFlags, "-i") {
+		flags.OptionalValueFlags = append(flags.OptionalValueFlags, spec.InPlaceFlags...)
+	}
+	parsed, errKind := parseCommandArgs(values, flags, false)
+	if errKind != "" {
+		return Result{Class: Forbidden, Rule: "forbidden-sed-script"}, true
+	}
+	scriptFiles := parsed.allValues("-f", "--file")
+	if len(scriptFiles) > 0 {
+		return Result{Class: Forbidden, Rule: "forbidden-sed-script"}, true
+	}
+	exprs := parsed.allValues("-e", "--expression")
+	positional := parsed.Pos
+	if len(exprs) == 0 {
+		if len(positional) == 0 {
+			return Result{}, false
+		}
+		exprs = []string{positional[0]}
+	}
+	for _, script := range exprs {
+		info := scanSedScript(script)
+		if info.Unknown != "" {
+			return Result{Class: Forbidden, Rule: "forbidden-sed-script"}, true
+		}
+		if info.Exec {
+			return Result{Class: Forbidden, Rule: "forbidden-sed-exec"}, true
+		}
+		if len(info.Writes) > 0 {
+			return Result{Class: Forbidden, Rule: "forbidden-sed-write"}, true
 		}
 	}
 	return Result{}, false
@@ -268,67 +351,97 @@ func (e *Engine) checkTee(rest []arg) (Result, bool) {
 }
 
 func (e *Engine) checkCopyLike(spec CopyLikePolicy, rest []arg) (Result, bool) {
-	checkAll := spec.CheckAll
-	var targetDir *arg
-	var positional []arg
+	parsed, ok := parseCopyLikeArgs(spec, rest)
+	if !ok {
+		return Result{}, false
+	}
+	return e.checkCopyLikePaths(parsed)
+}
+
+type copyLikeArgs struct {
+	checkAll   bool
+	targetDir  *arg
+	positional []arg
+}
+
+// Возвращает false, если target-dir остался без значения: проверять нечего.
+func parseCopyLikeArgs(spec CopyLikePolicy, rest []arg) (copyLikeArgs, bool) {
+	parsed := copyLikeArgs{checkAll: spec.CheckAll}
 	endOptions := false
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
-		if !endOptions && a.static {
-			value := a.value
-			if value == "--" {
-				endOptions = true
-				continue
-			}
-			if slices.Contains(spec.DirectoryFlags, value) {
-				checkAll = true
-				continue
-			}
-			if strings.HasPrefix(value, "-") && value != "-" {
-				if matched, eatsNext, ok := matchValueFlag(spec.TargetDirFlags, value); ok {
-					if eatsNext {
-						if i+1 >= len(rest) {
-							return Result{}, false
-						}
-						argValue := rest[i+1]
-						targetDir = &argValue
-						i++
-					} else {
-						targetDir = &arg{value: matched, static: true}
-					}
-					continue
-				}
-				if _, eatsNext, ok := matchValueFlag(spec.ValueFlags, value); ok && eatsNext && i+1 < len(rest) {
-					i++
-				}
-				continue
-			}
+		if endOptions || !a.static {
+			parsed.positional = append(parsed.positional, a)
+			continue
 		}
-		positional = append(positional, a)
+		value := a.value
+		if value == "--" {
+			endOptions = true
+			continue
+		}
+		if slices.Contains(spec.DirectoryFlags, value) {
+			parsed.checkAll = true
+			continue
+		}
+		if !strings.HasPrefix(value, "-") || value == "-" {
+			parsed.positional = append(parsed.positional, a)
+			continue
+		}
+		consumedNext, ok := parseCopyLikeFlag(spec, rest, i, value, &parsed)
+		if !ok {
+			return copyLikeArgs{}, false
+		}
+		if consumedNext {
+			i++
+		}
 	}
-	if targetDir != nil {
-		if res, bad := e.checkWritePathArg(*targetDir); bad {
+	return parsed, true
+}
+
+// Возвращает true, если следующий аргумент съеден как значение флага.
+func parseCopyLikeFlag(spec CopyLikePolicy, rest []arg, i int, value string, parsed *copyLikeArgs) (bool, bool) {
+	if matched, eatsNext, ok := matchValueFlag(spec.TargetDirFlags, value); ok {
+		if !eatsNext {
+			parsed.targetDir = &arg{value: matched, static: true}
+			return false, true
+		}
+		if i+1 >= len(rest) {
+			return false, false
+		}
+		argValue := rest[i+1]
+		parsed.targetDir = &argValue
+		return true, true
+	}
+	if _, eatsNext, ok := matchValueFlag(spec.ValueFlags, value); ok && eatsNext && i+1 < len(rest) {
+		return true, true
+	}
+	return false, true
+}
+
+func (e *Engine) checkCopyLikePaths(parsed copyLikeArgs) (Result, bool) {
+	if parsed.targetDir != nil {
+		if res, bad := e.checkWritePathArg(*parsed.targetDir); bad {
 			return res, true
 		}
-		if checkAll {
-			for _, a := range positional {
-				if res, bad := e.checkWritePathArg(a); bad {
-					return res, true
-				}
-			}
+		if parsed.checkAll {
+			return e.checkCopyLikeOperands(parsed.positional)
 		}
 		return Result{}, false
 	}
-	if checkAll {
-		for _, a := range positional {
-			if res, bad := e.checkWritePathArg(a); bad {
-				return res, true
-			}
-		}
-		return Result{}, false
+	if parsed.checkAll {
+		return e.checkCopyLikeOperands(parsed.positional)
 	}
-	if len(positional) > 0 {
-		return e.checkWritePathArg(positional[len(positional)-1])
+	if len(parsed.positional) > 0 {
+		return e.checkWritePathArg(parsed.positional[len(parsed.positional)-1])
+	}
+	return Result{}, false
+}
+
+func (e *Engine) checkCopyLikeOperands(operands []arg) (Result, bool) {
+	for _, a := range operands {
+		if res, bad := e.checkWritePathArg(a); bad {
+			return res, true
+		}
 	}
 	return Result{}, false
 }

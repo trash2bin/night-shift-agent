@@ -131,7 +131,7 @@
           {{if .Preview.RiskTags}}
           <div class="meta-line">
             <span class="field-label" data-i18n="action.riskTags">risk_tags</span>
-            <ul class="risk-tags">{{range .Preview.RiskTags}}<li class="tag"{{if eq . "target_script"}} data-i18n="risk.target_script"{{end}}>{{.}}</li>{{end}}</ul>
+            <ul class="risk-tags">{{range .Preview.RiskTags}}<li class="tag"{{if eq . "target_script"}} data-i18n="risk.target_script"{{else if eq . "executable_write"}} data-i18n="risk.executable_write" data-i18n-title="risk.executable_write"{{end}}>{{.}}</li>{{end}}</ul>
           </div>
           {{end}}
 

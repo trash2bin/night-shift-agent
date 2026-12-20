@@ -324,6 +324,71 @@ func TestCardRendersScriptActionBody(t *testing.T) {
 	}
 }
 
+func TestCardRendersExecutableWriteTagAndFullStdin(t *testing.T) {
+	view := samplePlanView()
+	stdin := "server {\n  listen 8080;\n  server_name example.test;\n}\nsecond line stays\n"
+	view.Plan.Actions = []domain.Action{
+		{
+			Index: 1, Kind: domain.ActionKindCommand,
+			Command: &domain.CommandAction{Argv: []string{"install", "-m", "755", "/tmp/data", "/tmp/tool"}},
+			Reason:  "install tool", Repeat: 1,
+			Preview: domain.Preview{
+				Rollback:     "remove created file /tmp/tool",
+				RiskTags:     []string{"new_file", "executable_write"},
+				WritePaths:   []string{"/tmp/tool"},
+				ResolvedArgv: []string{"/usr/bin/install", "-m", "755", "/tmp/data", "/tmp/tool"},
+				Preconditions: []domain.Precondition{
+					{Kind: "writable", Target: "/tmp/tool", Expected: "writable", OK: true},
+				},
+			},
+		},
+		{
+			Index: 2, Kind: domain.ActionKindCommand,
+			Command: &domain.CommandAction{Argv: []string{"tee", "/tmp/config"}, Stdin: stdin},
+			Reason:  "write config", Repeat: 1,
+			Preview: domain.Preview{
+				Rollback: "no automatic rollback: command actions are not reversed; propose a new plan",
+				RiskTags: []string{"new_file"},
+			},
+		},
+	}
+	handler := NewHandler(newFakeService(view), nil)
+	status, body := getBody(t, handler, "/ui/tasks/7")
+	if status != http.StatusOK {
+		t.Fatalf("card status = %d", status)
+	}
+	text := html.UnescapeString(body)
+	for _, want := range []string{
+		`data-i18n="risk.executable_write"`,
+		`data-i18n-title="risk.executable_write"`,
+		`executable_write`,
+		`install -m 755 /tmp/data /tmp/tool`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("card missing %q", want)
+		}
+	}
+	if !strings.Contains(text, "server {\n  listen 8080;\n  server_name example.test;\n}\nsecond line stays") {
+		t.Fatalf("stdin was truncated or lost:\n%s", text)
+	}
+	if !strings.Contains(body, `<pre class="stdin">`) {
+		t.Fatal("stdin must be rendered in full pre block")
+	}
+
+	status, script := getBody(t, handler, "/static/i18n.js")
+	if status != http.StatusOK {
+		t.Fatalf("i18n status = %d", status)
+	}
+	for _, want := range []string{
+		`"risk.executable_write": "writes an executable file"`,
+		`"risk.executable_write": "запись исполняемого файла"`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("i18n missing %q", want)
+		}
+	}
+}
+
 func TestCardRendersDecisionForms(t *testing.T) {
 	handler := NewHandler(newFakeService(samplePlanView()), nil)
 	_, body := getBody(t, handler, "/ui/tasks/7")

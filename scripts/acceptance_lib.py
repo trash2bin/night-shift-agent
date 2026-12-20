@@ -115,6 +115,10 @@ def check_compose_config(payload):
         errors.append("agent cap_drop does not contain ALL")
     if "no-new-privileges:true" not in (agent.get("security_opt") or []):
         errors.append("agent no-new-privileges missing")
+    if agent.get("privileged") is True:
+        errors.append("agent must not be privileged")
+    if str(agent.get("cgroup", "")).lower() == "host":
+        errors.append("agent must not use cgroup host")
     if not agent.get("mem_limit"):
         errors.append("agent mem_limit missing")
     ports = agent.get("ports") or []
