@@ -4,6 +4,7 @@ package target
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 )
@@ -20,18 +21,24 @@ type ScriptedFallback func(cmd Command) (Result, bool, error)
 
 // Фейковый target: отвечает по транскрипту, запрос вне него — ошибка или fallback.
 type Scripted struct {
-	mu        sync.Mutex
-	entries   map[string]ScriptedEntry
-	calls     []Command
-	readCalls []Command
-	execCalls []Command
-	fallback  ScriptedFallback
+	mu          sync.Mutex
+	entries     map[string]ScriptedEntry
+	calls       []Command
+	readCalls   []Command
+	execCalls   []Command
+	fallback    ScriptedFallback
+	streamFn    StreamFunc
+	streamCalls []Command
 }
 
 var (
 	_ Reader   = (*Scripted)(nil)
 	_ Executor = (*Scripted)(nil)
+	_ Streamer = (*Scripted)(nil)
 )
+
+// StreamFunc позволяет тесту подменить потоковое исполнение (например, интерактивный psql).
+type StreamFunc func(ctx context.Context, cmd Command, stdin io.Reader, stdout, stderr io.Writer) (Result, error)
 
 // Создаёт фейк по списку записей транскрипта.
 func NewScripted(entries []ScriptedEntry) *Scripted {
@@ -63,6 +70,50 @@ func (s *Scripted) SetFallback(fallback ScriptedFallback) *Scripted {
 	s.fallback = fallback
 	s.mu.Unlock()
 	return s
+}
+
+// SetStreamFunc задаёт потоковый обработчик фейка.
+func (s *Scripted) SetStreamFunc(fn StreamFunc) *Scripted {
+	s.mu.Lock()
+	s.streamFn = fn
+	s.mu.Unlock()
+	return s
+}
+
+// StreamCalls возвращает команды, переданные в Stream.
+func (s *Scripted) StreamCalls() []Command {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return copyCommands(s.streamCalls)
+}
+
+// Stream — фейковая потоковая реализация: собирает stdin и отвечает по транскрипту.
+func (s *Scripted) Stream(ctx context.Context, cmd Command, stdin io.Reader, stdout, stderr io.Writer) (Result, error) {
+	if stdin == nil {
+		stdin = strings.NewReader("")
+	}
+	s.mu.Lock()
+	s.streamCalls = append(s.streamCalls, cmd)
+	fn := s.streamFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, cmd, stdin, stdout, stderr)
+	}
+	data, err := io.ReadAll(stdin)
+	if err != nil {
+		return Result{}, err
+	}
+	res, err := s.respond(ctx, Command{Argv: cmd.Argv, Stdin: data}, false)
+	if err != nil {
+		return res, err
+	}
+	if stdout != nil {
+		_, _ = stdout.Write(res.Stdout)
+	}
+	if stderr != nil {
+		_, _ = stderr.Write(res.Stderr)
+	}
+	return res, nil
 }
 
 // Исполняет читающую команду по транскрипту; для чтений работает fallback.

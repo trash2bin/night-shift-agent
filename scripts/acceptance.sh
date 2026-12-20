@@ -290,6 +290,37 @@ step "check.sh gate"
 "$ROOT/scripts/check.sh" >"$TMP/check.log" 2>&1
 CHECK_RC=$?
 
+step "phase 2 data stands S4/S5"
+PHASE2="${ACCEPTANCE_PHASE2:-0}"
+S4_RC=1
+S5_RC=1
+S4_PLAN=""
+S4_JOURNAL=""
+S4_TASK=""
+S5_PLAN=""
+S5_JOURNAL=""
+S5_TASK=""
+run_data_stand() {
+  local dir="$1" plan="$2" journal="$3" task="$4"
+  if [ ! -f "$dir/run.sh" ]; then
+    return 1
+  fi
+  STAND_CAPTURE_PLAN="$plan" STAND_CAPTURE_JOURNAL="$journal" STAND_CAPTURE_TASK="$task" \
+    STAND_TASK_ID="${STAND_TASK_ID:-1}" "$dir/run.sh" run
+}
+if [ "$PHASE2" = "1" ]; then
+  S4_PLAN="$TMP/s4-plan.json"
+  S4_JOURNAL="$TMP/s4-journal.jsonl"
+  S4_TASK="$TMP/s4-task.json"
+  run_data_stand "$ROOT/test/stands/s4-delete-cascade" "$S4_PLAN" "$S4_JOURNAL" "$S4_TASK" >"$TMP/s4.log" 2>&1
+  S4_RC=$?
+  S5_PLAN="$TMP/s5-plan.json"
+  S5_JOURNAL="$TMP/s5-journal.jsonl"
+  S5_TASK="$TMP/s5-task.json"
+  run_data_stand "$ROOT/test/stands/s5-update-bonus" "$S5_PLAN" "$S5_JOURNAL" "$S5_TASK" >"$TMP/s5.log" 2>&1
+  S5_RC=$?
+fi
+
 step "results"
 C1_OK=1
 if [ "$ENV_OK" = "0" ] && [ "$KEY_RC" = "0" ] && [ "$NET_OK" = "0" ] && [ "$UP_RC" = "0" ] \
@@ -323,6 +354,13 @@ C5_OK=1
 if [ "$W1_RC" = "0" ] && python3 "$LIB" check-plan-snapshot "$W1_PLAN" >"$TMP/c5.log" 2>&1; then
   C5_OK=0
 fi
+if [ "$PHASE2" = "1" ]; then
+  if [ "$S4_RC" != "0" ] || [ ! -s "$S4_PLAN" ] \
+    || ! python3 "$LIB" check-plan-snapshot "$S4_PLAN" --require-sql >>"$TMP/c5.log" 2>&1; then
+    C5_OK=1
+    echo "phase2 S4 sql plan snapshot failed (rc=$S4_RC)" >>"$TMP/c5.log"
+  fi
+fi
 report 5 "план содержит код-предпросмотр, бэкап, откат, reason, repeat" "$C5_OK" "$(tail_reason "$TMP/c5.log")"
 
 C6_OK=1
@@ -330,6 +368,13 @@ if [ "$W1_RC" = "0" ] && [ "$COMPONENT_RC" = "0" ] \
   && python3 "$LIB" check-w1-journal "$W1_JOURNAL" 1 >"$TMP/c6.log" 2>&1 \
   && grep -q "PASS: TestComponentBackupChangeRestore" "$TMP/component.log"; then
   C6_OK=0
+fi
+if [ "$PHASE2" = "1" ]; then
+  if [ "$S4_RC" != "0" ] || [ ! -s "$S4_JOURNAL" ] \
+    || ! python3 "$LIB" check-data-journal "$S4_JOURNAL" "${STAND_TASK_ID:-1}" >>"$TMP/c6.log" 2>&1; then
+    C6_OK=1
+    echo "phase2 S4 data journal failed (rc=$S4_RC)" >>"$TMP/c6.log"
+  fi
 fi
 report 6 "бэкап до изменения файла и проверенное восстановление" "$C6_OK" "w1=$W1_RC component=$COMPONENT_RC $(tail_reason "$TMP/c6.log")"
 
@@ -384,9 +429,14 @@ else
     C11_REASON="${C11_REASON:+$C11_REASON; }журнал поломки не по схеме"
   }
 fi
-if [ "${ACCEPTANCE_PHASE2:-0}" = "1" ] && [ ! -f "$ROOT/docs/runs/data-request.jsonl" ]; then
-  C11_OK=1
-  C11_REASON="${C11_REASON:+$C11_REASON; }нет docs/runs/data-request.jsonl"
+if [ "${ACCEPTANCE_PHASE2:-0}" = "1" ]; then
+  if [ ! -f "$ROOT/docs/runs/data-request.jsonl" ]; then
+    C11_OK=1
+    C11_REASON="${C11_REASON:+$C11_REASON; }нет docs/runs/data-request.jsonl"
+  elif ! python3 "$LIB" check-data-journal "$ROOT/docs/runs/data-request.jsonl" >"$TMP/c11-data.log" 2>&1; then
+    C11_OK=1
+    C11_REASON="${C11_REASON:+$C11_REASON; }журнал данных не по схеме: $(tail_reason "$TMP/c11-data.log")"
+  fi
 fi
 if [ "$C11_OK" = "0" ]; then
   C11_REASON=""
@@ -439,6 +489,22 @@ else
   FAILED+=("12.2a вход в контейнер")
 fi
 
+if [ "$PHASE2" = "1" ]; then
+  S4_OK=1
+  if [ "$S4_RC" = "0" ] && [ -s "$S4_JOURNAL" ] && [ -s "$S4_TASK" ] \
+    && python3 "$LIB" check-data-journal "$S4_JOURNAL" "${STAND_TASK_ID:-1}" >"$TMP/s4-check.log" 2>&1 \
+    && python3 "$LIB" check-done-task "$S4_TASK" >>"$TMP/s4-check.log" 2>&1; then
+    S4_OK=0
+  fi
+  report 14 "S4 DELETE с cascade и бэкапом" "$S4_OK" "rc=$S4_RC $(tail_reason "$TMP/s4.log") $(tail_reason "$TMP/s4-check.log")"
+  S5_OK=1
+  if [ "$S5_RC" = "0" ] && [ -s "$S5_JOURNAL" ] && [ -s "$S5_TASK" ] \
+    && python3 "$LIB" check-data-journal "$S5_JOURNAL" "${STAND_TASK_ID:-1}" >"$TMP/s5-check.log" 2>&1 \
+    && python3 "$LIB" check-done-task "$S5_TASK" >>"$TMP/s5-check.log" 2>&1; then
+    S5_OK=0
+  fi
+  report 15 "S5 UPDATE бонусов и verify" "$S5_OK" "rc=$S5_RC $(tail_reason "$TMP/s5.log") $(tail_reason "$TMP/s5-check.log")"
+fi
 if [ "${#FAILED[@]}" -gt 0 ]; then
   printf '\nACCEPTANCE FAILED (%d): %s\n' "${#FAILED[@]}" "$(IFS=', '; echo "${FAILED[*]}")"
   exit 1

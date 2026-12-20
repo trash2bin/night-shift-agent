@@ -59,6 +59,22 @@
 | `tool_rate_per_second` | `50` | `core.LoopConfig.ToolRatePerSecond` (дефолт ядра — 5) |
 | `tool_rate_burst` | `10` | `core.LoopConfig.ToolRateBurst` (дефолт ядра — 1) |
 | `extra_turns` | `2` | `core.LoopConfig.ExtraTurns` |
+| `db_default_host` | `""` | host PostgreSQL по умолчанию (`""` — локальный сокет psql); непустой обязан входить в `db_allowed_hosts` |
+| `db_default_port` | `0` | порт по умолчанию; `0` — не передавать `-p`; `0..65535` |
+| `db_default_database` | `postgres` | база по умолчанию для `db_connect`/`db_query`; простое имя `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$` без `..` |
+| `db_superuser` | `postgres` | имя роли для `sudo -n -u <role>`; `^[a-z_][a-z0-9_-]{0,62}$` |
+| `db_allowed_hosts` | `["localhost","127.0.0.1","::1"]` | разрешённые значения `host` для подключения; непустой список |
+| `db_query_max_rows` | `500` | серверный лимит строк `db_query` (`LIMIT max+1`) |
+| `db_preview_examples_max` | `5` | сколько примеров строк хранить в `SQLTablePreview.Examples` |
+| `db_max_rows_per_action` | `1000` | предел затронутых строк одного `sql_exec` (по таблицам/суммарно) |
+| `db_statement_timeout` | `10s` | `SET LOCAL statement_timeout` psql-сессий БД |
+| `db_lock_timeout` | `2s` | `SET LOCAL lock_timeout` |
+| `db_idle_in_transaction_timeout` | `15s` | `SET LOCAL idle_in_transaction_session_timeout` |
+| `db_query_timeout` | `15s` | таймаут одного read-only psql-вызова (`db_query`, probe, preview) |
+| `db_exec_timeout` | `60s` | таймаут интерактивной транзакции `sql_exec` (отдельный от `command_timeout`) |
+| `db_dump_timeout` | `600s` | таймаут `pg_dump` (отдельный контекст) |
+| `db_restore_timeout` | `600s` | таймаут проверочного восстановления `pg_restore` |
+| `db_dump_lock_timeout` | `30s` | `pg_dump --lock-wait-timeout=<ms>` |
 | `sandbox.python` | `python3` | имя или путь интерпретатора `run_script`; имя разрешается через `PATH` |
 | `sandbox.workspace_root` | `""` (значит системный temp-каталог) | родитель временных каталогов прогона; каждый каталог удаляется после вызова |
 | `sandbox.read_dirs` | `["/usr/lib", "/usr/local/lib", "/lib", "/lib64", "/usr/lib64"]` | каталоги только для чтения (без execute) в allowlist Landlock |
@@ -83,6 +99,7 @@
   `command_timeout`, `command_timeout_max`) — только строки Go duration, `-1` для них не
   разбирается и валит старт.
 - `parking_ttl` → `ParkingTTLMillis`; значение `< 1` ядро молча заменяет дефолтом 24 часа.
+- `db_*`: значения валидируются при старте (`postgres`-совместимые имена, порт `0..65535`, разрешённые хосты, положительные лимиты и duration-таймауты); отрицательные/нулевые лимиты и невалидные имена/хосты останавливают запуск с именем поля. `db_dump_timeout`/`db_restore_timeout` действуют в отдельном контексте адаптера и не обрезаются `command_timeout`/`command_timeout_max`; `task_timeout` остаётся внешним.
 - `plans_per_task`, `verify_rounds`, `plan_max_actions`, `plan_add_batch_max`,
   `plan_add_calls_max`, `plan_action_repeat_max`, `script_max_lines`, `replies` — целочисленные
   лимиты приложения, `-1` значит «без лимита». `task_timeout` — активное время задачи, только
@@ -232,7 +249,7 @@ type Check struct {
 разные имена.
 
 Команды CLI (режимы бинарника `agent`): `serve` (демон, команда по умолчанию в образе),
-`--sandbox-child` (служебный launcher песочницы), `ask <text>`, `status [<id>]`, `approve <id> ["<note>"]`,
+`--sandbox-child` (служебный launcher песочницы), `ask <text>`, `status [<id>]`, `approve <id> [--delete-db-backup-after-verify] ["<note>"]`,
 `reject <id> "<reason>"`, `reply <id> "<text>"`, `watch <id>`.
 
 | Ситуация | Что делает CLI |
@@ -241,6 +258,8 @@ type Check struct {
 | сокет не существует | код ≠ 0, сообщение «task service unavailable at <path>; is the agent daemon running?», задача не создаётся |
 | сокет есть, но нет прав | код ≠ 0, сообщение с путём и причиной |
 | служба отклонила решение | код ≠ 0, текст причины из `409` |
+| `approve --no-db-backup` | неизвестный флаг: код ≠ 0 до обращения к службе; бэкап БД обязателен и не отключается |
+| `approve --delete-db-backup-after-verify` | включает `delete_backup_after_verify: true`; дефолт `false`; флаг игнорируется для планов без `sql_exec` |
 | `ask` | печатает только идентификатор и выходит сразу: задача уже создана и зафиксирована |
 | `status [<id>]` | печатает JSON-массив (один элемент для `<id>`); неизвестный id — код ≠ 0 |
 | `reject <id> ""` | код ≠ 0 до обращения к службе задач, план остаётся текущим |
@@ -252,7 +271,7 @@ HTTP/JSON API (один mux на unix-сокете и TCP):
 POST   /tasks                  {"text": "..."}      -> {"id": "7"}
 GET    /tasks                                       -> [{id, state, message, ...}, ...]
 GET    /tasks/{id}                                  -> {id, state, message, ...}
-POST   /tasks/{id}/approve     {"note": "..."}      -> 200 | 409 с причиной
+POST   /tasks/{id}/approve     {"note": "...", "delete_backup_after_verify"?: bool} -> 200 | 400 | 409 с причиной
 POST   /tasks/{id}/reject      {"reason": "..."}    -> 200 | 409
 POST   /tasks/{id}/reply       {"text": "..."}      -> 200 | 409
 GET    /tasks/{id}/events                           -> text/event-stream
@@ -262,10 +281,11 @@ GET    /                                          -> веб-интерфейс (
 
 ## Тулы
 
-Наборы закрыты: у ops — ровно восемь имён: `bash`, `start_plan`, `add_actions`, `finish_plan`,
-`ask_user`, `execute_plan_action`, `run_script`, `remember` (при `disable_ask_user: true` —
-семь, без `ask_user`); у verify — ровно `bash` (только чтение), `read_ops_session`, `run_script`,
-`submit_verdict`. `db_query` — фаза 2. Схема аргументов строгая (`jsonschema/v6`): лишнее поле —
+Наборы закрыты: у ops — ровно десять имён: `bash`, `start_plan`, `add_actions`, `finish_plan`,
+`ask_user`, `execute_plan_action`, `run_script`, `remember`, `db_connect`, `db_query` (при
+`disable_ask_user: true` — девять, без `ask_user`); у verify — ровно пять: `bash` (только
+чтение), `read_ops_session`, `run_script`, `submit_verdict`, `db_query` (только чтение).
+`db_connect` доступен только ops. Схема аргументов строгая (`jsonschema/v6`): лишнее поле —
 ошибка валидации до исполнения.
 
 Объявление в ядре: `start_plan`, `add_actions`, `finish_plan`, `ask_user`, `execute_plan_action` —
@@ -289,9 +309,9 @@ add_actions           args {"actions": [{"kind": "command", "command": {"argv": 
                                           "reason"?: string, "repeat"?: int},
                                          {"kind": "file_write", "file": {"path": "/...", "content": "..."},
                                           "reason"?: string},
-                                         {"kind": "script", "script": {"interpreter": "bash"|"python3",
-                                                                     "content": "..."},
-                                          "reason"?: string, "repeat"?: int}]}
+                                         {"kind": "sql_exec", "sql": {"database": "...", "sql": "...",
+                                                                     "host"?: "...", "port"?: int},
+                                          "reason"?: string}]}
                       result {"added": int, "actions": int, "limit": int, "add_calls_left": int}
 finish_plan           args {"summary"?: string}
                       result (после решения человека) {"decision": "approve"|"reject",
@@ -300,11 +320,24 @@ execute_plan_action   args {"plan_id": string, "index": int}
                       result {"plan_id": string, "index": int, "kind": string,
                               "action": {"command"?: {"argv": [...], "stdin": "..."},
                                          "file"?: {"path": string, "size": int, "sha256": string},
-                                         "script"?: {"interpreter": string, "size": int, "sha256": string},
+                                         "sql"?: {"database": string, "sql": string,
+                                                  "host"?: string, "port"?: int},
                                          "reason"?: string, "repeat": int},
-                              "exit_code": int, "stdout": string, "stderr": string,
+                              "exit_code": int, "rows_affected"?: int,
+                              "sql"?: {"database": string, "sql": string, "rows_affected": int,
+                                       "tables": [{"table": string, "rows_affected": int,
+                                                   "pks": [object], "fingerprint": string,
+                                                   "undo_log": string}]},
+                              "stdout": string, "stderr": string,
                               "truncated": bool, "timed_out": bool, "duration_ms": int,
                               "executions_used": int, "executions_limit": int}
+db_connect            args {"database"?: string, "host"?: string, "port"?: int}
+                      result {"connected": bool, "database": string, "user"?: string,
+                              "version"?: string, "databases"?: [string], "error"?: string}
+db_query              args {"sql": string, "database"?: string, "host"?: string, "port"?: int}
+                      result {"exit_code": int, "stdout": string, "stderr": string,
+                              "truncated": bool, "timed_out": bool, "columns": [string],
+                              "rows": [[string]], "row_count": int, "duration_ms": int}
 run_script            args {"script": string, "stdin"?: string, "timeout_ms"?: int}
                       result {"exit_code": int, "stdout": string, "stderr": string, "truncated": bool}
 remember              args {"note": string, "scope"?: "global"|"server"}; result {"stored": bool}
@@ -320,6 +353,74 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
 ```
 
 Правила значений:
+
+- `db_connect`: аргументы `database?`, `host?`, `port?`; параметры валидируются до psql (`schema_error:` при
+  инъекции/недопустимом host/port/database/superuser); подключение идёт только через
+  `sudo -n -u <db_superuser> psql -X -q -w -v ON_ERROR_STOP=1 --csv -d <db> [-h host] [-p port]` без
+  пароля и DSN; probe проверяет `server_version_num >= 120000` (иначе `connected: false` с причиной
+  про `psql --csv`), возвращает `connected`, `database`, `user`, `version`; без аргумента `database`
+  используется `db_default_database` и дополнительно возвращается `databases` из `pg_database WHERE
+  NOT datistemplate`. Неудачное подключение — `connected: false` с короткой причиной, а не отказ
+  гейта; вызов журналируется `command` `db_connect <database>` с `actor: ops` и `exit_code` psql
+  (включая неудачу); отказ валидации до psql записи не создаёт.
+- `db_query`: один простой `SELECT` через `internal/db` guard: ровно один оператор, без CTE,
+  подзапросов, set operations, окон, `LATERAL`, set-returning функций, `SELECT INTO`, locking;
+  закрытые allowlist узлов/операторов/типов/функций; запрещены `pg_authid`, `pg_shadow`,
+  `pg_user_mappings`, `pg_largeobject`, `pg_toast` (включая неквалифицированные имена), опасные
+  функции (`pg_read_file`, `pg_ls_dir`, `lo_import`/`lo_export`, `dblink*`, `nextval`, `setval`,
+  `set_config`, `pg_terminate_backend`, `pg_cancel_backend`, `pg_reload_conf`,
+  `pg_rotate_logfile`, `pg_sleep`, `query_to_xml`, `COPY`, `DO`, `CALL`) и неизвестные узлы.
+  Канонический SQL получается `Deparse` проверенного дерева и повторно разбирается; исполняется
+  только канонический `SELECT * FROM (<canonical>) AS agent_query LIMIT <db_query_max_rows+1>` в
+  `BEGIN READ ONLY` с `SET LOCAL statement_timeout`/`lock_timeout`/
+  `idle_in_transaction_session_timeout` через `psql --csv` (PostgreSQL 12+) и разбор
+  `encoding/csv` (`NULL` → пустая строка, дубли имён колонок сохраняются, неполная последняя
+  CSV-строка при обрыве по `read_output_cap` отбрасывается, `truncated: true`); лишние строки
+  сверх `db_query_max_rows` отбрасываются с `truncated: true`. Отказы guard возвращаются
+  `sql_refused: <kind>: <detail>` до psql без записи `command`; ошибка psql/транспорта/таймаут —
+  результат с `exit_code` (`124`/`255` для таймаута/транспорта). `output` журнала —
+  `rows=<n> columns=<n> truncated=<bool>` без строк данных; полный вывод — в артефакте `0600`.
+- `sql_exec`: аргументы `{"kind":"sql_exec","sql":{"database","sql","host"?,"port"?},"reason"?}`;
+  `database` обязателен, эффективные `database`/`host`/`port` замораживаются в `SQLAction` уже в
+  `add_actions` (дефолты конфига подставляются там же, затем хранятся явно); `repeat` только `1`
+  (иное — `schema_error:` до любых чтений). Допустим один однотабличный `INSERT ... VALUES`
+  (явный список колонок, константы/арифметика без функций), `UPDATE ... WHERE` или `DELETE ...
+  WHERE`; системные схемы (`pg_catalog`, `information_schema`, `pg_toast`), алиасы, CTE,
+  подзапросы, `FROM`/`USING`, `RETURNING`, `ON CONFLICT`, функции во всех write-выражениях,
+  изменение PK в `UPDATE`, DDL, `TRUNCATE`, `COPY`, `SET`, `GRANT` отклоняются
+  `schema_error: <kind>: <detail>`. `CheckWrite` возвращает канонический DML и метаданные
+  `{Kind, Table, Schema, WhereSQL, Columns, Values}`; исполняется только депонированный SQL.
+  `add_actions` проверяет guard, таблицу, PK, каскады/триггеры и лимиты (без count/examples), а
+  `finish_plan` считает `SQLPreview`: по каждой таблице (целевой и cascade) `RowsAffected`,
+  полные `PKs` в пределах `db_max_rows_per_action`, `Fingerprint = hex(sha256(json([отсортированные
+  канонические JSON-объекты PK])))` (для `INSERT` пусто), `Examples` до
+  `db_preview_examples_max`, `PrimaryKey`, пути `UndoLog`/`UndoPending`, `Preview.Backup` и
+  `Preview.Rollback`. `DELETE` рекурсивно включает таблицы ссылающихся FK с `confdeltype='c'`
+  (`ON DELETE CASCADE`) с видом `cascade`; `SET NULL`/`SET DEFAULT`, `UPDATE`-каскады и
+  пользовательские триггеры (`NOT tgisinternal`) отклоняются `schema_error: cascade/trigger is not
+  supported`. Ошибка preview — `precondition_failed:`/`schema_error:`. Исполнение — в одной
+  интерактивной `psql`-сессии через `target.Streamer`: `BEGIN; SET LOCAL ...;`, блокировка
+  before-image/PK целевой и cascade-таблиц `FOR UPDATE`, сверка количества строк и `Fingerprint`
+  с одобренными; расхождение → `ROLLBACK` и `plan_stale:` без DML и без инкремента
+  `executions_used`; DML с код-генерируемым `RETURNING` PK/строк, undo-JSONL (`action`, `kind`,
+  `table`, `pk`, `before`/`inserted`, `database`) пишется в `<undo>.pending` (`0600`) до `COMMIT`,
+  после успеха атомарно переименовывается в `undo-<index>.jsonl`, при `ROLLBACK`/ошибке удаляется;
+  падение между `COMMIT` и rename оставляет `.pending` свидетельством для восстановления. Перед
+  первым `sql_exec` плана всегда создаётся `pg_dump -Fc -Z1 --no-owner
+  --no-privileges --lock-wait-timeout=<db_dump_lock_timeout>` в
+  `<state>/backups/<task>/db/<plan_id>/<sanitized-db>/<hostport>.dump` (`0700`/`0600`, `sha256`/
+  размер, `<...>.dump.meta.json` с `{sha256,size,database,host,port,verified}`), один дамп на
+  `(task, plan, database, host, port)` с переиспользованием по совпадению meta/файла; проверка
+  восстановления — `createdb --template=template0 <tempdb>` + `pg_restore --no-owner
+  --no-privileges --exit-on-error --dbname <tempdb>` с дампом на stdin + `dropdb --if-exists` в
+  defer; ошибка дампа/проверки останавливает действие `precondition_failed:`. Отключить бэкап
+  нельзя: `create_backup` отклоняется API (400), отсутствует в CLI/вебе, старые решения с
+  `create_backup=false` игнорируются; после
+  `verify passed` при `delete_backup_after_verify=true` дамп/meta/undo-логи плана удаляются до
+  очистки плана/пула, журнал пишет `command` с `actor: system` `backup delete <path>` (`exit_code`
+  `0`/`1`), ошибка удаления не отменяет `done`; при `failed`/`unachievable`/`refused` файлы
+  остаются. Восстановление дампа/undo — вручную оператором или новым одобренным планом; агент
+  state volume не читает.
 
 - `bash`: `source` — сама исполненная команда; без `timeout_ms` действует `command_timeout`,
   значение выше `command_timeout_max` — ошибка вызова; по истечении процесс убивается,
@@ -343,10 +444,11 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   `reason` — зачем действие (необязательное, обрезается до 500 символов). `repeat` — сколько раз
   действие разрешено исполнить, по умолчанию 1, от 1 до `plan_action_repeat_max`; у `file_write`
   `repeat` не принимается, а у пишущей `command` (есть цели записи/предусловия записи) `repeat > 1`
-  отклоняется ошибкой `script_action_required:` до одобрения. `script` требует только `script.interpreter` (`bash` или `python3`) и
-  непустой `script.content`; лишние поля отклоняются, `repeat` принимается как у `command`.
+  отклоняется ошибкой `script_action_required:` до одобрения. `kind: "script"` отклоняется
+  схемой/планировщиком с `schema_error: script actions are disabled; use command, file_write or
+  sql_exec`; сохранённые legacy-действия `script` не исполняются (`script_disabled:`).
   `file_write` с содержимым, начинающимся с `#!` (с точностью до ведущих пробелов/BOM), или с
-  NUL, `script` с NUL, `command` с NUL в `argv`/`stdin`, `command` с `argv[0]` из `shell_names`
+  NUL, `command` с NUL в `argv`/`stdin`, `command` с `argv[0]` из `shell_names`
   без `/` (`let`, `declare`, `typeset`, `printf`, `command`, `exec`, `builtin`, `time` и др.),
   оболочкой/интерпретатором (`bash`/`sh`/`python3`/`awk` и аналогичные из политики),
   загрузчиком (`ld.so`/`ld-linux*`) или непрозрачным писателем/формой (`sed e`/`w`/`-f`,
@@ -430,12 +532,11 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   эхо действия (`command` с `argv`/`stdin` или `file` с `path`/`size`/`sha256`, `reason`,
   `repeat`), код возврата, оба потока в пределах `read_output_cap`, признаки обрезки и таймаута,
   длительность и счётчики `executions_used`/`executions_limit` — чтобы модель видела, что именно
-  исполнилось, даже если её контекст сдвинулся. Содержимое `file_write` и `script` в эхо не
-  возвращается: только `path`/`size`/`sha256` или `interpreter`/`size`/`sha256` (контент модель
-  уже передала в `add_actions`). `script` исполняется через stdin (`bash -s` или `python3 -`) без
-  файла на target; перед каждым запуском проверяется `executable`-предусловие. Каждое исполнение
-  пишется в журнал `command` с `exit_code`; `file_write` — `content: "file_write <path>"`,
-  `script` — `content: "script <interpreter> sha256=<hex>"`, у обоих есть `output_file`.
+  исполнилось, даже если её контекст сдвинулся. Содержимое `file_write` в эхо не возвращается:
+  только `path`/`size`/`sha256` (контент модель уже передала в `add_actions`). Сохранённое
+  legacy-действие `script` не исполняется: вызов возвращает `script_disabled:` без запуска
+  интерпретатора, без журнала и без инкремента счётчика. Каждое исполнение пишется в журнал
+  `command` с `exit_code`; `file_write` — `content: "file_write <path>"`, с `output_file`.
   Предусловие `content_sha256` проверяется через `sha256sum -- <path>`; вывод старого
   содержимого чувствительного `file_write` в журнал и его артефакты не пишется.
   Для `command` исполняется `Preview.ResolvedArgv` (при отсутствии `ResolvedArgv` у старого
@@ -494,10 +595,11 @@ type Plan struct {
 
 type Action struct {
 	Index   int            `json:"index"`             // 1-based внутри плана
-	Kind    string         `json:"kind"`              // command | file_write | script | (фаза 2) sql_exec
+	Kind    string         `json:"kind"`              // command | file_write | script | sql_exec
 	Command *CommandAction `json:"command,omitempty"` // {argv, stdin?}
 	File    *FileAction    `json:"file,omitempty"`    // {path, content}
 	Script  *ScriptAction  `json:"script,omitempty"`  // {interpreter, content}
+	SQL     *SQLAction     `json:"sql,omitempty"`     // {database, sql, host?, port?}
 	Reason  string         `json:"reason,omitempty"`  // зачем действие, из add_actions; входит в хэш
 	Repeat  int            `json:"repeat"`            // сколько раз разрешено исполнить, 1..plan_action_repeat_max; входит в хэш
 	Preview Preview        `json:"preview,omitempty"` // считается кодом, не моделью; в хэш не входит
@@ -506,6 +608,32 @@ type Action struct {
 type ScriptAction struct {
 	Interpreter string `json:"interpreter"` // bash | python3
 	Content     string `json:"content"`
+}
+
+type SQLAction struct {
+	Database string `json:"database"`
+	SQL      string `json:"sql"`
+	Host     string `json:"host,omitempty"`
+	Port     int    `json:"port,omitempty"`
+}
+
+type SQLTablePreview struct {
+	Table        string           `json:"table"` // schema.table
+	Kind         string           `json:"kind"`  // target | cascade
+	PrimaryKey   []string         `json:"primary_key"`
+	RowsAffected int64            `json:"rows_affected"`
+	PKs          []map[string]any `json:"pks"`
+	Fingerprint  string           `json:"fingerprint"`
+	Examples     []map[string]any `json:"examples"`
+}
+
+type SQLPreview struct {
+	Database     string            `json:"database"`
+	Statement    string            `json:"statement"` // insert | update | delete
+	Tables       []SQLTablePreview `json:"tables"`
+	RowsAffected int64             `json:"rows_affected"`
+	UndoLog      string            `json:"undo_log"`
+	UndoPending  string            `json:"undo_pending"`
 }
 
 type Preview struct {
@@ -544,9 +672,11 @@ type Precondition struct {
 - `plan_id` = `"<task>-<n>"`, `n` — 1-based счётчик **принятых** планов задачи: план, отвергнутый
   планировщиком, счётчик не двигает; отклонённый человеком план — двигает.
 - `plan_hash` = `hex(sha256(json.Marshal(actions)))`: действия маршалятся полями структуры в их
-  порядке (`index`, `kind`, `command`, `file`, `script`, `reason`, `repeat`), пустые
-  необязательные поля (`command`, `file`, `script`, `stdin`, `reason`) опущены; `summary` и
-  `preview` в хэш не входят (`preview` с тегом `omitempty` обнуляется перед маршалингом). Имя
+  порядке (`index`, `kind`, `command`, `file`, `script`, `sql`, `reason`, `repeat`), пустые
+  необязательные поля (`command`, `file`, `script`, `sql`, `stdin`, `host`, `port`, `reason`)
+  опущены; `summary` и `preview` (включая `preview.sql`, `backup`, `undo_log`, `rollback`) в хэш не
+  входят (`preview` с тегом `omitempty` обнуляется перед маршалингом). `SQLAction` маршалится
+  полями `database`, `sql`, `host`, `port`; `repeat` у `sql_exec` всегда `1`. Имя
   ключа — `plan_hash` везде: в плане, решении, `TaskView` и журнале (`hash` не используется).
 - **Пул одобренных действий.** У задачи есть пул записей из одобренных планов: ключ
   `(plan_id, index)`, внутри — замороженное действие, его `preview`/предусловия, счётчик
@@ -586,10 +716,10 @@ type Precondition struct {
 | `config_write` | `file_write` в `/etc`, `/lib/systemd/system`, `/usr/lib/systemd/system` |
 | `file_overwrite` | `file_write` в существующий файл |
 | `new_file` | `file_write` в отсутствующий файл |
-| `target_script` | действие `script` (явный скрипт на target) |
+| `target_script` | legacy-действие `script` в исторических планах (новые запрещены) |
 | `executable_write` | пишущая `command` создаёт/помечает исполняемый файл (`install` с exec-битом, `chmod +x`/числовой режим с exec-битом) |
 | `secret_read` | `command` читает или `file_write` перезаписывает чувствительный путь по правилу `sensitive_reads` в режиме `plan`; `Preview.SensitiveReads` содержит пути, старое содержимое не читается в предпросмотр и не показывается |
-| `data_write` | действие `sql_exec` (фаза 2); в первой поставке не встречается |
+| `data_write` | действие `sql_exec`; всегда даёт риск `high` |
 
   Уровень: `high` — есть `service_restart`, `target_script`, `executable_write`, `secret_read`
   или `data_write`; `medium` — есть любая запись (`config_write`, `file_overwrite`, `new_file`,
@@ -642,7 +772,7 @@ type Precondition struct {
   `script_action_required:`, `file_write` — `precondition_failed:`. Для `file_write`
   планировщик ставит `dir` родительского каталога (`directory`), `file` (`missing`) для нового
   файла или `content_sha256` для существующего, `writable`, а также `write_path` и
-  `write_identity`; для `script` — `executable` выбранного интерпретатора; для `command` — по
+  `write_identity`; для legacy `script` — `executable` выбранного интерпретатора; для `command` — по
   четыре `binary_*` на каждый исполняемый слот цепочки, `unit` (если применимо), `writable` на
   цели записи с эффективным `User` обёртки (кроме `chmod`/`chown`/`chgrp`), а также
   `write_path` для каждого сырого пути/кандидата цели и `write_identity` для всех операций,
@@ -657,8 +787,8 @@ type Precondition struct {
 - Откат: для `file_write` — `restore <path> from backup <backup>` (существующий файл) или
   `remove created file <path>` (новый файл); для `command`, где обратная команда неоднозначна,
   `Preview.rollback` говорит это прямо: `no automatic rollback: command actions are not reversed;
-  propose a new plan`; для `script` — `no automatic rollback: script actions are not reversed;
-  propose a new plan`; для симметричных `systemctl start`/`stop` — `reverse command: <argv>`.
+  propose a new plan`; для legacy `script` — `no automatic rollback: script actions are not
+  reversed; propose a new plan`; для симметричных `systemctl start`/`stop` — `reverse command: <argv>`.
   Откат — отдельный план с новым одобрением.
 - Чувствительные чтения: `command` с `SensitiveReads` (все статические операнды эффективной
   команды, включая источники `cp`/`mv`/`install` и не-read команды) в режиме `plan` принимается
@@ -674,15 +804,27 @@ type Precondition struct {
   basename для имени без `/`), запускающий оболочку/интерпретатор/загрузчик или непрозрачного
   писателя, отклоняется планировщиком как `script_action_required`. `add_actions` и
   `finish_plan` получают `Task.WrittenPaths` от ops и повторяют проверки; успешная проверка не
-  очищает уже записанные пути. Код на target исполняется только явным действием `script` либо
-  штатными системными бинарниками (ELF) по абсолютному пути `ResolvedArgv`.
+  очищает уже записанные пути. Произвольный код на target не исполняется: script-действия
+  запрещены, исполняются только штатные системные бинарники (ELF) по абсолютному пути
+  `ResolvedArgv`; `run_script` работает в песочнице агента с read-only мостом `target_read`.
 - Постоянный запретный набор распространяется и на `file_write`: путь нормализуется (абсолютный,
   без `..` и обхода через симлинки) и запись в `sudoers`/`sudoers.d`, `authorized_keys`,
   `/etc/shadow`, `sshd_config` (и `sshd_config.d`) отклоняется уже на `add_actions` с именем
   правила; одобрение плана и файл переопределения этот запрет не снимают.
-- Фаза 2: `sql_exec` и адаптер БД (`Preview` — число строк, примеры, откат по before-image; чтение —
-  под `BEGIN READ ONLY`, изменение — под `SET LOCAL ROLE`; `pg_dump -Fc` перед первым изменением
-  данных с проверкой восстановления).
+- `sql_exec`: `Preview.SQL` (`Database`, `Statement`, `Tables` с `Table`/`Kind`/`PrimaryKey`/
+  `RowsAffected`/`PKs`/`Fingerprint`/`Examples`, общий `RowsAffected`, `UndoLog`/`UndoPending`),
+  канонические `Preview.Backup` (планируемый путь дампа) и `Preview.Rollback` (дамп, undo,
+  предупреждения про sequences/cascade/ручное восстановление) — единственный источник для
+  карточки и verify; дублирования путей в `SQLPreview` нет. `Preview.SQL` обязателен у `sql_exec`
+  в сохранённом плане; старый план без него даёт `plan_stale:` без psql. Исполнение и undo
+  описаны в правилах `sql_exec` выше.
+- Решение по бэкапу (`Decision`): только `delete_backup_after_verify bool` (`omitempty`, дефолт
+  `false`); поле сохраняется в задаче, попадает в `Reply.Payload` и журнал `approval` как
+  `omitempty` (не в `rejection`), старые записи без поля читаются как `false`, а старое
+  `create_backup` игнорируется. Бэкап БД перед первым `sql_exec` всегда обязателен: `create_backup`
+  удалён из API/CLI/веба (API отвечает 400 на это поле, CLI отклоняет `--no-db-backup`), веб
+  показывает подпись об обязательном бэкапе и один чекбокс «Удалить бэкап после успешной
+  проверки» (unchecked) только для SQL-планов; для планов без `sql_exec` флаг игнорируется.
 
 ## Журнал и артефакты вывода
 
@@ -710,11 +852,11 @@ type Event struct {
 |---|---|---|
 | `task` | `system` | `state=<state>` |
 | `plan` | `ops` | компактный JSON `{"plan_id":"7-1","plan_hash":"<64 hex>","risk":"medium","actions":2}` |
-| `approval` | `human` | компактный JSON `{"plan_id":"7-1","plan_hash":"<64 hex>","decision":"approve","note":"..."}` |
+| `approval` | `human` | компактный JSON `{"plan_id":"7-1","plan_hash":"<64 hex>","decision":"approve","note":"...","delete_backup_after_verify"?:bool}` (`omitempty`; для не-SQL планов флаг отсутствует; старые журналы с `create_backup:true` остаются валидными) |
 | `rejection` | `human` | тот же JSON с `"decision":"reject"`, причина — в `note` |
 | `question` | `ops` | текст вопроса одной строкой |
 | `reply` | `human` | текст ответа или заметки одной строкой |
-| `command` | `ops` или `verify` | команда одной строкой; `file_write <path>`; `script <interpreter> sha256=<hex>`; `backup <path>` (в `output` — `size=<n> sha256=<hex>`); `exit_code` — код возврата |
+| `command` | `ops`, `verify` или `system` (`system` только `backup delete <path>`) | команда одной строкой; `file_write <path>`; `script <interpreter> sha256=<hex>`; `backup <path>` (в `output` для файла `size=<n> sha256=<hex>`, для БД `database=<db> size=<n> sha256=<hex>`); `backup verify <path>` (`output: ok=true|false`); `backup delete <path>` (`actor: system`, `output` пустой); `db_connect <database>` (`output: connected=true database=<db> user=<user> version=<version>` или `connected=false error=<short>`); `db_query <database>: <sql>` (`output: rows=<n> columns=<n> truncated=<bool>`); `sql_exec <database>: <sql>` (`output: rows=<n> undo=<path>`); `exit_code` — код возврата |
 | `verify` | `verify` | компактный JSON `{"round":1,"ok":false,"failed_checks":1,"remarks":"...","outcome":"failed"}`; `outcome` — `passed`/`failed`/`unachievable`/`refused` (старые записи без поля читаются по `ok`) |
 | `result` | `system` | компактный JSON `{"state":"done"}` или `{"state":"failed","reason":"<код>"}` |
 
@@ -724,15 +866,16 @@ type Event struct {
   идут в `slog`, не в журнал. Запись `command` есть и у команды, не доехавшей до сервера, с файлом
   вывода, как у всех команд.
 - `file_write` при исполнении журналируется как `command`: `actor: ops`, `content: "file_write <path>"`,
-  `exit_code` `0` или `1`, плюс `output_file`. `script` журналируется так же с
-  `content: "script <interpreter> sha256=<hex>"`.
+  `exit_code` `0` или `1`, плюс `output_file`. Записи `script <interpreter> sha256=<hex>` в новых
+  журналах не появляются, потому что script-действия не исполняются (только исторические).
 - Чтения планировщика (текущее содержимое файла, наличие юнита) — `command` с `actor: ops` до одобрения.
 - Полный вывод: файл `/var/lib/agent/outputs/<task>/<seq>.out` (абсолютный путь в `output_file`),
   содержимое — stdout + `\n--stderr--\n` + stderr. `<seq>` — 1-based монотонный счётчик задачи,
   выводится из уже существующих файлов и переживает рестарт.
 - `output` — дайджест: первые 20 строк или 2048 байт каждого потока, с `…` в конце, если поток
-  обрезан. Лимиты вывода: `read_output_cap` — читающая команда (`bash`, мост),
-  `script_output_cap` — `run_script`.
+  обрезан. Для БД `output` — фиксированная сводка (см. выше), строки данных и SQL-выводы в журнал
+  не пишутся; полные выводы psql сохраняются в артефакте `0600` внутри `0700` state. Лимиты
+  вывода: `read_output_cap` — читающая команда (`bash`, мост), `script_output_cap` — `run_script`.
 - `command`-действие плана исполняется с таймаутом `command_timeout_max`; модель таймаут
   действия не задаёт.
 - Локальные прогоны скриптов и служебные события идут только в `slog`: схема журнала закрыта.
@@ -832,8 +975,8 @@ GET  /static/tokens.css, app.css, i18n.js, theme.js, list.js, app.js, trace.js, 
 панелью live-наблюдения: вверху исходная просьба, состояние и полоса стадий
 `Investigate → Plan approval → Execute → Verify → Done` с крупной подписью текущей стадии,
 подсветкой и пульсацией активной стадии и подсказкой следующего шага; ниже план, решение, вопрос
-и проверка. Действия плана — карточки, а не таблицы: `reason` и команда/файл/скрипт показаны крупно и
-переносимыми блоками, для `script` в основном блоке действия выводятся интерпретатор и полное
+и проверка. Действия плана — карточки, а не таблицы: `reason` и команда/файл/SQL показаны крупно и
+переносимыми блоками, для исторического `script` в основном блоке действия выводятся интерпретатор и полное
 экранированное содержимое, `risk_tags`, `rollback` и предупреждения видны сразу, `preview` (`new_file`,
 `size_before`, `sha256_before`, `backup`, `preconditions`, `diff`, `model_claims_mismatch`) и
 `plan_hash` убраны в раскрывающиеся детали. Состояния, решения и короткие итоги локализуются в
@@ -1048,7 +1191,12 @@ Read-правила, читающие файлы (`ls`, `cat`, `head`, `tail`, `
 - Пользователи и права: `useradd`/`adduser`/`usermod`/`userdel`/`deluser`/`group*`/`gpasswd`,
   `addgroup`/`delgroup`, `passwd`/`chpasswd`/`chage`, `visudo`/`vipw`/`vigw`/`newusers` дают
   `forbidden-user-management`.
-- База через оболочку: `psql`, `dropdb`, `createdb`, `createuser`, `dropuser`, `mysql`,
+- `psql` в эффективном argv (после снятия обёрток `sudo`/`env`/`nice`/`timeout`/… ) —
+  `forbidden` с правилом `forbidden-psql` из `internal/gate/psql.go` и причиной-подсказкой
+  `use db_connect/db_query; change data via an sql_exec plan action`; правило окончательное и не
+  ослабляется override/одобрением/заметкой. Отдельного тестового режима с отключением правила
+  нет; `psql` всегда остаётся `forbidden-psql` и не входит в read-allowlist.
+- База через оболочку: `dropdb`, `createdb`, `createuser`, `dropuser`, `mysql`,
   `mysqladmin`, `mariadb`, `mariadb-dump`, `mysqldump`, `sqlite3`, `redis-cli`, `mongo`, `mongosh`,
   `clickhouse-client`, `cockroach`, `sqlcmd`, `pg_dump`, `pg_dumpall`, `pg_restore` дают
   `forbidden-database`.
@@ -1078,7 +1226,7 @@ Read-правила, читающие файлы (`ls`, `cat`, `head`, `tail`, `
 
 Действие плана `file_write` дополнительно отклоняется планировщиком, если содержимое после
 ведущих пробелов/BOM начинается с `#!` или содержит NUL (`script_action_required`/`schema_error`):
-скрипт оформляется только явным действием `script`. Действие плана `file_write` проверяется `gate.ClassifyFileWritePath(path)`: путь обязан быть
+script-действия на target отключены, используйте `command`/`file_write`/`sql_exec`. Действие плана `file_write` проверяется `gate.ClassifyFileWritePath(path)`: путь обязан быть
 абсолютным, без `NUL`, `..` и glob/brace; защищённые пути, устройства и `/dev/tcp` дают `forbidden`
 с именем `invalid-write-path`, `forbidden-write-*`, `forbidden-network-device` или
 `forbidden-write-device`; разрешённый путь даёт `mutate` с правилом `file-write`. `Result.Cause`
@@ -1293,13 +1441,22 @@ type Executor interface {
 	Exec(ctx context.Context, cmd Command) (Result, error)
 }
 
-// internal/db — фаза 2, интерфейс зафиксирован заранее
-type Adapter interface {
+// internal/target — опциональный потоковый адаптер (не расширяет Reader/Executor)
+type Streamer interface {
+	Stream(ctx context.Context, cmd Command, stdin io.Reader, stdout, stderr io.Writer) (Result, error)
+}
+
+// internal/db — раздельные read-only и мутирующий интерфейсы
+type Reader interface {
 	Discover(ctx context.Context, req DiscoverRequest) (DiscoverResult, error)
+	Query(ctx context.Context, req QueryRequest) (QueryResult, error)
 	Preview(ctx context.Context, req PreviewRequest) (Preview, error)
-	Execute(ctx context.Context, act domain.Action) (domain.ExecutionResult, error)
-	Dump(ctx context.Context, req DumpRequest) (Backup, error)
-	Restore(ctx context.Context, req RestoreRequest) (domain.ExecutionResult, error)
+}
+
+type Writer interface {
+	Execute(ctx context.Context, req ExecuteRequest) (ExecuteResult, error)
+	Dump(ctx context.Context, req DumpRequest) (DumpResult, error)
+	Restore(ctx context.Context, req RestoreRequest) (RestoreResult, error)
 }
 
 // internal/memory
@@ -1324,7 +1481,7 @@ type TaskService interface {
 }
 ```
 
-- `sshTarget` реализует `Reader` и `Executor`: `golang.org/x/crypto/ssh`, ключ из `TARGET_SSH_KEY`,
+- `sshTarget` реализует `Reader`, `Executor` и `Streamer`: `golang.org/x/crypto/ssh`, ключ из `TARGET_SSH_KEY`,
   хост и пользователь из `TARGET_SSH_HOST`/`TARGET_SSH_USER`. Один SSH-сеанс на вызов, таймаут
   соединения 10s, ошибка транспорта — ошибка вызова (не пустой успех), ретраев внутри адаптера нет,
   несовпадение отпечатка ключа хоста фатально и не повторяется. `Read` ограничивает вывод
@@ -1334,13 +1491,19 @@ type TaskService interface {
   данные (метасимволы, пробелы, `;`, `$`, кавычки, зарезервированные слова в аргументах), а
   `command`-действие плана исполняется только по `Preview.ResolvedArgv` с абсолютными путями
   проверенных ELF в позициях исполняемых слотов; входной `argv` остаётся в плане, хэше, эхе и
-  журнале. `script`-действие по-прежнему передаёт содержимое через stdin (`bash -s`/`python3 -`).
+  журнале. Script-действия на target запрещены; сохранённые legacy-планы со `script` возвращают
+  `script_disabled:` без запуска интерпретатора.
 - `scriptedTarget` — фейк по транскрипту (команда → результат) для тестов; запрос вне транскрипта —
   ошибка, а не пустой успех.
 - Тул-слой получает только `Reader`; `Executor` доступен лишь `internal/executor`.
 - Журналирование команд адаптер не ведёт: это делает вызывающий слой.
-- `postgres` (фаза 2) переиспользует внутренности `safe-text2sql` и работает через SSH; `psql` в bash
-  остаётся `forbidden`.
+- `db.Adapter`/`db.PostgresWriter`: `Reader` работает поверх `target.Reader`, `Writer` — поверх
+  `target.Executor`+`target.Streamer`; PostgreSQL запускается только как `sudo -n -u <db_superuser>`
+  (`psql`, `pg_dump`, `pg_restore`, `createdb`, `dropdb`) без пароля/DSN; `db` не импортирует
+  `executor`/`agents`/`orchestrator` и не имеет вложенных подпакетов; тул-слой и планировщик
+  получают только `db.Reader`, `db.Writer` — только `internal/executor`. SQL guard
+  (`CheckRead`/`CheckWrite`) разбирает `pg_query_go/v6`, исполняет только `Deparse` и повторно
+  разбирает каноническую строку. `psql` в bash остаётся `forbidden-psql`.
 
 ## Глоссарий
 

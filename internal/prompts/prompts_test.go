@@ -25,6 +25,9 @@ func TestAllTemplatesRenderNonEmpty(t *testing.T) {
 		"remember_description":       RememberDescription(),
 		"read_ops_description":       ReadOpsSessionDescription(),
 		"submit_verdict_description": SubmitVerdictDescription(),
+		"db_connect_description":     DBConnectDescription(),
+		"db_query_description":       DBQueryDescription(),
+		"sql_exec_description":       SQLExecDescription(),
 	}
 	for name, text := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -92,6 +95,8 @@ func TestEmbeddedTemplatesPresentAndNonEmpty(t *testing.T) {
 		"finish_plan_description.tmpl": true, "execute_plan_action_description.tmpl": true,
 		"run_script_description.tmpl": true, "remember_description.tmpl": true,
 		"read_ops_session_description.tmpl": true, "submit_verdict_description.tmpl": true,
+		"db_connect_description.tmpl": true, "db_query_description.tmpl": true,
+		"sql_exec_description.tmpl": true,
 	}
 	seen := 0
 	for _, entry := range entries {

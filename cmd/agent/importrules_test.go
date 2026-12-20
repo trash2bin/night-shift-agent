@@ -39,6 +39,9 @@ func TestImportRulesDetectViolation(t *testing.T) {
 		"internal/domain/bad.go":        "package domain\nimport _ \"github.com/trash2bin/agentygo\"\n",
 		"internal/channel/cli/bad.go":   "package cli\nimport _ \"github.com/trash2bin/night-shift-agent/internal/agents/ops\"\n",
 		"internal/orchestrator/good.go": "package orchestrator\nimport _ \"github.com/trash2bin/night-shift-agent/internal/domain\"\n",
+		"internal/db/bad.go":            "package db\nimport _ \"github.com/trash2bin/night-shift-agent/internal/executor\"\n",
+		"internal/planner/good.go":      "package planner\nimport _ \"github.com/trash2bin/night-shift-agent/internal/db\"\n",
+		"internal/agents/ops/good.go":   "package ops\nimport _ \"github.com/trash2bin/night-shift-agent/internal/db\"\n",
 	}
 	for rel, body := range files {
 		path := filepath.Join(root, filepath.FromSlash(rel))
@@ -53,8 +56,8 @@ func TestImportRulesDetectViolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(violations) != 2 {
-		t.Fatalf("expected 2 violations, got %+v", violations)
+	if len(violations) != 3 {
+		t.Fatalf("expected 3 violations, got %+v", violations)
 	}
 }
 
@@ -150,12 +153,18 @@ func importAllowed(mod, imp string) bool {
 	case "gate":
 		return (kind == "internal" && name == "domain") ||
 			(kind == "external" && (imp == "mvdan.cc/sh/v3/syntax" || imp == "github.com/tidwall/jsonc"))
-	case "target", "db":
+	case "target":
 		if kind == "internal" {
 			return name == "domain" || name == "config"
 		}
 		return kind == "external" && (strings.HasPrefix(imp, "golang.org/x/crypto/ssh") ||
-			strings.HasPrefix(imp, "github.com/pganalyze/pg_query_go") || strings.Contains(imp, "landlock"))
+			strings.Contains(imp, "landlock"))
+	case "db":
+		if kind == "internal" {
+			return name == "domain" || name == "config" || name == "target"
+		}
+		return kind == "external" && (strings.HasPrefix(imp, "github.com/pganalyze/pg_query_go") ||
+			strings.HasPrefix(imp, "google.golang.org/protobuf"))
 	case "store":
 		if kind == "internal" {
 			return name == "domain"
@@ -167,7 +176,7 @@ func importAllowed(mod, imp string) bool {
 			return false
 		}
 		switch name {
-		case "domain", "gate", "target", "journal", "memory", "store":
+		case "domain", "gate", "target", "journal", "memory", "store", "db":
 			return true
 		}
 		return false
@@ -179,7 +188,7 @@ func importAllowed(mod, imp string) bool {
 	case "agents/*":
 		if kind == "internal" {
 			switch name {
-			case "domain", "prompts", "llm", "gate", "planner", "executor", "target", "journal", "memory", "sandbox", "agents/shared":
+			case "domain", "prompts", "llm", "gate", "planner", "executor", "target", "journal", "memory", "sandbox", "db", "agents/shared":
 				return true
 			}
 			return false

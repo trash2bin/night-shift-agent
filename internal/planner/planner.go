@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/trash2bin/night-shift-agent/internal/db"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/gate"
 	"github.com/trash2bin/night-shift-agent/internal/journal"
@@ -51,6 +52,8 @@ type Options struct {
 	Journal     *journal.Writer
 	Outputs     *journal.Outputs
 	BackupsRoot string
+	DBReader    db.Reader
+	DBConfig    db.Config
 }
 
 // Планировщик планов задачи.
@@ -60,7 +63,10 @@ type Planner struct {
 	reader      target.Reader
 	recorder    *journal.Recorder
 	journal     *journal.Writer
+	outputs     *journal.Outputs
 	backupsRoot string
+	dbReader    db.Reader
+	dbConfig    db.Config
 }
 
 // Ошибка запрета действия гейтом: пачка или план отклоняются с именем правила.
@@ -118,13 +124,20 @@ func New(opts Options) (*Planner, error) {
 	if err != nil {
 		return nil, err
 	}
+	dbCfg := opts.DBConfig
+	if dbCfg.BackupsRoot == "" {
+		dbCfg.BackupsRoot = opts.BackupsRoot
+	}
 	return &Planner{
 		limits:      opts.Limits,
 		classifier:  opts.Classifier,
 		reader:      opts.Reader,
 		recorder:    recorder,
 		journal:     opts.Journal,
+		outputs:     opts.Outputs,
 		backupsRoot: opts.BackupsRoot,
+		dbReader:    opts.DBReader,
+		dbConfig:    dbCfg,
 	}, nil
 }
 
@@ -144,6 +157,7 @@ type ActionInput struct {
 	Command *CommandInput `json:"command,omitempty"`
 	File    *FileInput    `json:"file,omitempty"`
 	Script  *ScriptInput  `json:"script,omitempty"`
+	SQL     *SQLInput     `json:"sql,omitempty"`
 	Reason  string        `json:"reason,omitempty"`
 	Repeat  *int          `json:"repeat,omitempty"`
 }
@@ -164,6 +178,14 @@ type FileInput struct {
 type ScriptInput struct {
 	Interpreter string `json:"interpreter"`
 	Content     string `json:"content"`
+}
+
+// SQLInput — аргументы действия sql_exec до резолва эффективных параметров.
+type SQLInput struct {
+	Database string `json:"database"`
+	SQL      string `json:"sql"`
+	Host     string `json:"host,omitempty"`
+	Port     int    `json:"port,omitempty"`
 }
 
 // Итог успешного add_actions: числа для модели.
@@ -215,6 +237,13 @@ func (p *Planner) AddActions(
 		candidates[i] = action
 	}
 
+	for i := range candidates {
+		if candidates[i].Kind == domain.ActionKindSQLExec {
+			if err := p.validateSQLAction(ctx, taskID, candidates[i]); err != nil {
+				return AddResult{}, err
+			}
+		}
+	}
 	run := p.newRun(taskID)
 	knownRaw := writtenCollected(writtenPaths)
 	chainGroups := make([]chainGroup, 0, len(draft.Actions)+len(candidates))
@@ -322,7 +351,7 @@ func (p *Planner) parseActionInput(input ActionInput, index int) (domain.Action,
 	reason := truncateRunes(strings.TrimSpace(input.Reason), reasonMaxRunes)
 	switch input.Kind {
 	case domain.ActionKindCommand:
-		if input.Command == nil || input.File != nil || input.Script != nil {
+		if input.Command == nil || input.File != nil || input.Script != nil || input.SQL != nil {
 			return domain.Action{}, errors.New("schema_error: command action requires only command field")
 		}
 		if err := validateCommandInput(input.Command); err != nil {
@@ -340,7 +369,7 @@ func (p *Planner) parseActionInput(input ActionInput, index int) (domain.Action,
 			Repeat:  repeat,
 		}, nil
 	case domain.ActionKindFileWrite:
-		if input.File == nil || input.Command != nil || input.Script != nil {
+		if input.File == nil || input.Command != nil || input.Script != nil || input.SQL != nil {
 			return domain.Action{}, errors.New("schema_error: file_write action requires only file field")
 		}
 		if input.Repeat != nil {
@@ -360,24 +389,9 @@ func (p *Planner) parseActionInput(input ActionInput, index int) (domain.Action,
 			Repeat: 1,
 		}, nil
 	case domain.ActionKindScript:
-		if input.Script == nil || input.Command != nil || input.File != nil {
-			return domain.Action{}, errors.New("schema_error: script action requires only script field")
-		}
-		repeat, err := p.parseRepeat(input.Repeat)
-		if err != nil {
-			return domain.Action{}, err
-		}
-		action := domain.Action{
-			Index:  index,
-			Kind:   domain.ActionKindScript,
-			Script: &domain.ScriptAction{Interpreter: input.Script.Interpreter, Content: input.Script.Content},
-			Reason: reason,
-			Repeat: repeat,
-		}
-		if err := p.validateScriptAction(action); err != nil {
-			return domain.Action{}, err
-		}
-		return action, nil
+		return domain.Action{}, errors.New("schema_error: script actions are disabled; use command, file_write or sql_exec")
+	case domain.ActionKindSQLExec:
+		return p.parseSQLActionInput(input, index, reason)
 	default:
 		return domain.Action{}, fmt.Errorf("schema_error: unknown action kind %q", input.Kind)
 	}
@@ -421,7 +435,7 @@ func (p *Planner) checkFileWriteAction(action domain.Action) error {
 		return err
 	}
 	if hasShebangPrefix(action.File.Content) {
-		return fmt.Errorf("script_action_required: use a script action for %s", action.File.Path)
+		return fmt.Errorf("script_action_required: scripts are disabled; cannot write executable script to %s", action.File.Path)
 	}
 	return nil
 }
@@ -438,24 +452,6 @@ func hasShebangPrefix(content string) bool {
 	content = strings.TrimPrefix(content, "\ufeff")
 	content = strings.TrimLeft(content, " \t\r\n")
 	return strings.HasPrefix(content, "#!")
-}
-
-func (p *Planner) validateScriptAction(action domain.Action) error {
-	if action.Script == nil {
-		return errors.New("schema_error: script action is missing script field")
-	}
-	switch action.Script.Interpreter {
-	case "bash", "python3":
-	default:
-		return fmt.Errorf("schema_error: unsupported script interpreter %q", action.Script.Interpreter)
-	}
-	if strings.TrimSpace(action.Script.Content) == "" {
-		return errors.New("schema_error: script content must not be empty")
-	}
-	if strings.ContainsRune(action.Script.Content, 0) {
-		return errors.New("schema_error: script content must not contain NUL")
-	}
-	return nil
 }
 
 // actionPaths возвращает уже вычисленные пути записи сохранённого действия черновика.
@@ -596,7 +592,9 @@ func (p *Planner) Finish(
 		case domain.ActionKindFileWrite:
 			preview, err = p.previewFileWrite(ctx, run, taskID, planSeq, *action)
 		case domain.ActionKindScript:
-			preview, err = p.previewScript(ctx, taskID, *action)
+			err = errors.New("schema_error: script actions are disabled; use command, file_write or sql_exec")
+		case domain.ActionKindSQLExec:
+			preview, err = p.previewSQLAction(ctx, taskID, domain.PlanID(taskID, planSeq), *action)
 		default:
 			err = fmt.Errorf("schema_error: unknown action kind %q", action.Kind)
 		}
@@ -631,7 +629,7 @@ func (p *Planner) validateStoredActionSchema(action *domain.Action) error {
 	action.Reason = truncateRunes(strings.TrimSpace(action.Reason), reasonMaxRunes)
 	switch action.Kind {
 	case domain.ActionKindCommand:
-		if action.Command == nil || action.File != nil || action.Script != nil {
+		if action.Command == nil || action.File != nil || action.Script != nil || action.SQL != nil {
 			return errors.New("schema_error: command action requires command field only")
 		}
 		if err := validateCommandInput(&CommandInput{Argv: action.Command.Argv, Stdin: action.Command.Stdin}); err != nil {
@@ -645,7 +643,7 @@ func (p *Planner) validateStoredActionSchema(action *domain.Action) error {
 		}
 		return nil
 	case domain.ActionKindFileWrite:
-		if action.File == nil || action.Command != nil || action.Script != nil {
+		if action.File == nil || action.Command != nil || action.Script != nil || action.SQL != nil {
 			return errors.New("schema_error: file_write action requires file field only")
 		}
 		if action.Repeat != 0 && action.Repeat != 1 {
@@ -660,16 +658,20 @@ func (p *Planner) validateStoredActionSchema(action *domain.Action) error {
 		action.Repeat = 1
 		return nil
 	case domain.ActionKindScript:
-		if action.Script == nil || action.Command != nil || action.File != nil {
-			return errors.New("schema_error: script action requires script field only")
+		return errors.New("schema_error: script actions are disabled; use command, file_write or sql_exec")
+	case domain.ActionKindSQLExec:
+		if action.SQL == nil || action.Command != nil || action.File != nil || action.Script != nil {
+			return errors.New("schema_error: sql_exec action requires sql field only")
 		}
-		if action.Repeat == 0 {
-			action.Repeat = 1
+		if action.Repeat != 1 {
+			return fmt.Errorf("schema_error: sql_exec repeat must be 1")
 		}
-		if action.Repeat < 1 || exceeds(action.Repeat, p.limits.ActionRepeat) {
-			return fmt.Errorf("plan_limit: repeat %d out of range 1..%d", action.Repeat, p.limits.ActionRepeat)
+		action.SQL.Database = strings.TrimSpace(action.SQL.Database)
+		action.SQL.SQL = strings.TrimSpace(action.SQL.SQL)
+		if action.SQL.Database == "" || action.SQL.SQL == "" {
+			return errors.New("schema_error: sql_exec database and sql are required")
 		}
-		return p.validateScriptAction(*action)
+		return nil
 	default:
 		return fmt.Errorf("schema_error: unknown action kind %q", action.Kind)
 	}

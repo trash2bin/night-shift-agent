@@ -42,6 +42,15 @@ func NewOutputs(dir string) (*Outputs, error) {
 
 // Сохраняет полный stdout/stderr и возвращает номер, путь и дайджест.
 func (o *Outputs) Save(task domain.TaskID, stdout, stderr []byte) (Output, error) {
+	return o.save(task, stdout, stderr, 0o644)
+}
+
+// SavePrivate сохраняет полный вывод БД в артефакт 0600 (данные строк не попадают в журнал).
+func (o *Outputs) SavePrivate(task domain.TaskID, stdout, stderr []byte) (Output, error) {
+	return o.save(task, stdout, stderr, 0o600)
+}
+
+func (o *Outputs) save(task domain.TaskID, stdout, stderr []byte, mode os.FileMode) (Output, error) {
 	if _, err := strconv.ParseUint(string(task), 10, 64); err != nil {
 		return Output{}, fmt.Errorf("outputs task %q: must be a decimal string", task)
 	}
@@ -65,7 +74,7 @@ func (o *Outputs) Save(task domain.TaskID, stdout, stderr []byte) (Output, error
 
 	name := strconv.Itoa(seq) + ".out"
 	path := filepath.Join(taskDir, name)
-	if err := writeAtomic(taskDir, path, content); err != nil {
+	if err := writeAtomicMode(taskDir, path, content, mode); err != nil {
 		return Output{}, err
 	}
 	return Output{
@@ -98,7 +107,7 @@ func nextSeq(dir string) (int, error) {
 	return maxSeq + 1, nil
 }
 
-func writeAtomic(dir, path string, content []byte) error {
+func writeAtomicMode(dir, path string, content []byte, mode os.FileMode) error {
 	tmp, err := os.CreateTemp(dir, ".out-*")
 	if err != nil {
 		return fmt.Errorf("outputs file %s: %w", path, err)
@@ -108,7 +117,7 @@ func writeAtomic(dir, path string, content []byte) error {
 		_ = tmp.Close()
 		_ = os.Remove(tmpName)
 	}
-	if err := tmp.Chmod(0o644); err != nil {
+	if err := tmp.Chmod(mode); err != nil {
 		cleanup()
 		return fmt.Errorf("outputs file %s: %w", path, err)
 	}

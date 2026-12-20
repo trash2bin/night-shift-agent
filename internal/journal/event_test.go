@@ -20,6 +20,7 @@ func TestEventValidateSchema(t *testing.T) {
 		{Ts: fixedTs(), Task: "7", Actor: ActorHuman, Type: TypeReply, Content: "answer"},
 		{Ts: fixedTs(), Task: "7", Actor: ActorOps, Type: TypeCommand, Content: "ls", ExitCode: new(0)},
 		{Ts: fixedTs(), Task: "7", Actor: ActorVerify, Type: TypeCommand, Content: "ls", ExitCode: new(1)},
+		{Ts: fixedTs(), Task: "7", Actor: ActorSystem, Type: TypeCommand, Content: "backup delete /x", ExitCode: new(0)},
 		{Ts: fixedTs(), Task: "7", Actor: ActorVerify, Type: TypeVerify, Content: "{}"},
 		{Ts: fixedTs(), Task: "7", Actor: ActorSystem, Type: TypeResult, Content: "{}"},
 	}
@@ -42,7 +43,7 @@ func TestEventValidateSchema(t *testing.T) {
 		{"wrong actor plan", Event{Ts: fixedTs(), Task: "7", Actor: ActorHuman, Type: TypePlan, Content: "x"}},
 		{"wrong actor approval", Event{Ts: fixedTs(), Task: "7", Actor: ActorOps, Type: TypeApproval, Content: "x"}},
 		{"wrong actor question", Event{Ts: fixedTs(), Task: "7", Actor: ActorHuman, Type: TypeQuestion, Content: "x"}},
-		{"wrong actor command", Event{Ts: fixedTs(), Task: "7", Actor: ActorSystem, Type: TypeCommand, Content: "ls", ExitCode: new(0)}},
+		{"wrong actor command", Event{Ts: fixedTs(), Task: "7", Actor: ActorHuman, Type: TypeCommand, Content: "ls", ExitCode: new(0)}},
 		{"wrong actor verify", Event{Ts: fixedTs(), Task: "7", Actor: ActorOps, Type: TypeVerify, Content: "x"}},
 		{"wrong actor result", Event{Ts: fixedTs(), Task: "7", Actor: ActorOps, Type: TypeResult, Content: "x"}},
 		{"command without exit_code", Event{Ts: fixedTs(), Task: "7", Actor: ActorOps, Type: TypeCommand, Content: "ls"}},

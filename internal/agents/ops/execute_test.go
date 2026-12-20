@@ -14,7 +14,6 @@ import (
 
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/executor"
-	"github.com/trash2bin/night-shift-agent/internal/journal"
 	"github.com/trash2bin/night-shift-agent/internal/target"
 )
 
@@ -402,46 +401,30 @@ func TestAppendUniquePathDeduplicates(t *testing.T) {
 	}
 }
 
-func TestExecuteScriptActionEchoCountersAndJournal(t *testing.T) {
-	const content = "set -eu\necho script-ok\n"
-	h := newHarness(t,
-		target.ScriptedEntry{Argv: []string{"command", "-v", "bash"}, Result: target.Result{ExitCode: 0, Stdout: []byte("/usr/bin/bash\n")}},
-		target.ScriptedEntry{Argv: []string{"bash", "-s"}, Result: target.Result{ExitCode: 0, Stdout: []byte("script-ok\n")}},
-	)
-	task := preparePlan(t, h, `[{"kind":"script","script":{"interpreter":"bash","content":"set -eu\necho script-ok\n"},"reason":"probe","repeat":2}]`)
-	approveTask(t, h, task, false)
-	out, err := h.call(t, "execute_plan_action", `{"plan_id":"7-1","index":1}`)
+func TestExecutePlanActionRejectsLegacyScript(t *testing.T) {
+	h := newHarness(t)
+	seedApprovedPlan(t, h, domain.Action{
+		Index: 1, Kind: domain.ActionKindScript,
+		Script: &domain.ScriptAction{Interpreter: "bash", Content: "echo must-not-run\n"},
+		Reason: "legacy", Repeat: 1,
+		Preview: domain.Preview{RiskTags: []string{"target_script"}},
+	})
+	if _, err := h.call(t, "execute_plan_action", `{"plan_id":"7-1","index":1}`); err == nil ||
+		!strings.Contains(err.Error(), "script_disabled:") {
+		t.Fatalf("legacy script execute err = %v, want script_disabled", err)
+	}
+	if calls := h.scripted.Calls(); len(calls) != 0 {
+		t.Fatalf("legacy script reached target: %+v", calls)
+	}
+	if events := h.journalEvents(t); len(events) != 0 {
+		t.Fatalf("legacy script wrote journal events: %+v", events)
+	}
+	task, err := h.repo.Get("7")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var res executor.ExecutionResult
-	if err := json.Unmarshal(out, &res); err != nil {
-		t.Fatal(err)
-	}
-	if res.Kind != domain.ActionKindScript || res.Action.Script == nil ||
-		res.Action.Script.Interpreter != "bash" || res.Action.Script.Size != len(content) ||
-		res.ExitCode != 0 || res.Stdout != "script-ok\n" || res.ExecutionsUsed != 1 || res.ExecutionsLimit != 2 {
-		t.Fatalf("script execution result = %+v", res)
-	}
-	events := h.journalEvents(t)
-	var scriptEvent *journal.Event
-	for i := range events {
-		if events[i].Type == "command" && strings.HasPrefix(events[i].Content, "script bash sha256=") {
-			scriptEvent = &events[i]
-		}
-	}
-	if scriptEvent == nil || scriptEvent.Actor != "ops" || scriptEvent.ExitCode == nil || *scriptEvent.ExitCode != 0 ||
-		scriptEvent.OutputFile == "" {
-		t.Fatalf("script journal event missing: %+v", events)
-	}
-	var sawStdin bool
-	for _, call := range h.scripted.Calls() {
-		if call.Argv[0] == "bash" && call.Argv[1] == "-s" {
-			sawStdin = string(call.Stdin) == content
-		}
-	}
-	if !sawStdin {
-		t.Fatal("script content was not passed via stdin")
+	if len(task.Pool) != 1 || task.Pool[0].ExecutionsUsed != 0 {
+		t.Fatalf("legacy script changed pool counters: %+v", task.Pool)
 	}
 }
 

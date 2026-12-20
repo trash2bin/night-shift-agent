@@ -183,7 +183,7 @@ func TestOpsSessionAssemblyBudgetAndTools(t *testing.T) {
 	if len(requests) != 1 {
 		t.Fatalf("llm requests = %d, want 1", len(requests))
 	}
-	assertToolNames(t, requests[0].Tools, 8)
+	assertToolNames(t, requests[0].Tools, 10)
 
 	second, secondEvents := eh.start(t, "7", "fix nginx again", true)
 	state, err := eh.service.State(context.Background(), second.ID, UserID)
@@ -193,7 +193,7 @@ func TestOpsSessionAssemblyBudgetAndTools(t *testing.T) {
 	if state.Options == nil || !state.Options.DisableAskUser {
 		t.Fatalf("second options = %+v, want DisableAskUser true", state.Options)
 	}
-	assertToolNames(t, eh.llm.Requests[1].Tools, 7)
+	assertToolNames(t, eh.llm.Requests[1].Tools, 9)
 	if len(secondEvents) == 0 || secondEvents[len(secondEvents)-1].Kind != core.EventCompleted {
 		t.Fatalf("second session events = %+v", secondEvents)
 	}

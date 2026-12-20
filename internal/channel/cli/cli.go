@@ -19,7 +19,8 @@ type createTaskRequest struct {
 }
 
 type approveRequest struct {
-	Note string `json:"note"`
+	Note                    string `json:"note"`
+	DeleteBackupAfterVerify bool   `json:"delete_backup_after_verify,omitempty"`
 }
 
 type rejectRequest struct {
@@ -101,19 +102,34 @@ func (c *Client) status(ctx context.Context, args []string, stdout io.Writer) er
 }
 
 func (c *Client) approve(ctx context.Context, args []string) error {
-	if len(args) < 1 || len(args) > 2 {
-		return errors.New(`approve requires <id> ["<note>"]`)
+	if len(args) < 1 {
+		return errors.New(`approve requires <id> [--delete-db-backup-after-verify] ["<note>"]`)
 	}
 	id := strings.TrimSpace(args[0])
 	if id == "" {
 		return errors.New("approve requires a non-empty task id")
 	}
-	note := ""
-	if len(args) == 2 {
-		note = args[1]
+	req := approveRequest{}
+	noteParts := make([]string, 0, 1)
+	for _, arg := range args[1:] {
+		switch arg {
+		case "--delete-db-backup-after-verify":
+			req.DeleteBackupAfterVerify = true
+		default:
+			if strings.HasPrefix(arg, "--") {
+				return errors.New("approve: unknown flag " + arg)
+			}
+			noteParts = append(noteParts, arg)
+		}
+	}
+	if len(noteParts) > 1 {
+		return errors.New(`approve requires at most one note argument`)
+	}
+	if len(noteParts) == 1 {
+		req.Note = noteParts[0]
 	}
 	path := "/tasks/" + url.PathEscape(id) + "/approve"
-	return c.doJSON(ctx, http.MethodPost, path, approveRequest{Note: note}, nil)
+	return c.doJSON(ctx, http.MethodPost, path, req, nil)
 }
 
 func (c *Client) reject(ctx context.Context, args []string) error {

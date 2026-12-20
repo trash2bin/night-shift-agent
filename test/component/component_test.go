@@ -319,7 +319,7 @@ func TestComponentVerifyToolsReadOnly(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	if got, want := strings.Join(names, ","), "bash,read_ops_session,run_script,submit_verdict"; got != want {
+	if got, want := strings.Join(names, ","), "bash,db_query,read_ops_session,run_script,submit_verdict"; got != want {
 		t.Fatalf("verify tools = %s, want %s", got, want)
 	}
 	if _, err := provider.Execute(ctx, "start_plan", json.RawMessage(`{}`)); err == nil {
@@ -641,142 +641,68 @@ func TestComponentRestartAwaitingApproval(t *testing.T) {
 	}
 }
 
-func TestComponentScriptActionBashAndPython(t *testing.T) {
+func TestComponentScriptActionDisabled(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	ssh := openSSH(t, dir)
-	writer, err := journal.Open(filepath.Join(dir, "journal.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	journalPath := filepath.Join(dir, "journal.jsonl")
+	pl, writer, outputs := componentPlanner(t, dir, ssh, journalPath)
 	t.Cleanup(func() { _ = writer.Close() })
-	outputs, err := journal.NewOutputs(filepath.Join(dir, "outputs"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	reloader, _, err := gate.NewReloader("", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	logger := discardLogger()
-	pl, err := planner.New(planner.Options{
-		Limits:     planner.Limits{MaxActions: 10, AddBatchMax: 10, AddCallsMax: 5, ActionRepeat: 3},
-		Classifier: reloader, Reader: ssh, Journal: writer, Outputs: outputs,
-		BackupsRoot: filepath.Join(dir, "backups"),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+
 	draft := pl.StartDraft("component script")
+	before, _ := json.Marshal(draft)
 	addArgs := json.RawMessage(`{"actions":[
 		{"kind":"script","script":{"interpreter":"bash","content":"printf 'bash-component\\n'\n"},"reason":"bash probe"},
 		{"kind":"script","script":{"interpreter":"python3","content":"print('python-component')\n"},"reason":"python probe"}
 	]}`)
-	if _, err := pl.AddActions(ctx, "1", &draft, nil, addArgs); err != nil {
-		t.Fatal(err)
+	if _, err := pl.AddActions(ctx, "1", &draft, nil, addArgs); err == nil ||
+		!strings.Contains(err.Error(), "script actions are disabled") {
+		t.Fatalf("add script err = %v, want script actions are disabled", err)
 	}
-	plan, err := pl.Finish(ctx, &draft, "1", 1, []byte(`{"summary":"component scripts"}`), nil)
-	if err != nil {
-		t.Fatal(err)
+	after, _ := json.Marshal(draft)
+	if string(after) != string(before) {
+		t.Fatalf("draft changed after refused script: %s", after)
 	}
-	if plan.Risk != domain.RiskHigh || len(plan.Actions) != 2 {
-		t.Fatalf("script plan = %+v", plan)
+
+	// Сохранённое старое одобренное действие script не исполняется на target.
+	legacyAction := domain.Action{
+		Index: 1, Kind: domain.ActionKindScript,
+		Script: &domain.ScriptAction{Interpreter: "bash", Content: "echo must-not-run\n"},
+		Reason: "legacy", Repeat: 1,
 	}
-	for _, action := range plan.Actions {
-		if len(action.Preview.Preconditions) != 1 || action.Preview.Preconditions[0].Kind != "executable" ||
-			!action.Preview.Preconditions[0].OK || action.Preview.Rollback == "" {
-			t.Fatalf("script preview = %+v", action.Preview)
-		}
+	legacyPlan := domain.Plan{
+		ID: "2-1", Task: "2", Summary: "legacy script", Risk: domain.RiskHigh,
+		Actions: []domain.Action{legacyAction}, PlanHash: domain.HashActions([]domain.Action{legacyAction}),
 	}
 	exec, err := executor.New(executor.Options{
 		Host: componentHost, Reader: ssh, Executor: ssh, Journal: writer,
 		Outputs: outputs, Lock: executor.NewChangeLock(),
-		CommandTimeout: config.DefaultConfig().CommandTimeoutMax.Duration(), Logger: logger,
+		CommandTimeout: config.DefaultConfig().CommandTimeoutMax.Duration(), Logger: discardLogger(),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	task := domain.Task{
-		ID: "1", State: domain.StateExecuting, Plan: &plan,
-		Decision: &domain.Decision{PlanID: plan.ID, PlanHash: plan.PlanHash, Decision: domain.DecisionApprove},
+		ID: "2", State: domain.StateExecuting, Plan: &legacyPlan,
+		Decision: &domain.Decision{PlanID: legacyPlan.ID, PlanHash: legacyPlan.PlanHash, Decision: domain.DecisionApprove},
 	}
 	if err := executor.ApprovePlan(&task, false); err != nil {
 		t.Fatal(err)
 	}
-	res, err := exec.ExecuteAction(ctx, &task, plan.ID, 1)
+	if _, err := exec.ExecuteAction(ctx, &task, legacyPlan.ID, 1); err == nil ||
+		!strings.Contains(err.Error(), "script_disabled:") {
+		t.Fatalf("legacy script err = %v, want script_disabled", err)
+	}
+	if err := exec.ReleaseLock("2"); err != nil {
+		t.Fatal(err)
+	}
+	events, err := journal.Read(journalPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Kind != domain.ActionKindScript || res.ExitCode != 0 || res.Stdout != "bash-component\n" ||
-		res.Action.Script == nil || res.Action.Script.Interpreter != "bash" {
-		t.Fatalf("bash script result = %+v", res)
-	}
-	res, err = exec.ExecuteAction(ctx, &task, plan.ID, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Kind != domain.ActionKindScript || res.ExitCode != 0 || res.Stdout != "python-component\n" ||
-		res.Action.Script == nil || res.Action.Script.Interpreter != "python3" {
-		t.Fatalf("python script result = %+v", res)
-	}
-	if err := exec.ReleaseLock("1"); err != nil {
-		t.Fatal(err)
-	}
-	events, err := journal.Read(filepath.Join(dir, "journal.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var scriptEvents []journal.Event
 	for _, event := range events {
 		if event.Type == journal.TypeCommand && strings.HasPrefix(event.Content, "script ") {
-			scriptEvents = append(scriptEvents, event)
-		}
-	}
-	if len(scriptEvents) != 2 || !strings.HasPrefix(scriptEvents[0].Content, "script bash sha256=") ||
-		!strings.HasPrefix(scriptEvents[1].Content, "script python3 sha256=") ||
-		scriptEvents[0].ExitCode == nil || *scriptEvents[0].ExitCode != 0 ||
-		scriptEvents[1].ExitCode == nil || *scriptEvents[1].ExitCode != 0 {
-		t.Fatalf("script journal events = %+v", scriptEvents)
-	}
-
-	staleDraft := pl.StartDraft("stale interpreter")
-	staleArgs := json.RawMessage(`{"actions":[
-		{"kind":"script","script":{"interpreter":"python3","content":"print('must-not-run')\n"},"reason":"stale probe"}
-	]}`)
-	if _, err := pl.AddActions(ctx, "2", &staleDraft, nil, staleArgs); err != nil {
-		t.Fatal(err)
-	}
-	stalePlan, err := pl.Finish(ctx, &staleDraft, "2", 1, []byte(`{"summary":"stale script"}`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stalePlan.Actions[0].Preview.Preconditions = []domain.Precondition{{
-		Kind: "executable", Target: "missing-interpreter", Expected: "exists", OK: true,
-	}}
-	stalePlan.PlanHash = domain.HashActions(stalePlan.Actions)
-	staleTask := domain.Task{
-		ID: "2", State: domain.StateExecuting, Plan: &stalePlan,
-		Decision: &domain.Decision{PlanID: stalePlan.ID, PlanHash: stalePlan.PlanHash, Decision: domain.DecisionApprove},
-	}
-	if err := executor.ApprovePlan(&staleTask, false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := exec.ExecuteAction(ctx, &staleTask, stalePlan.ID, 1); !errors.Is(err, executor.ErrPlanStale) {
-		t.Fatalf("missing interpreter err = %v, want ErrPlanStale", err)
-	}
-	eventsAfter, err := journal.Read(filepath.Join(dir, "journal.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, event := range eventsAfter {
-		if event.Type == journal.TypeCommand && strings.Contains(event.Content, "missing-interpreter") {
-			if *event.ExitCode != 1 {
-				t.Fatalf("missing interpreter precondition event = %+v", event)
-			}
-			continue
-		}
-		if event.Type == journal.TypeCommand && strings.Contains(event.Content, "must-not-run") {
-			t.Fatalf("stale script executed: %+v", event)
+			t.Fatalf("disabled script executed: %+v", event)
 		}
 	}
 }

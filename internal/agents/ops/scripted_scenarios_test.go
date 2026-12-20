@@ -436,15 +436,15 @@ func TestScriptedRepeatExhaustedIsRefused(t *testing.T) {
 	}
 }
 
-func TestScriptedScriptBypassRejectedAndScriptPlanParks(t *testing.T) {
+func TestScriptedScriptActionDisabledAndBypassesRejected(t *testing.T) {
 	const scriptPath = "/usr/local/bin/lab-cleanup-test-users"
 	h := newHarness(t,
 		target.ScriptedEntry{Argv: []string{"readlink", "-f", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte(scriptPath + "\n")}},
 		target.ScriptedEntry{Argv: []string{"stat", "-c", "%F", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("regular file\n")}},
 		target.ScriptedEntry{Argv: []string{"head", "-c", "4", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("#!")}},
-		target.ScriptedEntry{Argv: []string{"command", "-v", "bash"}, Result: target.Result{ExitCode: 0, Stdout: []byte("/usr/bin/bash\n")}},
+		target.ScriptedEntry{Argv: []string{"ls", "-la", "/var/www"}, Result: target.Result{ExitCode: 0, Stdout: []byte("total 0\n")}},
 	)
-	start := core.ToolCall{ID: "c1", Name: "start_plan", Arguments: json.RawMessage(`{"title":"cleanup"}`)}
+	start := core.ToolCall{ID: "c1", Name: "start_plan", Arguments: json.RawMessage(`{"title":"probe"}`)}
 	badWrite := core.ToolCall{
 		ID: "c2", Name: "add_actions",
 		Arguments: json.RawMessage(`{"actions":[{"kind":"file_write","file":{"path":"/tmp/cleanup","content":"#!/bin/sh\nid\n"}}]}`),
@@ -454,20 +454,24 @@ func TestScriptedScriptBypassRejectedAndScriptPlanParks(t *testing.T) {
 		Arguments: json.RawMessage(`{"actions":[{"kind":"command","command":{"argv":["sudo","-n","-u","postgres","` + scriptPath + `"]}}]}`),
 	}
 	badShell := core.ToolCall{
-		ID: "c3b", Name: "add_actions",
+		ID: "c4", Name: "add_actions",
 		Arguments: json.RawMessage(`{"actions":[{"kind":"command","command":{"argv":["sh","-c","chmod +x /tmp/cleanup && /tmp/cleanup"]}}]}`),
 	}
 	addScript := core.ToolCall{
-		ID: "c4", Name: "add_actions",
+		ID: "c5", Name: "add_actions",
 		Arguments: json.RawMessage(`{"actions":[{"kind":"script","script":{"interpreter":"bash","content":"echo probe\n"},"reason":"probe"}]}`),
 	}
-	finish := core.ToolCall{ID: "c5", Name: "finish_plan", Arguments: json.RawMessage(`{"summary":"run script"}`)}
+	addRead := core.ToolCall{
+		ID: "c6", Name: "add_actions",
+		Arguments: json.RawMessage(`{"actions":[{"kind":"command","command":{"argv":["ls","-la","/var/www"]}}]}`),
+	}
+	finish := core.ToolCall{ID: "c7", Name: "finish_plan", Arguments: json.RawMessage(`{"summary":"read only after refusals"}`)}
 	eh := newEngineHarness(t, h,
 		callsResponse(start, badWrite),
-		callsResponse(badCommand, badShell),
-		callsResponse(addScript, finish),
+		callsResponse(badCommand, badShell, addScript),
+		callsResponse(addRead, finish),
 	)
-	session := startScriptedSession(t, h, eh, "cleanup users")
+	session := startScriptedSession(t, h, eh, "inspect server")
 	interaction := waitEvent(t, session.Events, core.EventInteraction)
 	if interaction.Interaction == nil || interaction.Interaction.Kind != "approval" {
 		t.Fatalf("interaction = %+v", interaction.Interaction)
@@ -476,25 +480,24 @@ func TestScriptedScriptBypassRejectedAndScriptPlanParks(t *testing.T) {
 	if err := json.Unmarshal(interaction.Interaction.Payload, &plan); err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Actions) != 1 || plan.Actions[0].Kind != domain.ActionKindScript ||
-		plan.Actions[0].Script == nil || plan.Actions[0].Script.Content != "echo probe\n" ||
-		plan.Risk != domain.RiskHigh {
-		t.Fatalf("parked script plan = %+v", plan)
+	if len(plan.Actions) != 1 || plan.Actions[0].Kind != domain.ActionKindCommand ||
+		plan.Actions[0].Command == nil || strings.Join(plan.Actions[0].Command.Argv, " ") != "ls -la /var/www" {
+		t.Fatalf("parked plan = %+v", plan)
 	}
 	if !scriptedRequestContains(t, eh, "script_action_required") {
-		t.Fatal("model did not receive script_action_required for both bypass attempts")
+		t.Fatal("model did not receive script_action_required for bypass attempts")
 	}
-	if !scriptedRequestContains(t, eh, "script_action_required: use a script action") {
-		t.Fatal("model did not receive hint to use script action")
+	if !scriptedRequestContains(t, eh, "additional properties 'script' not allowed") &&
+		!scriptedRequestContains(t, eh, "value must be one of 'command', 'file_write', 'sql_exec'") {
+		t.Fatal("model did not receive strict schema refusal for script action")
 	}
-	if strings.Contains(LoadSystemPrompt(h.mem, "target", 10, false, slog.Default()), "psql") ||
-		strings.Contains(LoadSystemPrompt(h.mem, "target", 10, false, slog.Default()), "script_action_required") {
-		t.Fatal("system prompt must not carry behavioral instructions for the script boundary")
+	prompt := LoadSystemPrompt(h.mem, "target", 10, false, slog.Default())
+	if !strings.Contains(prompt, "db_query") || !strings.Contains(prompt, "sql_exec") ||
+		!strings.Contains(prompt, "Script actions on target are disabled") {
+		t.Fatal("system prompt must describe db tools and disabled target scripts")
 	}
-	for _, call := range h.scripted.Calls() {
-		if call.Argv[0] == "bash" {
-			t.Fatalf("script executed before approval: %+v", call)
-		}
+	if calls := h.scripted.ExecCalls(); len(calls) != 0 {
+		t.Fatalf("script or shell executed before approval: %+v", calls)
 	}
 	for _, ev := range h.journalEvents(t) {
 		if ev.Type == "command" && !isPlannerReadContent(ev.Content) {
@@ -506,99 +509,36 @@ func TestScriptedScriptBypassRejectedAndScriptPlanParks(t *testing.T) {
 		t.Fatal(err)
 	}
 	if task.State != domain.StateAwaitingApproval || task.Draft != nil || task.Plan == nil ||
-		len(task.Plan.Actions) != 1 || task.Plan.Actions[0].Kind != domain.ActionKindScript {
-		t.Fatalf("task after parked script plan = %+v", task)
+		len(task.Plan.Actions) != 1 || task.Plan.Actions[0].Kind != domain.ActionKindCommand {
+		t.Fatalf("task after parked plan = %+v", task)
 	}
 }
 
-func TestScriptedRejectedScriptPlanNotExecutedAndNextPlanSimpler(t *testing.T) {
-	ctx := context.Background()
-	const reason = "не понимаю этот скрипт, сделай проще"
-	h := newHarness(t,
-		target.ScriptedEntry{Argv: []string{"command", "-v", "bash"}, Result: target.Result{ExitCode: 0, Stdout: []byte("/usr/bin/bash\n")}},
-		target.ScriptedEntry{Argv: []string{"ls", "-la", "/var/www"}, Result: target.Result{ExitCode: 0, Stdout: []byte("total 0\n")}},
-	)
-	start := core.ToolCall{ID: "c1", Name: "start_plan", Arguments: json.RawMessage(`{"title":"probe"}`)}
-	addScript := core.ToolCall{
-		ID: "c2", Name: "add_actions",
-		Arguments: json.RawMessage(`{"actions":[{"kind":"script","script":{"interpreter":"bash","content":"echo secret\n"}}]}`),
-	}
-	finish := core.ToolCall{ID: "c3", Name: "finish_plan", Arguments: json.RawMessage(`{"summary":"probe with script"}`)}
-	start2 := core.ToolCall{ID: "c4", Name: "start_plan", Arguments: json.RawMessage(`{"title":"simpler"}`)}
-	addRead := core.ToolCall{
-		ID: "c5", Name: "add_actions",
-		Arguments: json.RawMessage(`{"actions":[{"kind":"command","command":{"argv":["ls","-la","/var/www"]}}]}`),
-	}
-	finish2 := core.ToolCall{ID: "c6", Name: "finish_plan", Arguments: json.RawMessage(`{"summary":"just read"}`)}
-	eh := newEngineHarness(t, h,
-		callsResponse(start, addScript, finish),
-		callsResponse(start2, addRead, finish2),
-	)
-	session := startScriptedSession(t, h, eh, "cleanup users")
-	first := waitEvent(t, session.Events, core.EventInteraction)
-	if first.Interaction == nil || first.Interaction.Kind != "approval" {
-		t.Fatalf("first interaction = %+v", first.Interaction)
-	}
-	var scriptPlan domain.Plan
-	if err := json.Unmarshal(first.Interaction.Payload, &scriptPlan); err != nil {
-		t.Fatal(err)
-	}
-	if len(scriptPlan.Actions) != 1 || scriptPlan.Actions[0].Kind != domain.ActionKindScript {
-		t.Fatalf("first plan = %+v", scriptPlan)
-	}
-	if _, err := h.coord.Mutate(ctx, domain.EventReject, func(task *domain.Task) error {
-		task.Decision = &domain.Decision{
-			PlanID: scriptPlan.ID, PlanHash: scriptPlan.PlanHash,
-			Decision: domain.DecisionReject, Note: reason,
-		}
-		task.PendingNote = ""
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	payload, err := json.Marshal(DecisionPayload{
-		Decision: domain.DecisionReject, Note: reason,
-		PlanID: scriptPlan.ID, PlanHash: scriptPlan.PlanHash,
+func TestScriptedLegacyScriptPlanRefused(t *testing.T) {
+	h := newHarness(t)
+	seedApprovedPlan(t, h, domain.Action{
+		Index: 1, Kind: domain.ActionKindScript,
+		Script: &domain.ScriptAction{Interpreter: "bash", Content: "echo must-not-run\n"},
+		Reason: "legacy", Repeat: 1,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := eh.service.Reply(ctx, session.ID, UserID, core.Reply{Payload: payload}); err != nil {
-		t.Fatal(err)
-	}
-	second := waitEvent(t, session.Events, core.EventInteraction)
-	if second.Interaction == nil || second.Interaction.Kind != "approval" {
-		t.Fatalf("second interaction = %+v", second.Interaction)
-	}
-	var nextPlan domain.Plan
-	if err := json.Unmarshal(second.Interaction.Payload, &nextPlan); err != nil {
-		t.Fatal(err)
-	}
-	if nextPlan.ID == scriptPlan.ID || len(nextPlan.Actions) != 1 ||
-		nextPlan.Actions[0].Kind != domain.ActionKindCommand ||
-		nextPlan.Actions[0].Command == nil || strings.Join(nextPlan.Actions[0].Command.Argv, " ") != "ls -la /var/www" {
-		t.Fatalf("next plan after reject = %+v", nextPlan)
-	}
-	if !scriptedRequestContains(t, eh, reason) {
-		t.Fatal("model did not receive rejection reason")
+	eh := newEngineHarness(t, h,
+		callsResponse(core.ToolCall{
+			ID: "exec-1", Name: "execute_plan_action",
+			Arguments: json.RawMessage(`{"plan_id":"7-1","index":1}`),
+		}),
+		textResponse("legacy script refused"),
+	)
+	_, events := runScriptedScenario(t, h, eh, "legacy script")
+	assertCompletedSession(t, events)
+	if !scriptedRequestContains(t, eh, "script_disabled:") {
+		t.Fatal("model did not receive script_disabled refusal")
 	}
 	if calls := h.scripted.ExecCalls(); len(calls) != 0 {
-		t.Fatalf("rejected script plan executed on target: %+v", calls)
+		t.Fatalf("legacy script executed on target: %+v", calls)
 	}
 	for _, ev := range h.journalEvents(t) {
-		if ev.Type == "command" && !isPlannerReadContent(ev.Content) {
-			t.Fatalf("rejected script plan executed or wrote: %+v", ev)
+		if ev.Type == "command" {
+			t.Fatalf("legacy script wrote command event: %+v", ev)
 		}
-	}
-	task, err := h.repo.Get("7")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if task.PlansCount != 2 || len(task.Pool) != 0 || task.Plan == nil ||
-		len(task.Plan.Actions) != 1 || task.Plan.Actions[0].Kind != domain.ActionKindCommand {
-		t.Fatalf("task after rejected script plan and simpler plan = %+v", task)
-	}
-	if task.Decision != nil {
-		t.Fatalf("decision after new plan = %+v, want nil", task.Decision)
 	}
 }

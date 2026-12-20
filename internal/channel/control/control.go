@@ -33,6 +33,10 @@ type Service interface {
 	EventHistory(ctx context.Context, id domain.TaskID) ([]domain.TaskEvent, error)
 }
 
+type approveOptionsService interface {
+	ApproveWithOptions(ctx context.Context, id domain.TaskID, note string, opts orchestrator.ApproveOptions) error
+}
+
 // Options настраивает обработчик; интервал пульса по умолчанию — 15 секунд.
 type Options struct {
 	PingInterval time.Duration
@@ -67,7 +71,8 @@ type createTaskRequest struct {
 }
 
 type approveRequest struct {
-	Note string `json:"note"`
+	Note                    string `json:"note"`
+	DeleteBackupAfterVerify bool   `json:"delete_backup_after_verify,omitempty"`
 }
 
 type rejectRequest struct {
@@ -132,7 +137,16 @@ func (h *handler) approveTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := h.service.Approve(r.Context(), domain.TaskID(r.PathValue("id")), req.Note); err != nil {
+	id := domain.TaskID(r.PathValue("id"))
+	var err error
+	if service, ok := h.service.(approveOptionsService); ok {
+		err = service.ApproveWithOptions(r.Context(), id, req.Note, orchestrator.ApproveOptions{
+			DeleteBackupAfterVerify: req.DeleteBackupAfterVerify,
+		})
+	} else {
+		err = h.service.Approve(r.Context(), id, req.Note)
+	}
+	if err != nil {
 		writeServiceError(w, err, http.StatusConflict)
 		return
 	}

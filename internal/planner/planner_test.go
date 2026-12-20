@@ -1033,82 +1033,34 @@ func TestRuleErrorNestedCauseAndReadAction(t *testing.T) {
 	}
 }
 
-func TestScriptActionValidationPreviewRiskAndRollback(t *testing.T) {
-	tp := newTestPlanner(t, []target.ScriptedEntry{
-		{Argv: []string{"command", "-v", "bash"}, Result: target.Result{ExitCode: 0, Stdout: []byte("/usr/bin/bash\n")}},
-	}, defaultLimits())
+func TestScriptActionDisabledRejected(t *testing.T) {
+	tp := newTestPlanner(t, nil, defaultLimits())
 	p := tp.planner
 	draft := p.StartDraft("script")
-	res, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
+	before, _ := json.Marshal(draft)
+	_, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
 		{"kind":"script","script":{"interpreter":"bash","content":"set -eu\necho ok\n"},"reason":"probe","repeat":2}
 	]}`))
-	if err != nil {
-		t.Fatalf("add script: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "script actions are disabled") {
+		t.Fatalf("add script err = %v, want script actions are disabled", err)
 	}
-	if res.Added != 1 || len(draft.Actions) != 1 || draft.Actions[0].Kind != domain.ActionKindScript ||
-		draft.Actions[0].Script == nil || draft.Actions[0].Script.Content != "set -eu\necho ok\n" || draft.Actions[0].Repeat != 2 {
-		t.Fatalf("draft = %+v", draft)
+	after, _ := json.Marshal(draft)
+	if string(after) != string(before) {
+		t.Fatalf("draft changed after refused script: %s", after)
 	}
-
-	plan, err := p.Finish(context.Background(), &draft, "7", 1, []byte(`{"summary":"run script"}`), nil)
-	if err != nil {
-		t.Fatalf("finish script: %v", err)
+	if calls := tp.stub.Calls(); len(calls) != 0 {
+		t.Fatalf("refused script touched target: %+v", calls)
 	}
-	action := plan.Actions[0]
-	if plan.Risk != domain.RiskHigh {
-		t.Fatalf("risk = %s, want high", plan.Risk)
-	}
-	if strings.Join(action.Preview.RiskTags, ",") != "target_script" {
-		t.Fatalf("risk tags = %v", action.Preview.RiskTags)
-	}
-	if action.Preview.Rollback != scriptRollback {
-		t.Fatalf("rollback = %q", action.Preview.Rollback)
-	}
-	if len(action.Preview.Preconditions) != 1 || action.Preview.Preconditions[0].Kind != "executable" ||
-		action.Preview.Preconditions[0].Target != "bash" || !action.Preview.Preconditions[0].OK {
-		t.Fatalf("preconditions = %+v", action.Preview.Preconditions)
-	}
-	if plan.PlanHash != domain.HashActions(plan.Actions) {
-		t.Fatal("plan hash mismatch")
-	}
-
-	before, _ := json.Marshal(draft)
-	for _, tc := range []struct {
-		name string
-		args string
-	}{
-		{"unknown interpreter", `{"actions":[{"kind":"script","script":{"interpreter":"ruby","content":"puts 1"}}]}`},
-		{"empty content", `{"actions":[{"kind":"script","script":{"interpreter":"bash","content":"   "}}]}`},
-		{"missing script", `{"actions":[{"kind":"script"}]}`},
-		{"mixed fields", `{"actions":[{"kind":"script","script":{"interpreter":"bash","content":"true"},"command":{"argv":["ls"]}}]}`},
-		{"extra script field", `{"actions":[{"kind":"script","script":{"interpreter":"bash","content":"true","path":"/tmp/x"}}]}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(tc.args))
-			if err == nil {
-				t.Fatal("invalid script accepted")
-			}
-			after, _ := json.Marshal(draft)
-			if string(after) != string(before) {
-				t.Fatalf("draft changed: %s", after)
-			}
-		})
-	}
-}
-
-func TestScriptPreviewFailsWhenInterpreterMissing(t *testing.T) {
-	tp := newTestPlanner(t, []target.ScriptedEntry{
-		{Argv: []string{"command", "-v", "python3"}, Result: target.Result{ExitCode: 1}},
-	}, defaultLimits())
-	draft := tp.planner.StartDraft("py")
-	if _, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
-		{"kind":"script","script":{"interpreter":"python3","content":"print(1)"}}
-	]}`)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tp.planner.Finish(context.Background(), &draft, "7", 1, []byte(`{}`), nil); err == nil ||
-		!strings.HasPrefix(err.Error(), "precondition_failed:") {
-		t.Fatalf("finish err = %v, want precondition_failed", err)
+	// Сохранённый старый черновик со script также не может быть финализирован.
+	legacy := p.StartDraft("legacy")
+	legacy.Actions = []domain.Action{{
+		Index: 1, Kind: domain.ActionKindScript,
+		Script: &domain.ScriptAction{Interpreter: "bash", Content: "echo legacy\n"},
+		Reason: "legacy", Repeat: 1,
+	}}
+	if _, err := p.Finish(context.Background(), &legacy, "7", 1, []byte(`{"summary":"legacy script"}`), nil); err == nil ||
+		!strings.Contains(err.Error(), "script actions are disabled") {
+		t.Fatalf("finish legacy script err = %v, want script actions are disabled", err)
 	}
 }
 
@@ -1120,7 +1072,7 @@ func TestFileWriteWithShebangRejected(t *testing.T) {
 		{"kind":"file_write","file":{"path":"/tmp/cleanup","content":"#!/bin/sh\necho hi\n"}}
 	]}`))
 	if err == nil || !strings.Contains(err.Error(), "script_action_required") ||
-		!strings.Contains(err.Error(), "use a script action") {
+		!strings.Contains(err.Error(), "scripts are disabled") {
 		t.Fatalf("err = %v", err)
 	}
 	after, _ := json.Marshal(draft)
@@ -1203,10 +1155,10 @@ func TestScriptActionRepeatBoundsAndFieldConflicts(t *testing.T) {
 		args    string
 		wantSub string
 	}{
-		{"repeat zero", `{"actions":[{"kind":"script","script":{"interpreter":"bash","content":"true"},"repeat":0}]}`, "plan_limit"},
-		{"repeat over limit", `{"actions":[{"kind":"script","script":{"interpreter":"python3","content":"print(1)"},"repeat":4}]}`, "plan_limit"},
-		{"unknown interpreter", `{"actions":[{"kind":"script","script":{"interpreter":"node","content":"1"}}]}`, "schema_error"},
-		{"script with file field", `{"actions":[{"kind":"script","script":{"interpreter":"bash","content":"true"},"file":{"path":"/tmp/x","content":"x"}}]}`, "schema_error"},
+		{"repeat zero", `{"actions":[{"kind":"script","script":{"interpreter":"bash","content":"true"},"repeat":0}]}`, "script actions are disabled"},
+		{"repeat over limit", `{"actions":[{"kind":"script","script":{"interpreter":"python3","content":"print(1)"},"repeat":4}]}`, "script actions are disabled"},
+		{"unknown interpreter", `{"actions":[{"kind":"script","script":{"interpreter":"node","content":"1"}}]}`, "script actions are disabled"},
+		{"script with file field", `{"actions":[{"kind":"script","script":{"interpreter":"bash","content":"true"},"file":{"path":"/tmp/x","content":"x"}}]}`, "script actions are disabled"},
 		{"command with script field", `{"actions":[{"kind":"command","command":{"argv":["ls"]},"script":{"interpreter":"bash","content":"true"}}]}`, "schema_error"},
 		{"file_write with script field", `{"actions":[{"kind":"file_write","file":{"path":"/tmp/x","content":"x"},"script":{"interpreter":"bash","content":"true"}}]}`, "schema_error"},
 	} {
@@ -1220,17 +1172,6 @@ func TestScriptActionRepeatBoundsAndFieldConflicts(t *testing.T) {
 				t.Fatalf("draft changed: %s", after)
 			}
 		})
-	}
-
-	res, err := p.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
-		{"kind":"script","script":{"interpreter":"python3","content":"print(1)"},"repeat":3}
-	]}`))
-	if err != nil {
-		t.Fatalf("max repeat script: %v", err)
-	}
-	if res.Added != 1 || len(draft.Actions) != 1 || draft.Actions[0].Repeat != 3 ||
-		draft.Actions[0].Index != 1 || draft.Actions[0].Script == nil {
-		t.Fatalf("draft = %+v", draft)
 	}
 }
 
@@ -1354,24 +1295,19 @@ func TestAddActionsScriptRejectionLeavesWholeBatchUnchanged(t *testing.T) {
 		{Argv: []string{"head", "-c", "4", "--", scriptPath}, Result: target.Result{ExitCode: 0, Stdout: []byte("#!")}},
 	}, defaultLimits())
 	draft := tp.planner.StartDraft("atomic")
-	if res, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
-		{"kind":"script","script":{"interpreter":"bash","content":"uptime\n"}}
-	]}`)); err != nil || res.Added != 1 {
-		t.Fatalf("first batch res=%+v err=%v", res, err)
-	}
 	before, _ := json.Marshal(draft)
 	_, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
 		{"kind":"script","script":{"interpreter":"bash","content":"uptime\n"}},
 		{"kind":"command","command":{"argv":["`+scriptPath+`"]}}
 	]}`))
-	if err == nil || !strings.Contains(err.Error(), "script_action_required") {
-		t.Fatalf("second batch err = %v, want script_action_required", err)
+	if err == nil || !strings.Contains(err.Error(), "script actions are disabled") {
+		t.Fatalf("batch err = %v, want script actions are disabled", err)
 	}
 	after, _ := json.Marshal(draft)
 	if string(after) != string(before) {
 		t.Fatalf("draft changed after rejected batch: %s", after)
 	}
-	if len(draft.Actions) != 1 || draft.AddCalls != 1 {
+	if len(draft.Actions) != 0 || draft.AddCalls != 0 {
 		t.Fatalf("draft counters = %+v", draft)
 	}
 }
@@ -1511,8 +1447,8 @@ func TestFileWriteLeadingShebangAndNULRejected(t *testing.T) {
 	}
 	if _, err := tp.planner.AddActions(context.Background(), "7", &draft, nil, []byte(`{"actions":[
 		{"kind":"script","script":{"interpreter":"bash","content":"echo a\u0000b"}}
-	]}`)); err == nil || !strings.Contains(err.Error(), "NUL") {
-		t.Fatalf("script NUL err = %v", err)
+	]}`)); err == nil || !strings.Contains(err.Error(), "script actions are disabled") {
+		t.Fatalf("script NUL err = %v, want script actions are disabled", err)
 	}
 }
 

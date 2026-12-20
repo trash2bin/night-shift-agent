@@ -32,12 +32,43 @@
   "tool_rate_per_second": 50,
   "tool_rate_burst": 10,
   "extra_turns": 2,
+  "db_default_host": "",
+  "db_default_port": 0,
+  "db_default_database": "postgres",
+  "db_superuser": "postgres",
+  "db_allowed_hosts": [
+    "localhost",
+    "127.0.0.1",
+    "::1"
+  ],
+  "db_query_max_rows": 500,
+  "db_preview_examples_max": 5,
+  "db_max_rows_per_action": 1000,
+  "db_statement_timeout": "10s",
+  "db_lock_timeout": "2s",
+  "db_idle_in_transaction_timeout": "15s",
+  "db_query_timeout": "15s",
+  "db_exec_timeout": "60s",
+  "db_dump_timeout": "600s",
+  "db_restore_timeout": "600s",
+  "db_dump_lock_timeout": "30s",
   "sandbox": {
     "python": "python3",
     "workspace_root": "/tmp",
-    "read_dirs": ["/usr/lib", "/usr/local/lib", "/lib", "/lib64", "/usr/lib64"],
-    "read_files": ["/dev/urandom", "/dev/zero"],
-    "read_write_files": ["/dev/null"],
+    "read_dirs": [
+      "/usr/lib",
+      "/usr/local/lib",
+      "/lib",
+      "/lib64",
+      "/usr/lib64"
+    ],
+    "read_files": [
+      "/dev/urandom",
+      "/dev/zero"
+    ],
+    "read_write_files": [
+      "/dev/null"
+    ],
     "loader_globs": [
       "/lib*/ld-*.so*",
       "/usr/lib*/ld-*.so*",

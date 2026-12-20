@@ -76,7 +76,7 @@ func (t *Toolbox) executePlanAction(
 	stderrDigest, stderrCut := journal.DigestStream([]byte(res.Stderr))
 	fact := domain.ExecutionFact{
 		PlanID: in.PlanID, Index: in.Index, Kind: res.Kind,
-		Command: res.Action.Command, Reason: res.Action.Reason, Repeat: res.Action.Repeat,
+		Command: res.Action.Command, SQL: res.SQL, Reason: res.Action.Reason, Repeat: res.Action.Repeat,
 		ExitCode: res.ExitCode, Stdout: stdoutDigest, Stderr: stderrDigest,
 		Truncated: res.Truncated || stdoutCut || stderrCut,
 		TimedOut:  res.TimedOut, DurationMS: res.DurationMS,
@@ -179,6 +179,9 @@ func mapExecuteError(err error) error {
 func actionSummary(res executor.ExecutionResult) string {
 	if res.Action.Command != nil {
 		return target.CommandLine(res.Action.Command.Argv)
+	}
+	if res.Action.SQL != nil {
+		return "sql_exec " + res.Action.SQL.Database + ": " + res.Action.SQL.SQL
 	}
 	if res.Action.File != nil {
 		return "file_write " + res.Action.File.Path

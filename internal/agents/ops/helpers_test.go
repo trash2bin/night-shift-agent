@@ -17,6 +17,7 @@ import (
 
 	"github.com/trash2bin/agentygo/tools"
 
+	"github.com/trash2bin/night-shift-agent/internal/db"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/executor"
 	"github.com/trash2bin/night-shift-agent/internal/gate"
@@ -301,6 +302,9 @@ type harnessOptions struct {
 	exec          target.Executor
 	prepTask      func(*domain.Task)
 	sandboxRunner sandbox.Runner
+	dbReader      db.Reader
+	dbWriter      db.Writer
+	dbConfig      db.Config
 }
 
 func defaultLimits() Limits {
@@ -375,6 +379,8 @@ func newHarnessWith(t *testing.T, opts harnessOptions) *testHarness {
 		Journal:     writer,
 		Outputs:     outputs,
 		BackupsRoot: filepath.Join(dir, "backups"),
+		DBReader:    opts.dbReader,
+		DBConfig:    opts.dbConfig,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -392,6 +398,7 @@ func newHarnessWith(t *testing.T, opts harnessOptions) *testHarness {
 		Outputs:        outputs,
 		Lock:           lock,
 		CommandTimeout: limits.CommandTimeoutMax,
+		DBWriter:       opts.dbWriter,
 		Logger:         logger,
 	})
 	if err != nil {
@@ -420,6 +427,8 @@ func newHarnessWith(t *testing.T, opts harnessOptions) *testHarness {
 		Outputs:     outputs,
 		Memory:      mem,
 		Sandbox:     runner,
+		DBReader:    opts.dbReader,
+		DBConfig:    opts.dbConfig,
 		Limits:      limits,
 		Logger:      logger,
 		Observer:    observer,

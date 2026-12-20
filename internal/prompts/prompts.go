@@ -120,7 +120,8 @@ func AddActionsDescription(maxActions, batchMax, callsMax, repeatMax int) string
 		BatchMax   string
 		CallsMax   string
 		RepeatMax  string
-	}{limitText(maxActions), limitText(batchMax), limitText(callsMax), limitText(repeatMax)})
+		SQLExec    string
+	}{limitText(maxActions), limitText(batchMax), limitText(callsMax), limitText(repeatMax), SQLExecDescription()})
 }
 
 func FinishPlanDescription() string {
@@ -148,4 +149,16 @@ func ReadOpsSessionDescription() string {
 
 func SubmitVerdictDescription() string {
 	return render("submit_verdict_description.tmpl", nil)
+}
+
+func DBConnectDescription() string {
+	return render("db_connect_description.tmpl", nil)
+}
+
+func DBQueryDescription() string {
+	return render("db_query_description.tmpl", nil)
+}
+
+func SQLExecDescription() string {
+	return render("sql_exec_description.tmpl", nil)
 }

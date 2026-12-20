@@ -4,6 +4,7 @@ package target
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"strings"
 	"time"
@@ -33,6 +34,12 @@ type Reader interface {
 // Мутирующий адаптер: им пользуется только internal/executor.
 type Executor interface {
 	Exec(ctx context.Context, cmd Command) (Result, error)
+}
+
+// Потоковый адаптер для интерактивных сессий и больших потоков (psql, pg_dump, pg_restore).
+// Не расширяет Reader/Executor, чтобы существующие фейки оставались совместимыми.
+type Streamer interface {
+	Stream(ctx context.Context, cmd Command, stdin io.Reader, stdout, stderr io.Writer) (Result, error)
 }
 
 // Узкий интерфейс пиннинга отпечатка ключа хоста; реализуется internal/memory.

@@ -360,3 +360,54 @@ func TestArityErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestApproveFlagsValidateAndSend(t *testing.T) {
+	cases := []struct {
+		name       string
+		args       []string
+		wantDelete bool
+		wantNote   string
+		wantErr    bool
+	}{
+		{"defaults", []string{"7"}, false, "", false},
+		{"note only", []string{"7", "looks good"}, false, "looks good", false},
+		{"no backup disabled", []string{"7", "--no-db-backup", "note"}, false, "", true},
+		{"delete after", []string{"7", "--delete-db-backup-after-verify"}, true, "", false},
+		{"delete and note", []string{"7", "--delete-db-backup-after-verify", "note"}, true, "note", false},
+		{"unknown flag", []string{"7", "--bogus"}, false, "", true},
+		{"two notes", []string{"7", "a", "b"}, false, "", true},
+		{"missing id", []string{}, false, "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got approveRequest
+			called := false
+			socket := startUnixServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				if r.Method != http.MethodPost || r.URL.Path != "/tasks/7/approve" {
+					t.Errorf("request = %s %s", r.Method, r.URL.Path)
+				}
+				if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+					t.Errorf("decode: %v", err)
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			err := New(socket).Run(context.Background(), "approve", tc.args, io.Discard)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("expected error")
+				}
+				if called {
+					t.Fatal("request sent for invalid args")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Note != tc.wantNote || got.DeleteBackupAfterVerify != tc.wantDelete {
+				t.Fatalf("request = %+v delete=%v note=%q", got, got.DeleteBackupAfterVerify, got.Note)
+			}
+		})
+	}
+}

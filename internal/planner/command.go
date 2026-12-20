@@ -508,20 +508,20 @@ func (r *planRun) readCanonical(ctx context.Context, candidate string) (string, 
 		return "", fmt.Errorf("planner: resolve command path %s: timed out", candidate)
 	}
 	if res.ExitCode != 0 {
-		return "", fmt.Errorf("script_action_required: use a script action for %s", candidate)
+		return "", fmt.Errorf("script_action_required: scripts are disabled; cannot execute %s", candidate)
 	}
 	canonical := strings.TrimRight(string(res.Stdout), "\r\n")
 	if canonical == "" || !filepath.IsAbs(canonical) {
-		return "", fmt.Errorf("script_action_required: use a script action for %s", candidate)
+		return "", fmt.Errorf("script_action_required: scripts are disabled; cannot execute %s", candidate)
 	}
 	return filepath.Clean(canonical), nil
 }
 
 func binaryRejectError(candidate, canonical string) error {
 	if candidate == canonical {
-		return fmt.Errorf("script_action_required: use a script action for %s", candidate)
+		return fmt.Errorf("script_action_required: scripts are disabled; cannot execute %s", candidate)
 	}
-	return fmt.Errorf("script_action_required: use a script action for %s (resolves to %s)", candidate, canonical)
+	return fmt.Errorf("script_action_required: scripts are disabled; cannot execute %s (resolves to %s)", candidate, canonical)
 }
 
 func (r *planRun) readBinaryStat(ctx context.Context, path string, reject error) (string, uint32, string, error) {

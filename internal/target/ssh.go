@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -43,6 +44,7 @@ type SSH struct {
 var (
 	_ Reader   = (*SSH)(nil)
 	_ Executor = (*SSH)(nil)
+	_ Streamer = (*SSH)(nil)
 )
 
 // Создаёт SSH-адаптер: читает приватный ключ и проверяет обязательные параметры.
@@ -111,28 +113,10 @@ func (s *SSH) run(ctx context.Context, cmd Command) (Result, error) {
 	}
 	start := time.Now()
 
-	rawConn, err := s.dial(ctx)
+	client, err := s.connect(ctx)
 	if err != nil {
 		return Result{Duration: time.Since(start)}, err
 	}
-	deadline := time.Now().Add(connectTimeout)
-	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
-		deadline = ctxDeadline
-	}
-	if err := rawConn.SetDeadline(deadline); err != nil {
-		rawConn.Close()
-		return Result{Duration: time.Since(start)}, fmt.Errorf("target ssh: set handshake deadline: %w", err)
-	}
-	conn, chans, reqs, err := ssh.NewClientConn(rawConn, s.opts.Addr, s.clientConfig())
-	if err != nil {
-		rawConn.Close()
-		return Result{Duration: time.Since(start)}, fmt.Errorf("target ssh: handshake %s: %w", s.opts.Addr, err)
-	}
-	if err := rawConn.SetDeadline(time.Time{}); err != nil {
-		conn.Close()
-		return Result{Duration: time.Since(start)}, fmt.Errorf("target ssh: clear handshake deadline: %w", err)
-	}
-	client := ssh.NewClient(conn, chans, reqs)
 	defer client.Close()
 
 	session, err := client.NewSession()
@@ -181,6 +165,119 @@ func (s *SSH) run(ctx context.Context, cmd Command) (Result, error) {
 		return result, nil
 	}
 	return result, fmt.Errorf("target ssh: run %s: %w", CommandLine(cmd.Argv), runErr)
+}
+
+func (s *SSH) connect(ctx context.Context) (*ssh.Client, error) {
+	rawConn, err := s.dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(connectTimeout)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	if err := rawConn.SetDeadline(deadline); err != nil {
+		rawConn.Close()
+		return nil, fmt.Errorf("target ssh: set handshake deadline: %w", err)
+	}
+	conn, chans, reqs, err := ssh.NewClientConn(rawConn, s.opts.Addr, s.clientConfig())
+	if err != nil {
+		rawConn.Close()
+		return nil, fmt.Errorf("target ssh: handshake %s: %w", s.opts.Addr, err)
+	}
+	if err := rawConn.SetDeadline(time.Time{}); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("target ssh: clear handshake deadline: %w", err)
+	}
+	return ssh.NewClient(conn, chans, reqs), nil
+}
+
+// Stream исполняет команду в одном SSH-сеансе, передавая stdin/stdout/stderr потоком.
+// Контекст закрывает сеанс; результат несёт код возврата/таймаут, потоки читает вызывающий.
+func (s *SSH) Stream(ctx context.Context, cmd Command, stdin io.Reader, stdout, stderr io.Writer) (Result, error) {
+	if len(cmd.Argv) == 0 {
+		return Result{}, errors.New("target ssh: empty command")
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, fmt.Errorf("target ssh: %w", err)
+	}
+	if stdin == nil {
+		stdin = strings.NewReader("")
+	}
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	start := time.Now()
+	client, err := s.connect(ctx)
+	if err != nil {
+		return Result{Duration: time.Since(start)}, err
+	}
+	defer client.Close()
+	session, err := client.NewSession()
+	if err != nil {
+		return Result{Duration: time.Since(start)}, fmt.Errorf("target ssh: new session: %w", err)
+	}
+	defer session.Close()
+	inPipe, err := session.StdinPipe()
+	if err != nil {
+		return Result{Duration: time.Since(start)}, fmt.Errorf("target ssh: stdin pipe: %w", err)
+	}
+	outPipe, err := session.StdoutPipe()
+	if err != nil {
+		return Result{Duration: time.Since(start)}, fmt.Errorf("target ssh: stdout pipe: %w", err)
+	}
+	errPipe, err := session.StderrPipe()
+	if err != nil {
+		return Result{Duration: time.Since(start)}, fmt.Errorf("target ssh: stderr pipe: %w", err)
+	}
+	if err := session.Start(CommandLine(cmd.Argv)); err != nil {
+		return Result{Duration: time.Since(start)}, fmt.Errorf("target ssh: start %s: %w", CommandLine(cmd.Argv), err)
+	}
+	go func() {
+		_, _ = io.Copy(inPipe, stdin)
+		_ = inPipe.Close()
+	}()
+	outDone := make(chan struct{})
+	errDone := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(stdout, outPipe)
+		close(outDone)
+	}()
+	go func() {
+		_, _ = io.Copy(stderr, errPipe)
+		close(errDone)
+	}()
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = session.Close()
+		case <-done:
+		}
+	}()
+	runErr := session.Wait()
+	close(done)
+	// Дожидаемся копировщиков потоков: Wait может вернуться раньше, чем
+	// stdin/stdout/stderr полностью прочитаны, и буферы вызывающего ещё пишутся.
+	<-outDone
+	<-errDone
+	result := Result{Duration: time.Since(start)}
+	if ctx.Err() != nil || errors.Is(runErr, context.DeadlineExceeded) || errors.Is(runErr, context.Canceled) {
+		result.ExitCode = TimeoutExitCode
+		result.TimedOut = true
+		return result, nil
+	}
+	if runErr == nil {
+		return result, nil
+	}
+	if exitErr, ok := errors.AsType[*ssh.ExitError](runErr); ok {
+		result.ExitCode = exitErr.ExitStatus()
+		return result, nil
+	}
+	return result, fmt.Errorf("target ssh: stream %s: %w", CommandLine(cmd.Argv), runErr)
 }
 
 func (s *SSH) dial(ctx context.Context) (net.Conn, error) {

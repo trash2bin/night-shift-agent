@@ -19,10 +19,11 @@ type planContent struct {
 }
 
 type decisionContent struct {
-	PlanID   string `json:"plan_id"`
-	PlanHash string `json:"plan_hash"`
-	Decision string `json:"decision"`
-	Note     string `json:"note"`
+	PlanID                  string `json:"plan_id"`
+	PlanHash                string `json:"plan_hash"`
+	Decision                string `json:"decision"`
+	Note                    string `json:"note"`
+	DeleteBackupAfterVerify bool   `json:"delete_backup_after_verify,omitempty"`
 }
 
 type verifyContent struct {
@@ -90,10 +91,11 @@ func newDecisionEvent(task domain.TaskID, typ EventType, decision string, d doma
 		Actor: ActorHuman,
 		Type:  typ,
 		Content: mustJSON(decisionContent{
-			PlanID:   d.PlanID,
-			PlanHash: d.PlanHash,
-			Decision: decision,
-			Note:     lineBreaks.Replace(d.Note),
+			PlanID:                  d.PlanID,
+			PlanHash:                d.PlanHash,
+			Decision:                decision,
+			Note:                    lineBreaks.Replace(d.Note),
+			DeleteBackupAfterVerify: d.DeleteBackupAfterVerify,
 		}),
 	}
 }
@@ -144,6 +146,38 @@ func NewFileWriteEvent(task domain.TaskID, path string, exitCode int, outputFile
 func NewBackupEvent(task domain.TaskID, path string, size int64, sha256 string, exitCode int) Event {
 	output := "size=" + strconv.FormatInt(size, 10) + " sha256=" + sha256
 	return NewCommandEvent(task, ActorOps, "backup "+path, exitCode, output, "")
+}
+
+// Создаёт запись бэкапа БД: database/size/sha256 в output.
+func NewDBBackupEvent(task domain.TaskID, path, database string, size int64, sha256 string, exitCode int) Event {
+	output := "database=" + database + " size=" + strconv.FormatInt(size, 10) + " sha256=" + sha256
+	return NewCommandEvent(task, ActorOps, "backup "+path, exitCode, output, "")
+}
+
+// Создаёт запись проверки восстановления дампа.
+func NewBackupVerifyEvent(task domain.TaskID, path string, ok bool) Event {
+	exitCode := 0
+	if !ok {
+		exitCode = 1
+	}
+	return NewCommandEvent(task, ActorOps, "backup verify "+path, exitCode, "ok="+strconv.FormatBool(ok), "")
+}
+
+// Создаёт запись удаления бэкапа после verify: actor system, output пустой.
+func NewBackupDeleteEvent(task domain.TaskID, path string, exitCode int) Event {
+	return NewCommandEvent(task, ActorSystem, "backup delete "+path, exitCode, "", "")
+}
+
+// Создаёт запись sql_exec с сводкой rows/undo и артефактом полного вывода.
+func NewSQLExecEvent(task domain.TaskID, database, sql string, exitCode int, rows int64, undo, outputFile string) Event {
+	output := "rows=" + strconv.FormatInt(rows, 10) + " undo=" + undo
+	return NewCommandEvent(task, ActorOps, "sql_exec "+database+": "+sql, exitCode, output, outputFile)
+}
+
+// Создаёт запись db_query/db_connect с явной сводкой и артефактом полного вывода.
+func NewDBQueryEvent(task domain.TaskID, actor Actor, database, sql string, exitCode, rows, columns int, truncated bool, outputFile string) Event {
+	output := "rows=" + strconv.Itoa(rows) + " columns=" + strconv.Itoa(columns) + " truncated=" + strconv.FormatBool(truncated)
+	return NewCommandEvent(task, actor, "db_query "+database+": "+sql, exitCode, output, outputFile)
 }
 
 // Создаёт запись вердикта проверки с числом проваленных проверок.

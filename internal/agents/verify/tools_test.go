@@ -1,4 +1,4 @@
-// tools_test.go: контракт четырёх verify-тулов: набор, гейт, read_ops_session, submit_verdict.
+// tools_test.go: контракт пяти verify-тулов: набор, гейт, read_ops_session, submit_verdict, db_query.
 package verify
 
 import (
@@ -34,7 +34,7 @@ func TestVerifyToolSetIsClosedAndReadOnly(t *testing.T) {
 		}
 	}
 	got := strings.Join(names, ",")
-	want := "bash,read_ops_session,run_script,submit_verdict"
+	want := "bash,db_query,read_ops_session,run_script,submit_verdict"
 	if got != want {
 		t.Fatalf("tools = %s, want %s", got, want)
 	}

@@ -54,6 +54,23 @@ def plan_hash(actions):
                 "path": file_spec.get("path", ""),
                 "content": file_spec.get("content", ""),
             }
+        if action.get("script") is not None:
+            script = action["script"]
+            item["script"] = {
+                "interpreter": script.get("interpreter", ""),
+                "content": script.get("content", ""),
+            }
+        if action.get("sql") is not None:
+            sql = action["sql"]
+            entry = {
+                "database": sql.get("database", ""),
+                "sql": sql.get("sql", ""),
+            }
+            if sql.get("host"):
+                entry["host"] = sql["host"]
+            if sql.get("port"):
+                entry["port"] = sql["port"]
+            item["sql"] = entry
         if action.get("reason"):
             item["reason"] = action["reason"]
         item["repeat"] = action.get("repeat", 0)
@@ -202,6 +219,10 @@ def check_journal_schema(events):
         if not isinstance(event["content"], str):
             errors.append(f"event {index} content is not string")
         if event["type"] == "command":
+            if event["actor"] not in ("ops", "verify", "system"):
+                errors.append(f"event {index} command actor {event['actor']} is not ops/verify/system")
+            if event["actor"] == "system" and not str(event.get("content", "")).startswith("backup delete "):
+                errors.append(f"event {index} system command must be backup delete")
             if not isinstance(event.get("exit_code"), int):
                 errors.append(f"event {index} command has no integer exit_code")
         else:
@@ -230,6 +251,8 @@ def mutation_kind(content):
         return None
     if text.startswith("file_write "):
         return "file_write"
+    if text.startswith("sql_exec "):
+        return "sql_exec"
     if MUTATING_SYSTEMCTL.search(text):
         return "systemctl"
     if MUTATING_FILE_COMMAND.search(text):
@@ -296,6 +319,68 @@ def check_w1_journal(events, task_id):
     return errors
 
 
+def check_data_journal(events, task_id=None):
+    errors = []
+    if task_id is not None:
+        events = task_events(events, task_id)
+    plans = [(i, json_content(e)) for i, e in enumerate(events) if e.get("type") == "plan" and e.get("actor") == "ops"]
+    approvals = [(i, json_content(e)) for i, e in enumerate(events) if e.get("type") == "approval" and e.get("actor") == "human"]
+    if not plans:
+        errors.append("no ops plan event")
+    if not approvals:
+        errors.append("no human approval event")
+    first_approval = approvals[0][0] if approvals else None
+    if plans and approvals:
+        if approvals[-1][1].get("decision") != "approve":
+            errors.append("approval decision is not approve")
+        if approvals[-1][1].get("plan_id") != plans[-1][1].get("plan_id") or approvals[-1][1].get("plan_hash") != plans[-1][1].get("plan_hash"):
+            errors.append("approval does not match plan")
+        if approvals[-1][1].get("create_backup") is False:
+            errors.append("approval must not disable the mandatory database backup")
+    sql_execs = [
+        (i, e) for i, e in enumerate(events)
+        if e.get("type") == "command" and str(e.get("content", "")).startswith("sql_exec ")
+    ]
+    if not sql_execs:
+        errors.append("no sql_exec command event")
+    if first_approval is None or any(i < first_approval for i, _ in sql_execs):
+        errors.append("sql_exec before approval")
+    backups = [
+        (i, e) for i, e in enumerate(events)
+        if e.get("type") == "command" and str(e.get("content", "")).startswith("backup ")
+        and not str(e.get("content", "")).startswith("backup verify ")
+        and not str(e.get("content", "")).startswith("backup delete ")
+        and e.get("exit_code") == 0
+        and "database=" in str(e.get("output", ""))
+        and "size=" in str(e.get("output", ""))
+        and "sha256=" in str(e.get("output", ""))
+    ]
+    if sql_execs and not backups:
+        errors.append("no successful database backup before sql_exec")
+    elif sql_execs and backups and backups[0][0] > sql_execs[0][0]:
+        errors.append("database backup recorded after sql_exec")
+    verify_ok = [
+        e for e in events
+        if e.get("type") == "command" and str(e.get("content", "")).startswith("backup verify ")
+        and str(e.get("output", "")) == "ok=true"
+    ]
+    if sql_execs and not verify_ok:
+        errors.append("no successful backup verify")
+    verify_events = [json_content(e) for e in events if e.get("type") == "verify" and e.get("actor") == "verify"]
+    if not verify_events or not any(v and v.get("ok") is True for v in verify_events):
+        errors.append("no passing verify verdict")
+    results = [json_content(e) for e in events if e.get("type") == "result" and e.get("actor") == "system"]
+    if not results or results[-1] != {"state": "done"}:
+        errors.append("no done result event")
+    for _, ev in sql_execs:
+        output = str(ev.get("output", ""))
+        if not output.startswith("rows=") or " undo=" not in output:
+            errors.append(f"sql_exec output is not rows/undo summary: {output}")
+        if "\n" in output:
+            errors.append("sql_exec output contains row data")
+    return errors
+
+
 def parse_plan_snapshots(path):
     with open(path, encoding="utf-8") as handle:
         text = handle.read()
@@ -312,9 +397,10 @@ def parse_plan_snapshots(path):
         return snapshots
 
 
-def check_plan_snapshots(snapshots):
+def check_plan_snapshots(snapshots, require_sql=False):
     errors = []
     saw_file_write = False
+    saw_sql_exec = False
     for plan_data in snapshots:
         plan = plan_data.get("plan") or {}
         actions = plan.get("actions") or []
@@ -348,10 +434,81 @@ def check_plan_snapshots(snapshots):
                         errors.append(f"plan {plan.get('id')} action {index}: file_write preview {key} missing")
                 if not any(pre.get("kind") == "content_sha256" and pre.get("ok") is True for pre in preconditions):
                     errors.append(f"plan {plan.get('id')} action {index}: file_write content_sha256 precondition missing")
+            elif action.get("kind") == "sql_exec":
+                saw_sql_exec = True
+                errors.extend(check_sql_action_preview(plan, action, preview))
             elif action.get("kind") != "command":
                 errors.append(f"plan {plan.get('id')} action {index}: unknown kind {action.get('kind')}")
-    if not saw_file_write:
+        if saw_sql_exec and plan.get("risk") != "high":
+            errors.append(f"plan {plan.get('id')}: sql_exec plan risk must be high")
+    if not saw_file_write and not require_sql:
         errors.append("no plan snapshot has a file_write action")
+    if require_sql and not saw_sql_exec:
+        errors.append("no plan snapshot has a sql_exec action")
+    return errors
+
+
+def check_sql_action_preview(plan, action, preview):
+    errors = []
+    index = action.get("index")
+    sql_action = action.get("sql")
+    if not isinstance(sql_action, dict) or not sql_action.get("database") or not sql_action.get("sql"):
+        errors.append(f"plan {plan.get('id')} action {index}: sql action parameters missing")
+    if action.get("repeat") != 1:
+        errors.append(f"plan {plan.get('id')} action {index}: sql_exec repeat must be 1")
+    if not sql_action or sql_action.get("database") and not isinstance(sql_action.get("database"), str):
+        errors.append(f"plan {plan.get('id')} action {index}: invalid sql database")
+    sql_preview = preview.get("sql")
+    if not isinstance(sql_preview, dict):
+        errors.append(f"plan {plan.get('id')} action {index}: preview.sql missing")
+        return errors
+    if sql_preview.get("database") != (sql_action or {}).get("database"):
+        errors.append(f"plan {plan.get('id')} action {index}: preview.sql database mismatch")
+    if sql_preview.get("statement") not in ("insert", "update", "delete"):
+        errors.append(f"plan {plan.get('id')} action {index}: preview.sql statement invalid")
+    if not preview.get("backup"):
+        errors.append(f"plan {plan.get('id')} action {index}: sql_exec backup path missing")
+    if not preview.get("rollback"):
+        errors.append(f"plan {plan.get('id')} action {index}: sql_exec rollback missing")
+    if "data_write" not in (preview.get("risk_tags") or []):
+        errors.append(f"plan {plan.get('id')} action {index}: data_write risk tag missing")
+    for key in ("undo_log", "undo_pending"):
+        if not sql_preview.get(key):
+            errors.append(f"plan {plan.get('id')} action {index}: preview.sql {key} missing")
+    tables = sql_preview.get("tables") or []
+    if not tables:
+        errors.append(f"plan {plan.get('id')} action {index}: preview.sql has no tables")
+        return errors
+    total = 0
+    saw_target = False
+    for table in tables:
+        name = table.get("table")
+        kind = table.get("kind")
+        rows = table.get("rows_affected")
+        if not name or kind not in ("target", "cascade"):
+            errors.append(f"plan {plan.get('id')} action {index}: invalid sql table {name}/{kind}")
+        if kind == "target":
+            saw_target = True
+        if not isinstance(rows, int) or rows < 0:
+            errors.append(f"plan {plan.get('id')} action {index}: invalid rows_affected for {name}")
+        else:
+            total += rows
+        if not isinstance(table.get("primary_key"), list) or not table.get("primary_key"):
+            errors.append(f"plan {plan.get('id')} action {index}: {name} primary_key missing")
+        if not isinstance(table.get("pks"), list):
+            errors.append(f"plan {plan.get('id')} action {index}: {name} pks missing")
+        if not isinstance(table.get("examples"), list):
+            errors.append(f"plan {plan.get('id')} action {index}: {name} examples missing")
+        if table.get("fingerprint") and not isinstance(table.get("fingerprint"), str):
+            errors.append(f"plan {plan.get('id')} action {index}: {name} fingerprint invalid")
+        if sql_preview.get("statement") != "insert" and rows and not table.get("fingerprint"):
+            errors.append(f"plan {plan.get('id')} action {index}: {name} fingerprint missing")
+        if sql_preview.get("statement") == "insert" and table.get("fingerprint"):
+            errors.append(f"plan {plan.get('id')} action {index}: insert fingerprint must be empty")
+    if not saw_target:
+        errors.append(f"plan {plan.get('id')} action {index}: preview.sql has no target table")
+    if isinstance(sql_preview.get("rows_affected"), int) and sql_preview.get("rows_affected") != total:
+        errors.append(f"plan {plan.get('id')} action {index}: preview.sql rows_affected does not match tables")
     return errors
 
 
@@ -412,15 +569,26 @@ def main(argv):
         errors = check_w1_journal(events, argv[3])
         return fail("; ".join(errors)) if errors else 0
     if command == "check-plan-snapshot":
-        if len(argv) != 3:
-            return fail("check-plan-snapshot requires <task-views.jsonl>")
+        if len(argv) not in (3, 4):
+            return fail("check-plan-snapshot requires <task-views.jsonl> [--require-sql]")
+        require_sql = len(argv) == 4 and argv[3] == "--require-sql"
         try:
             snapshots = parse_plan_snapshots(argv[2])
         except (OSError, json.JSONDecodeError) as exc:
             return fail(str(exc))
         if not snapshots:
             return fail("plan snapshot file is empty")
-        errors = check_plan_snapshots(snapshots)
+        errors = check_plan_snapshots(snapshots, require_sql=require_sql)
+        return fail("; ".join(errors)) if errors else 0
+    if command == "check-data-journal":
+        if len(argv) not in (3, 4):
+            return fail("check-data-journal requires <journal> [<task-id>]")
+        try:
+            events = parse_journal(argv[2])
+        except ValueError as exc:
+            return fail(str(exc))
+        task_id = argv[3] if len(argv) == 4 else None
+        errors = check_journal_schema(events) + check_data_journal(events, task_id)
         return fail("; ".join(errors)) if errors else 0
     if command == "check-done-task":
         if len(argv) != 3:

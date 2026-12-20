@@ -1,4 +1,4 @@
-// provider.go: ровно четыре verify-тула и провайдер по адресу сессии ядра.
+// provider.go: ровно пять verify-тулов и провайдер по адресу сессии ядра.
 package verify
 
 import (
@@ -32,6 +32,12 @@ func (t *Toolbox) Register(r *tools.Registry) error {
 	if err := tools.Register(r, tools.Typed[SubmitVerdictInput, SubmitVerdictOutput]{
 		Name: "submit_verdict", Description: prompts.SubmitVerdictDescription(),
 		TimeoutMillis: ProviderToolTimeoutMillis, Handler: t.submitVerdict,
+	}); err != nil {
+		return err
+	}
+	if err := tools.Register(r, tools.Typed[DBQueryInput, DBQueryOutput]{
+		Name: "db_query", Description: prompts.DBQueryDescription(),
+		TimeoutMillis: ProviderToolTimeoutMillis, Handler: t.dbQuery,
 	}); err != nil {
 		return err
 	}

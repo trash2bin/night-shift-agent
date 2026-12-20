@@ -8,9 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
+	"github.com/trash2bin/night-shift-agent/internal/db"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/gate"
 	"github.com/trash2bin/night-shift-agent/internal/journal"
@@ -34,6 +34,7 @@ type Options struct {
 	Outputs        *journal.Outputs
 	Lock           *ChangeLock
 	CommandTimeout time.Duration
+	DBWriter       db.Writer
 	Logger         *slog.Logger
 }
 
@@ -47,6 +48,7 @@ type Executor struct {
 	outputs        *journal.Outputs
 	lock           *ChangeLock
 	commandTimeout time.Duration
+	dbWriter       db.Writer
 	log            *slog.Logger
 }
 
@@ -84,6 +86,7 @@ func New(opts Options) (*Executor, error) {
 		outputs:        opts.Outputs,
 		lock:           opts.Lock,
 		commandTimeout: opts.CommandTimeout,
+		dbWriter:       opts.DBWriter,
 		log:            logger,
 	}, nil
 }
@@ -107,25 +110,28 @@ type ActionEcho struct {
 	Command *domain.CommandAction `json:"command,omitempty"`
 	File    *FileEcho             `json:"file,omitempty"`
 	Script  *ScriptEcho           `json:"script,omitempty"`
+	SQL     *domain.SQLAction     `json:"sql,omitempty"`
 	Reason  string                `json:"reason,omitempty"`
 	Repeat  int                   `json:"repeat"`
 }
 
 // Результат execute_plan_action по контракту.
 type ExecutionResult struct {
-	PlanID          string     `json:"plan_id"`
-	Index           int        `json:"index"`
-	Kind            string     `json:"kind"`
-	Action          ActionEcho `json:"action"`
-	ExitCode        int        `json:"exit_code"`
-	Stdout          string     `json:"stdout"`
-	Stderr          string     `json:"stderr"`
-	Truncated       bool       `json:"truncated"`
-	TimedOut        bool       `json:"timed_out"`
-	DurationMS      int        `json:"duration_ms"`
-	ExecutionsUsed  int        `json:"executions_used"`
-	ExecutionsLimit int        `json:"executions_limit"`
-	WrittenPaths    []string   `json:"-"`
+	PlanID          string                   `json:"plan_id"`
+	Index           int                      `json:"index"`
+	Kind            string                   `json:"kind"`
+	Action          ActionEcho               `json:"action"`
+	ExitCode        int                      `json:"exit_code"`
+	RowsAffected    int64                    `json:"rows_affected,omitempty"`
+	SQL             *domain.ExecutionSQLFact `json:"sql,omitempty"`
+	Stdout          string                   `json:"stdout"`
+	Stderr          string                   `json:"stderr"`
+	Truncated       bool                     `json:"truncated"`
+	TimedOut        bool                     `json:"timed_out"`
+	DurationMS      int                      `json:"duration_ms"`
+	ExecutionsUsed  int                      `json:"executions_used"`
+	ExecutionsLimit int                      `json:"executions_limit"`
+	WrittenPaths    []string                 `json:"-"`
 }
 
 func locateAction(task *domain.Task, planID string, index int) (*domain.ApprovedAction, error) {
@@ -195,7 +201,7 @@ func (e *Executor) ExecuteAction(ctx context.Context, task *domain.Task, planID 
 
 	action := entry.Action
 	start := time.Now()
-	res, exitCode, writtenPaths, execErr := e.execute(ctx, task.ID, entry)
+	outcome, execErr := e.execute(ctx, task, entry)
 	duration := time.Since(start)
 	if execErr != nil {
 		return ExecutionResult{}, execErr
@@ -211,15 +217,17 @@ func (e *Executor) ExecuteAction(ctx context.Context, task *domain.Task, planID 
 		Index:           index,
 		Kind:            action.Kind,
 		Action:          echo,
-		ExitCode:        exitCode,
-		Stdout:          string(res.Stdout),
-		Stderr:          string(res.Stderr),
-		Truncated:       res.Truncated,
-		TimedOut:        res.TimedOut,
+		ExitCode:        outcome.exitCode,
+		RowsAffected:    outcome.rowsAffected,
+		SQL:             outcome.sqlFact,
+		Stdout:          string(outcome.result.Stdout),
+		Stderr:          string(outcome.result.Stderr),
+		Truncated:       outcome.result.Truncated,
+		TimedOut:        outcome.result.TimedOut,
 		DurationMS:      int(duration.Milliseconds()),
 		ExecutionsUsed:  entry.ExecutionsUsed,
 		ExecutionsLimit: entry.Repeat,
-		WrittenPaths:    writtenPaths,
+		WrittenPaths:    outcome.writtenPaths,
 	}, nil
 }
 
@@ -239,21 +247,33 @@ func (e *Executor) LockHolder() (domain.TaskID, bool) {
 	return e.lock.Holder(e.host)
 }
 
+type execOutcome struct {
+	result       target.Result
+	exitCode     int
+	writtenPaths []string
+	rowsAffected int64
+	sqlFact      *domain.ExecutionSQLFact
+}
+
 func (e *Executor) execute(
 	ctx context.Context,
-	taskID domain.TaskID,
+	task *domain.Task,
 	entry *domain.ApprovedAction,
-) (target.Result, int, []string, error) {
+) (execOutcome, error) {
 	action := entry.Action
 	switch action.Kind {
 	case domain.ActionKindCommand:
-		return e.executeCommand(ctx, taskID, entry)
+		res, code, paths, err := e.executeCommand(ctx, task.ID, entry)
+		return execOutcome{result: res, exitCode: code, writtenPaths: paths}, err
 	case domain.ActionKindFileWrite:
-		return e.executeFileWrite(ctx, taskID, action)
+		res, code, paths, err := e.executeFileWrite(ctx, task.ID, action)
+		return execOutcome{result: res, exitCode: code, writtenPaths: paths}, err
 	case domain.ActionKindScript:
-		return e.executeScript(ctx, taskID, action)
+		return execOutcome{}, errors.New("script_disabled: use command, file_write or sql_exec")
+	case domain.ActionKindSQLExec:
+		return e.executeSQL(ctx, task, entry)
 	default:
-		return target.Result{}, 0, nil, fmt.Errorf("executor: unknown action kind %q", action.Kind)
+		return execOutcome{}, fmt.Errorf("executor: unknown action kind %q", action.Kind)
 	}
 }
 
@@ -281,37 +301,6 @@ func (e *Executor) executeCommand(
 	}
 	paths := append([]string(nil), entry.Preview.WritePaths...)
 	return res, res.ExitCode, paths, nil
-}
-
-func (e *Executor) executeScript(
-	ctx context.Context,
-	taskID domain.TaskID,
-	action domain.Action,
-) (target.Result, int, []string, error) {
-	if action.Script == nil {
-		return target.Result{}, 0, nil, errors.New("executor: script action is missing script")
-	}
-	interpreter := action.Script.Interpreter
-	var argv []string
-	switch interpreter {
-	case "bash":
-		argv = []string{interpreter, "-s"}
-	case "python3":
-		argv = []string{interpreter, "-"}
-	default:
-		return target.Result{}, 0, nil, fmt.Errorf("executor: unsupported script interpreter %q", interpreter)
-	}
-	if strings.TrimSpace(action.Script.Content) == "" {
-		return target.Result{}, 0, nil, errors.New("executor: script content is empty")
-	}
-	execCtx, cancel := context.WithTimeout(ctx, e.commandTimeout)
-	defer cancel()
-	sum := sha256.Sum256([]byte(action.Script.Content))
-	label := fmt.Sprintf("script %s sha256=%s", interpreter, hex.EncodeToString(sum[:]))
-	journaled := &JournaledExecutor{Executor: e.executor, Recorder: e.recorder, Task: taskID, Actor: journal.ActorOps}
-	res, err := journaled.ExecLabeled(execCtx, target.Command{Argv: argv, Stdin: []byte(action.Script.Content)}, label)
-	res = mapExecutionResult(res, err)
-	return res, res.ExitCode, nil, nil
 }
 
 func mapExecutionResult(res target.Result, err error) target.Result {
@@ -451,6 +440,12 @@ func actionEcho(action domain.Action) (ActionEcho, error) {
 			Size:        len(action.Script.Content),
 			SHA256:      hex.EncodeToString(sum[:]),
 		}
+	case domain.ActionKindSQLExec:
+		if action.SQL == nil {
+			return ActionEcho{}, errors.New("executor: sql_exec action is missing sql")
+		}
+		copySQL := *action.SQL
+		echo.SQL = &copySQL
 	default:
 		return ActionEcho{}, fmt.Errorf("executor: unknown action kind %q", action.Kind)
 	}

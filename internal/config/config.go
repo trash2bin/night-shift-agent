@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -97,40 +98,70 @@ type Config struct {
 	ToolRatePerSecond      int           `json:"tool_rate_per_second"`
 	ToolRateBurst          int           `json:"tool_rate_burst"`
 	ExtraTurns             int           `json:"extra_turns"`
+	DBDefaultHost          string        `json:"db_default_host"`
+	DBDefaultPort          int           `json:"db_default_port"`
+	DBDefaultDatabase      string        `json:"db_default_database"`
+	DBSuperuser            string        `json:"db_superuser"`
+	DBAllowedHosts         []string      `json:"db_allowed_hosts"`
+	DBQueryMaxRows         int           `json:"db_query_max_rows"`
+	DBPreviewExamplesMax   int           `json:"db_preview_examples_max"`
+	DBMaxRowsPerAction     int           `json:"db_max_rows_per_action"`
+	DBStatementTimeout     Duration      `json:"db_statement_timeout"`
+	DBLockTimeout          Duration      `json:"db_lock_timeout"`
+	DBIdleInTxTimeout      Duration      `json:"db_idle_in_transaction_timeout"`
+	DBQueryTimeout         Duration      `json:"db_query_timeout"`
+	DBExecTimeout          Duration      `json:"db_exec_timeout"`
+	DBDumpTimeout          Duration      `json:"db_dump_timeout"`
+	DBRestoreTimeout       Duration      `json:"db_restore_timeout"`
+	DBDumpLockTimeout      Duration      `json:"db_dump_lock_timeout"`
 	Sandbox                SandboxConfig `json:"sandbox"`
 }
 
 func DefaultConfig() Config {
 	return Config{
-		Language:            "ru",
-		ModelRegistry:       "/etc/agent/models.json",
-		StateDir:            "/var/lib/agent",
-		JournalPath:         "/var/log/agent/journal.jsonl",
-		ControlSocket:       "/var/lib/agent/control.sock",
-		PlansPerTask:        10,
-		VerifyRounds:        3,
-		PlanMaxActions:      20,
-		PlanAddBatchMax:     20,
-		PlanAddCallsMax:     10,
-		PlanActionRepeatMax: 5,
-		ScriptMaxLines:      120,
-		Replies:             20,
-		TaskTimeout:         Duration(30 * time.Minute),
-		ScriptOutputCap:     262144,
-		ReadOutputCap:       262144,
-		CommandTimeout:      Duration(30 * time.Second),
-		CommandTimeoutMax:   Duration(300 * time.Second),
-		MemoryNotes:         40,
-		MemoryNoteMaxBytes:  4096,
-		SessionMaxTurns:     60,
-		SessionMaxToolCalls: 300,
-		SessionMaxDuration:  Duration(30 * time.Minute),
-		SessionMaxCostUSD:   -1,
-		ParkingTTL:          Duration(876000 * time.Hour),
-		ToolParallelism:     6,
-		ToolRatePerSecond:   50,
-		ToolRateBurst:       10,
-		ExtraTurns:          2,
+		Language:             "ru",
+		ModelRegistry:        "/etc/agent/models.json",
+		StateDir:             "/var/lib/agent",
+		JournalPath:          "/var/log/agent/journal.jsonl",
+		ControlSocket:        "/var/lib/agent/control.sock",
+		PlansPerTask:         10,
+		VerifyRounds:         3,
+		PlanMaxActions:       20,
+		PlanAddBatchMax:      20,
+		PlanAddCallsMax:      10,
+		PlanActionRepeatMax:  5,
+		ScriptMaxLines:       120,
+		Replies:              20,
+		TaskTimeout:          Duration(30 * time.Minute),
+		ScriptOutputCap:      262144,
+		ReadOutputCap:        262144,
+		CommandTimeout:       Duration(30 * time.Second),
+		CommandTimeoutMax:    Duration(300 * time.Second),
+		MemoryNotes:          40,
+		MemoryNoteMaxBytes:   4096,
+		SessionMaxTurns:      60,
+		SessionMaxToolCalls:  300,
+		SessionMaxDuration:   Duration(30 * time.Minute),
+		SessionMaxCostUSD:    -1,
+		ParkingTTL:           Duration(876000 * time.Hour),
+		ToolParallelism:      6,
+		ToolRatePerSecond:    50,
+		ToolRateBurst:        10,
+		ExtraTurns:           2,
+		DBDefaultDatabase:    "postgres",
+		DBSuperuser:          "postgres",
+		DBAllowedHosts:       []string{"localhost", "127.0.0.1", "::1"},
+		DBQueryMaxRows:       500,
+		DBPreviewExamplesMax: 5,
+		DBMaxRowsPerAction:   1000,
+		DBStatementTimeout:   Duration(10 * time.Second),
+		DBLockTimeout:        Duration(2 * time.Second),
+		DBIdleInTxTimeout:    Duration(15 * time.Second),
+		DBQueryTimeout:       Duration(15 * time.Second),
+		DBExecTimeout:        Duration(60 * time.Second),
+		DBDumpTimeout:        Duration(600 * time.Second),
+		DBRestoreTimeout:     Duration(600 * time.Second),
+		DBDumpLockTimeout:    Duration(30 * time.Second),
 		Sandbox: SandboxConfig{
 			Python:         "python3",
 			ReadDirs:       []string{"/usr/lib", "/usr/local/lib", "/lib", "/lib64", "/usr/lib64"},
@@ -256,6 +287,9 @@ func (c *Config) Validate() error {
 	if c.ExtraTurns < 0 {
 		return errors.New(`field "extra_turns": must not be negative`)
 	}
+	if err := c.validateDB(); err != nil {
+		return err
+	}
 	if err := c.Sandbox.Validate(); err != nil {
 		return err
 	}
@@ -275,6 +309,85 @@ func (c *Config) Validate() error {
 		}
 	}
 	return nil
+}
+
+var (
+	dbNameRE      = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$`)
+	dbSuperuserRE = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,62}$`)
+	dbHostRE      = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
+)
+
+func (c *Config) validateDB() error {
+	if !validDBName(c.DBDefaultDatabase) {
+		return fmt.Errorf(`field "db_default_database": must be a simple database name`)
+	}
+	if !dbSuperuserRE.MatchString(c.DBSuperuser) {
+		return fmt.Errorf(`field "db_superuser": must be a simple PostgreSQL role name`)
+	}
+	if c.DBDefaultPort < 0 || c.DBDefaultPort > 65535 {
+		return fmt.Errorf(`field "db_default_port": must be between 0 and 65535`)
+	}
+	if strings.ContainsAny(c.DBDefaultHost, " \t\r\n\x00") || (c.DBDefaultHost != "" && !dbHostRE.MatchString(c.DBDefaultHost)) {
+		return fmt.Errorf(`field "db_default_host": invalid host`)
+	}
+	if len(c.DBAllowedHosts) == 0 {
+		return fmt.Errorf(`field "db_allowed_hosts": must not be empty`)
+	}
+	seen := map[string]bool{}
+	allowed := false
+	for _, host := range c.DBAllowedHosts {
+		if strings.TrimSpace(host) == "" || host != strings.TrimSpace(host) ||
+			strings.ContainsAny(host, " \t\r\n\x00") || !dbHostRE.MatchString(host) {
+			return fmt.Errorf(`field "db_allowed_hosts": invalid host %q`, host)
+		}
+		if seen[host] {
+			return fmt.Errorf(`field "db_allowed_hosts": duplicate host %q`, host)
+		}
+		seen[host] = true
+		if host == c.DBDefaultHost {
+			allowed = true
+		}
+	}
+	if c.DBDefaultHost != "" && !allowed {
+		return fmt.Errorf(`field "db_default_host": must be listed in "db_allowed_hosts"`)
+	}
+	for _, f := range []struct {
+		name  string
+		value int
+	}{
+		{"db_query_max_rows", c.DBQueryMaxRows},
+		{"db_preview_examples_max", c.DBPreviewExamplesMax},
+		{"db_max_rows_per_action", c.DBMaxRowsPerAction},
+	} {
+		if f.value <= 0 {
+			return fmt.Errorf(`field %q: must be positive`, f.name)
+		}
+	}
+	for _, f := range []struct {
+		name  string
+		value Duration
+	}{
+		{"db_statement_timeout", c.DBStatementTimeout},
+		{"db_lock_timeout", c.DBLockTimeout},
+		{"db_idle_in_transaction_timeout", c.DBIdleInTxTimeout},
+		{"db_query_timeout", c.DBQueryTimeout},
+		{"db_exec_timeout", c.DBExecTimeout},
+		{"db_dump_timeout", c.DBDumpTimeout},
+		{"db_restore_timeout", c.DBRestoreTimeout},
+		{"db_dump_lock_timeout", c.DBDumpLockTimeout},
+	} {
+		if f.value.Duration() <= 0 {
+			return fmt.Errorf(`field %q: must be a positive Go duration`, f.name)
+		}
+	}
+	return nil
+}
+
+func validDBName(name string) bool {
+	if !dbNameRE.MatchString(name) {
+		return false
+	}
+	return !strings.Contains(name, "..")
 }
 
 func (s SandboxConfig) Validate() error {

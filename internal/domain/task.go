@@ -58,8 +58,9 @@ type Draft struct {
 
 // Записанное решение человека по плану. Actor и время живут в журнале, не здесь.
 type Decision struct {
-	PlanID   string `json:"plan_id"`
-	PlanHash string `json:"plan_hash"`
-	Decision string `json:"decision"` // approve | reject
-	Note     string `json:"note"`     // заметка при одобрении или причина отказа
+	PlanID                  string `json:"plan_id"`
+	PlanHash                string `json:"plan_hash"`
+	Decision                string `json:"decision"` // approve | reject
+	Note                    string `json:"note"`     // заметка при одобрении или причина отказа
+	DeleteBackupAfterVerify bool   `json:"delete_backup_after_verify,omitempty"`
 }

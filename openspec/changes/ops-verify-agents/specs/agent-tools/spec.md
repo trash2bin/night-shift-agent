@@ -7,7 +7,7 @@
 ## ADDED Requirements
 
 ### Requirement: Набор тулов ops-агента закрыт
-SHALL В первой поставке модель в ops-сессии видит ровно восемь тулов: `bash`, `start_plan`, `add_actions`, `finish_plan`, `ask_user`, `execute_plan_action`, `run_script`, `remember`; при `disable_ask_user: true` — семь, без встроенного `ask_user` (`Options.DisableAskUser: true`). Других тулов в наборе нет, и приложение не добавляет их по ходу задачи. Тул `db_query` из фазы 2 добавляется новым change'ем вместе с адаптером БД. Набор описывается провайдером тулов по адресу сессии.
+SHALL В первой поставке модель в ops-сессии видит ровно восемь тулов: `bash`, `start_plan`, `add_actions`, `finish_plan`, `ask_user`, `execute_plan_action`, `run_script`, `remember`; при `disable_ask_user: true` — семь, без встроенного `ask_user` (`Options.DisableAskUser: true`). Других тулов в наборе нет, и приложение не добавляет их по ходу задачи. Набор описывается провайдером тулов по адресу сессии.
 
 #### Scenario: Старт ops-сессии
 - **WHEN** сессия ops стартовала
@@ -17,8 +17,13 @@ SHALL В первой поставке модель в ops-сессии види
 - **WHEN** модель сформировала вызов тула вне набора
 - **THEN** вызов отклоняется как неизвестный, сессия продолжает работу
 
+#### Scenario: Расширение тулов change database-access-boundary
+
+- **WHEN** подключён change `database-access-boundary`
+- **THEN** ops видит десять тулов (девять без `ask_user`) с `db_connect` (только ops) и `db_query` (только чтение, ops и verify), verify — пять тулов с read-only `db_query`, а `add_actions`/`execute_plan_action` поддерживают действие `sql_exec`
+
 ### Requirement: Набор тулов verify-агента закрыт
-SHALL В verify-сессии модель видит ровно четыре тула: `bash` (только чтение), `read_ops_session`, `run_script`, `submit_verdict`. Мутирующих тулов, паркующих тулов и встроенного `ask_user` в этом наборе нет по построению, а не по договорённости в тексте промпта; `run_script` читающий по построению.
+SHALL В verify-сессии модель видит ровно четыре тула: `bash` (только чтение), `read_ops_session`, `run_script`, `submit_verdict`; change `database-access-boundary` добавляет пятым read-only `db_query` и SQL-факты входа проверки. Мутирующих тулов, паркующих тулов и встроенного `ask_user` в этом наборе нет по построению, а не по договорённости в тексте промпта; `run_script` и `db_query` читающие по построению.
 
 #### Scenario: Старт verify-сессии
 - **WHEN** сессия verify стартовала

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -255,8 +256,8 @@ func resolvedStateDirPath(path string) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			for i := len(suffix) - 1; i >= 0; i-- {
-				resolved = filepath.Join(resolved, suffix[i])
+			for _, part := range slices.Backward(suffix) {
+				resolved = filepath.Join(resolved, part)
 			}
 			return resolved, nil
 		} else if !errors.Is(err, os.ErrNotExist) {

@@ -33,10 +33,10 @@ type AddActionsInput struct {
 
 // одно действие в пачке add_actions.
 type ActionRequest struct {
-	Kind    string          `json:"kind" jsonschema:"enum=command,enum=file_write,enum=script"`
+	Kind    string          `json:"kind" jsonschema:"enum=command,enum=file_write,enum=sql_exec"`
 	Command *CommandRequest `json:"command,omitempty"`
 	File    *FileRequest    `json:"file,omitempty"`
-	Script  *ScriptRequest  `json:"script,omitempty"`
+	SQL     *SQLRequest     `json:"sql,omitempty"`
 	Reason  string          `json:"reason,omitempty"`
 	Repeat  *int            `json:"repeat,omitempty"`
 }
@@ -53,10 +53,12 @@ type FileRequest struct {
 	Content string `json:"content"`
 }
 
-// явный скрипт на target: интерпретатор и полное содержимое.
-type ScriptRequest struct {
-	Interpreter string `json:"interpreter" jsonschema:"enum=bash,enum=python3"`
-	Content     string `json:"content" jsonschema:"minLength=1"`
+// параметры SQL-действия sql_exec.
+type SQLRequest struct {
+	Database string `json:"database" jsonschema:"minLength=1"`
+	SQL      string `json:"sql" jsonschema:"minLength=1"`
+	Host     string `json:"host,omitempty"`
+	Port     int    `json:"port,omitempty" jsonschema:"minimum=0"`
 }
 
 // аргументы finish_plan.
@@ -66,10 +68,11 @@ type FinishPlanInput struct {
 
 // полезная нагрузка ответа человека на одобрение плана.
 type DecisionPayload struct {
-	Decision string `json:"decision"`
-	Note     string `json:"note"`
-	PlanID   string `json:"plan_id"`
-	PlanHash string `json:"plan_hash"`
+	Decision                string `json:"decision"`
+	Note                    string `json:"note"`
+	PlanID                  string `json:"plan_id"`
+	PlanHash                string `json:"plan_hash"`
+	DeleteBackupAfterVerify bool   `json:"delete_backup_after_verify,omitempty"`
 }
 
 func (t *Toolbox) startPlan(ctx context.Context, _ string, in StartPlanInput) (out StartPlanOutput, err error) {

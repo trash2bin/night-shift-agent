@@ -4,6 +4,7 @@ package web
 import (
 	"context"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -67,6 +68,7 @@ type cardPage struct {
 	NextTone     string
 	NextKind     string
 	Error        string
+	HasSQLPlan   bool
 }
 
 // NewHandler собирает веб-маршруты и монтирует переданный HTTP/JSON API под /tasks.
@@ -83,6 +85,13 @@ func NewHandler(service Service, api http.Handler) http.Handler {
 				return value[:12] + "…"
 			}
 			return value
+		},
+		"toJSON": func(value any) string {
+			data, err := json.Marshal(value)
+			if err != nil {
+				return ""
+			}
+			return string(data)
 		},
 	}
 	listTmpl := template.Must(template.New("layout").Funcs(funcs).ParseFS(
@@ -192,7 +201,7 @@ func (h *handler) card(w http.ResponseWriter, r *http.Request) {
 func buildCardPage(view domain.TaskView, cause string) cardPage {
 	next, tone, kind := nextStepFor(view)
 	stages := stagesFor(view)
-	return cardPage{
+	page := cardPage{
 		Title:        "Task " + view.ID,
 		View:         view,
 		Rounds:       verdictRounds(view),
@@ -202,7 +211,21 @@ func buildCardPage(view domain.TaskView, cause string) cardPage {
 		NextTone:     tone,
 		NextKind:     kind,
 		Error:        cause,
+		HasSQLPlan:   planHasSQL(view.Plan),
 	}
+	return page
+}
+
+func planHasSQL(plan *domain.Plan) bool {
+	if plan == nil {
+		return false
+	}
+	for _, action := range plan.Actions {
+		if action.Kind == domain.ActionKindSQLExec {
+			return true
+		}
+	}
+	return false
 }
 
 func activeStage(stages []stageView) stageView {
@@ -357,10 +380,51 @@ func (h *handler) renderCard(w http.ResponseWriter, status int, page cardPage) {
 	}
 }
 
+type approveOptionsService interface {
+	ApproveWithOptions(ctx context.Context, id domain.TaskID, note string, opts orchestrator.ApproveOptions) error
+}
+
 func (h *handler) approve(w http.ResponseWriter, r *http.Request) {
-	h.decide(w, r, func(id domain.TaskID) error {
-		return h.service.Approve(r.Context(), id, r.FormValue("note"))
-	})
+	id := domain.TaskID(r.PathValue("id"))
+	if err := limitForm(w, r); err != nil {
+		h.writeCardError(w, r, id, http.StatusBadRequest, err)
+		return
+	}
+	opts := orchestrator.ApproveOptions{}
+	if h.serviceHasSQL(r.Context(), id) {
+		if value, _ := formBoolAny(r, "delete_backup_after_verify"); value {
+			opts.DeleteBackupAfterVerify = true
+		}
+	}
+	var err error
+	if service, ok := h.service.(approveOptionsService); ok {
+		err = service.ApproveWithOptions(r.Context(), id, r.FormValue("note"), opts)
+	} else {
+		err = h.service.Approve(r.Context(), id, r.FormValue("note"))
+	}
+	if err != nil {
+		h.writeCardError(w, r, id, statusForError(err, http.StatusConflict), err)
+		return
+	}
+	http.Redirect(w, r, taskPath(id), http.StatusSeeOther)
+}
+
+func (h *handler) serviceHasSQL(ctx context.Context, id domain.TaskID) bool {
+	view, err := h.service.Get(ctx, id)
+	return err == nil && planHasSQL(view.Plan)
+}
+
+func formBoolAny(r *http.Request, name string) (bool, bool) {
+	values := r.Form[name]
+	if len(values) == 0 {
+		return false, false
+	}
+	for _, value := range values {
+		if value == "true" || value == "on" || value == "1" {
+			return true, true
+		}
+	}
+	return false, true
 }
 
 func (h *handler) reject(w http.ResponseWriter, r *http.Request) {

@@ -24,14 +24,14 @@ func TestToolDefinitionsMatchContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(defs) != 7 {
-		t.Fatalf("provider defs = %d, want 7 (ask_user is built into the kernel)", len(defs))
+	if len(defs) != 9 {
+		t.Fatalf("provider defs = %d, want 9 (ask_user is built into the kernel)", len(defs))
 	}
 	byName := map[string]core.ToolDef{}
 	for _, def := range defs {
 		byName[def.Name] = def
 	}
-	for _, name := range []string{"bash", "start_plan", "add_actions", "finish_plan", "execute_plan_action", "run_script", "remember"} {
+	for _, name := range []string{"bash", "start_plan", "add_actions", "finish_plan", "execute_plan_action", "run_script", "remember", "db_connect", "db_query"} {
 		if _, ok := byName[name]; !ok {
 			t.Errorf("missing tool %q", name)
 		}
@@ -44,7 +44,7 @@ func TestToolDefinitionsMatchContract(t *testing.T) {
 			t.Errorf("control tool %q declares timeout %d", name, byName[name].TimeoutMillis)
 		}
 	}
-	for _, name := range []string{"bash", "run_script", "remember"} {
+	for _, name := range []string{"bash", "run_script", "remember", "db_connect", "db_query"} {
 		if byName[name].Control {
 			t.Errorf("provider tool %q is control", name)
 		}

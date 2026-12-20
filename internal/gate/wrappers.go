@@ -95,6 +95,9 @@ func (e *Engine) classifyArgs(args []arg, ctx callContext) (res Result) {
 	base := path.Base(first)
 	next := ctx
 	next.depth = ctx.depth + 1
+	if res, ok := e.checkPSQL(base); ok {
+		return res
+	}
 
 	if res, ok := e.matchForbidden(args); ok {
 		return res

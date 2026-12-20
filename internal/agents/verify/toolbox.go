@@ -11,6 +11,7 @@ import (
 	agentstore "github.com/trash2bin/agentygo/store"
 
 	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
+	"github.com/trash2bin/night-shift-agent/internal/db"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/gate"
 	"github.com/trash2bin/night-shift-agent/internal/journal"
@@ -39,6 +40,7 @@ type Limits struct {
 	ScriptOutputCap   int
 	CommandTimeout    time.Duration
 	CommandTimeoutMax time.Duration
+	DBQueryMaxRows    int
 }
 
 // зависимости набора verify-тулов одной задачи.
@@ -54,6 +56,8 @@ type Options struct {
 	SessionStore      agentstore.SessionStore
 	Sandbox           sandbox.Runner
 	Memory            memory.Memory
+	DBReader          db.Reader
+	DBConfig          db.Config
 	Limits            Limits
 	Logger            *slog.Logger
 }
@@ -70,6 +74,10 @@ type Toolbox struct {
 	sessionStore agentstore.SessionStore
 	sandbox      sandbox.Runner
 	memory       memory.Memory
+	dbReader     db.Reader
+	dbConfig     db.Config
+	outputs      *journal.Outputs
+	journal      *journal.Writer
 	limits       Limits
 	logger       *slog.Logger
 
@@ -116,7 +124,8 @@ func NewToolbox(opts Options) (*Toolbox, error) {
 		taskID: opts.TaskID, host: opts.Host, coordinator: opts.Coordinator,
 		opsConvID: opts.OpsConversationID, classifier: opts.Classifier, reader: opts.Reader,
 		recorder: recorder, sessionStore: opts.SessionStore, sandbox: opts.Sandbox,
-		memory: opts.Memory, limits: opts.Limits, logger: logger,
+		memory: opts.Memory, dbReader: opts.DBReader, dbConfig: opts.DBConfig,
+		outputs: opts.Outputs, journal: opts.Journal, limits: opts.Limits, logger: logger,
 	}, nil
 }
 

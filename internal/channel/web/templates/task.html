@@ -138,10 +138,43 @@
           </div>
           {{end}}
 
+          {{if .SQL}}
+          <div class="command-block sql-block" data-sql-database="{{.SQL.Database}}">
+            <p class="field-label" data-i18n="action.sql">sql</p>
+            <p class="sql-meta"><span class="field-label" data-i18n="action.database">database</span> <code>{{.SQL.Database}}</code>{{if .Preview.SQL}} <span class="tag" data-sql-statement="{{.Preview.SQL.Statement}}">{{.Preview.SQL.Statement}}</span>{{end}}</p>
+            <pre class="script-code sql-code">{{.SQL.SQL}}</pre>
+            {{if .Preview.SQL}}
+            <div class="meta-line"><span class="field-label" data-i18n="action.affectedRows">rows_affected</span> <span class="num" data-rows-affected="{{.Preview.SQL.RowsAffected}}">{{.Preview.SQL.RowsAffected}}</span></div>
+            <details class="action-details sql-details">
+              <summary data-i18n="action.sqlDetails">SQL preview details</summary>
+              <dl class="detail-grid">
+                <div class="detail-card"><dt class="field-label" data-i18n="action.undoLog">undo_log</dt><dd>{{if .Preview.SQL.UndoLog}}<code>{{.Preview.SQL.UndoLog}}</code>{{else}}<span class="muted">&mdash;</span>{{end}}</dd></div>
+                <div class="detail-card"><dt class="field-label" data-i18n="action.undoPending">undo_pending</dt><dd>{{if .Preview.SQL.UndoPending}}<code>{{.Preview.SQL.UndoPending}}</code>{{else}}<span class="muted">&mdash;</span>{{end}}</dd></div>
+              </dl>
+              <ul class="sql-table-list">
+                {{range .Preview.SQL.Tables}}
+                <li class="sql-table-preview" data-table="{{.Table}}" data-kind="{{.Kind}}" data-rows="{{.RowsAffected}}" data-fingerprint="{{.Fingerprint}}">
+                  <div class="sql-table-head"><code>{{.Table}}</code> <span class="tag">{{.Kind}}</span> <span class="num" data-i18n-count="{{.RowsAffected}}">{{.RowsAffected}}</span> <span data-i18n="action.rows">rows</span></div>
+                  <div class="sql-table-pk"><span class="field-label" data-i18n="action.primaryKey">primary_key</span> <code>{{join .PrimaryKey ", "}}</code></div>
+                  <div class="sql-table-fp"><span class="field-label" data-i18n="action.fingerprint">fingerprint</span> <code>{{shortHash .Fingerprint}}</code></div>
+                  {{if .Examples}}
+                  <details class="sql-examples"><summary data-i18n="action.examples">examples</summary><pre class="script-code">{{toJSON .Examples}}</pre></details>
+                  {{end}}
+                  {{if .PKs}}
+                  <details class="sql-pks"><summary data-i18n="action.pks">pks</summary><pre class="script-code">{{toJSON .PKs}}</pre></details>
+                  {{end}}
+                </li>
+                {{end}}
+              </ul>
+            </details>
+            {{end}}
+          </div>
+          {{end}}
+
           {{if .Preview.RiskTags}}
           <div class="meta-line">
             <span class="field-label" data-i18n="action.riskTags">risk_tags</span>
-            <ul class="risk-tags">{{range .Preview.RiskTags}}<li class="tag"{{if eq . "target_script"}} data-i18n="risk.target_script"{{else if eq . "executable_write"}} data-i18n="risk.executable_write" data-i18n-title="risk.executable_write"{{else if eq . "secret_read"}} data-i18n="risk.secret_read" data-i18n-title="risk.secret_read"{{end}}>{{.}}</li>{{end}}</ul>
+            <ul class="risk-tags">{{range .Preview.RiskTags}}<li class="tag"{{if eq . "target_script"}} data-i18n="risk.target_script"{{else if eq . "executable_write"}} data-i18n="risk.executable_write" data-i18n-title="risk.executable_write"{{else if eq . "secret_read"}} data-i18n="risk.secret_read" data-i18n-title="risk.secret_read"{{else if eq . "data_write"}} data-i18n="risk.data_write" data-i18n-title="risk.data_write"{{end}}>{{.}}</li>{{end}}</ul>
           </div>
           {{end}}
 
@@ -225,6 +258,13 @@
       </div>
       <div class="decision-forms">
         <form method="post" action="/ui/tasks/{{.View.ID}}/approve" class="decision-form approve">
+          {{if .HasSQLPlan}}
+          <div class="backup-options" data-sql-plan="true">
+            <p class="muted" data-i18n="action.backupRequired">A full database backup is created automatically before the first data change.</p>
+            <input type="hidden" name="delete_backup_after_verify" value="false">
+            <label class="checkbox-label"><input type="checkbox" name="delete_backup_after_verify" value="true" data-backup-delete> <span data-i18n="action.backupDeleteAfterVerify">Delete database backup after successful verification</span></label>
+          </div>
+          {{end}}
           <label class="field-label" for="note" data-i18n="decision.approvalNote">Approval note (optional)</label>
           <textarea id="note" name="note" rows="3" placeholder="Optional" data-i18n-placeholder="decision.approvalPlaceholder"></textarea>
           <button type="submit" class="btn btn-primary" data-i18n="decision.approve">Approve</button>

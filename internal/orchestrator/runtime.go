@@ -17,6 +17,7 @@ import (
 	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
 	"github.com/trash2bin/night-shift-agent/internal/agents/verify"
 	"github.com/trash2bin/night-shift-agent/internal/config"
+	"github.com/trash2bin/night-shift-agent/internal/db"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/executor"
 	"github.com/trash2bin/night-shift-agent/internal/journal"
@@ -37,6 +38,8 @@ type RuntimeOptions struct {
 	Reader       target.Reader
 	Planner      *planner.Planner
 	Executor     *executor.Executor
+	DBReader     db.Reader
+	DBConfig     db.Config
 	Journal      *journal.Writer
 	Outputs      *journal.Outputs
 	Memory       memory.Memory
@@ -71,6 +74,8 @@ type Runtime struct {
 	reader       target.Reader
 	planner      *planner.Planner
 	executor     *executor.Executor
+	dbReader     db.Reader
+	dbConfig     db.Config
 	journal      *journal.Writer
 	outputs      *journal.Outputs
 	memory       memory.Memory
@@ -132,7 +137,8 @@ func NewRuntime(opts RuntimeOptions) (*Runtime, error) {
 	rt := &Runtime{
 		cfg: cfg, host: opts.Host, agent: opts.Agent, providers: opts.Providers,
 		sessionStore: opts.SessionStore, classifier: opts.Classifier, reader: opts.Reader,
-		planner: opts.Planner, executor: opts.Executor, journal: opts.Journal,
+		planner: opts.Planner, executor: opts.Executor,
+		dbReader: opts.DBReader, dbConfig: opts.DBConfig, journal: opts.Journal,
 		outputs: opts.Outputs, memory: opts.Memory, sandbox: opts.Sandbox,
 		logger: logger, budget: budget,
 		opsLimits: ops.Limits{
@@ -146,6 +152,7 @@ func NewRuntime(opts RuntimeOptions) (*Runtime, error) {
 			ScriptOutputCap:     cfg.ScriptOutputCap,
 			CommandTimeout:      cfg.CommandTimeout.Duration(),
 			CommandTimeoutMax:   cfg.CommandTimeoutMax.Duration(),
+			DBQueryMaxRows:      cfg.DBQueryMaxRows,
 		},
 		verifyLimits: verify.Limits{
 			ScriptMaxLines:    cfg.ScriptMaxLines,
@@ -153,6 +160,7 @@ func NewRuntime(opts RuntimeOptions) (*Runtime, error) {
 			ScriptOutputCap:   cfg.ScriptOutputCap,
 			CommandTimeout:    cfg.CommandTimeout.Duration(),
 			CommandTimeoutMax: cfg.CommandTimeoutMax.Duration(),
+			DBQueryMaxRows:    cfg.DBQueryMaxRows,
 		},
 		sessions: make(map[string]*trackedSession),
 	}
@@ -444,6 +452,8 @@ func (r *Runtime) newOpsToolbox(task domain.Task) (*ops.Toolbox, error) {
 		Outputs:     r.outputs,
 		Memory:      r.memory,
 		Sandbox:     r.sandbox,
+		DBReader:    r.dbReader,
+		DBConfig:    r.dbConfig,
 		Limits:      r.opsLimits,
 		Logger:      r.logger,
 		Observer:    r,
@@ -467,6 +477,8 @@ func (r *Runtime) newVerifyToolbox(task domain.Task) (*verify.Toolbox, error) {
 		SessionStore:      r.sessionStore,
 		Sandbox:           r.sandbox,
 		Memory:            r.memory,
+		DBReader:          r.dbReader,
+		DBConfig:          r.dbConfig,
 		Limits:            r.verifyLimits,
 		Logger:            r.logger,
 	})

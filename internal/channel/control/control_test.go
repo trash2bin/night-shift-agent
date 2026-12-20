@@ -570,3 +570,76 @@ func TestSameChecksOverUnixAndTCP(t *testing.T) {
 		}
 	}
 }
+
+type approveOptionsFake struct {
+	*fakeService
+	lastOpts orchestrator.ApproveOptions
+	withOpts bool
+}
+
+func (s *approveOptionsFake) ApproveWithOptions(ctx context.Context, id domain.TaskID, note string, opts orchestrator.ApproveOptions) error {
+	s.mu.Lock()
+	s.lastOpts = opts
+	s.withOpts = true
+	s.mu.Unlock()
+	return s.fakeService.Approve(ctx, id, note)
+}
+
+func TestApproveAPIRejectsBackupDisableAndAcceptsDeleteAfter(t *testing.T) {
+	fake := &approveOptionsFake{fakeService: newFakeService()}
+	handler := NewHandler(fake, Options{})
+	for _, tc := range []struct {
+		name       string
+		body       string
+		wantDelete bool
+	}{
+		{"defaults", `{"note":"ok"}`, false},
+		{"delete after", `{"note":"ok","delete_backup_after_verify":true}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake.mu.Lock()
+			delete(fake.decided, "7")
+			fake.mu.Unlock()
+			fake.addTask("7", domain.StateAwaitingApproval)
+			fake.tasks["7"] = domain.TaskView{ID: "7", State: string(domain.StateAwaitingApproval), Message: "Plan ready",
+				Plan: &domain.Plan{ID: "7-1", Task: "7", PlanHash: "h"}}
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/tasks/7/approve", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			fake.mu.Lock()
+			opts := fake.lastOpts
+			usedOpts := fake.withOpts
+			fake.mu.Unlock()
+			if !usedOpts {
+				t.Fatal("ApproveWithOptions was not used")
+			}
+			if opts.DeleteBackupAfterVerify != tc.wantDelete {
+				t.Fatalf("opts = %+v", opts)
+			}
+		})
+	}
+	// create_backup is no longer part of the API and must be rejected
+	for _, body := range []string{
+		`{"note":"ok","create_backup":false}`,
+		`{"note":"ok","create_backup":true}`,
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/tasks/7/approve", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("body %s status = %d, want 400", body, rec.Code)
+		}
+	}
+	// unknown field rejected strictly
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/tasks/7/approve", strings.NewReader(`{"note":"x","bogus":true}`))
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown field status = %d", rec.Code)
+	}
+}

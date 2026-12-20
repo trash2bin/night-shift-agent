@@ -1,4 +1,4 @@
-// preview.go: предпросмотр действий command, file_write и script и проверка предусловий.
+// preview.go: предпросмотр действий command и file_write и проверка предусловий.
 package planner
 
 import (
@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -79,34 +78,8 @@ func checkCommandStdinShebang(action domain.Action, analysis gate.CommandAnalysi
 	if !targetHasFromStdin(analysis) {
 		return nil
 	}
-	return fmt.Errorf("script_action_required: use a script action for stdin content of %s",
+	return fmt.Errorf("script_action_required: scripts are disabled; stdin with shebang cannot be used for %s",
 		target.CommandLine(action.Command.Argv))
-}
-
-const scriptRollback = "no automatic rollback: script actions are not reversed; propose a new plan"
-
-func (p *Planner) previewScript(ctx context.Context, task domain.TaskID, action domain.Action) (domain.Preview, error) {
-	if action.Script == nil {
-		return domain.Preview{}, errors.New("script action is missing script field")
-	}
-	preconditions := []domain.Precondition{{
-		Kind:     "executable",
-		Target:   action.Script.Interpreter,
-		Expected: target.ExpectedExists,
-	}}
-	evaluated, err := target.EvaluatePreconditions(ctx, taskReader{p: p, task: task}, preconditions)
-	if err != nil {
-		return domain.Preview{}, err
-	}
-	if failed := failedPreconditions(evaluated); len(failed) > 0 {
-		return domain.Preview{}, &PreconditionError{Preconditions: failed}
-	}
-	return domain.Preview{
-		Rollback:            scriptRollback,
-		RiskTags:            []string{"target_script"},
-		Preconditions:       evaluated,
-		ModelClaimsMismatch: []string{},
-	}, nil
 }
 
 func (p *Planner) previewFileWrite(

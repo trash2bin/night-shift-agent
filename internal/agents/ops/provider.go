@@ -72,6 +72,22 @@ func (t *Toolbox) Register(r *tools.Registry) error {
 	}); err != nil {
 		return err
 	}
+	if err := tools.Register(r, tools.Typed[DBConnectInput, DBConnectOutput]{
+		Name:          "db_connect",
+		Description:   prompts.DBConnectDescription(),
+		TimeoutMillis: ProviderToolTimeoutMillis,
+		Handler:       t.dbConnect,
+	}); err != nil {
+		return err
+	}
+	if err := tools.Register(r, tools.Typed[DBQueryInput, DBQueryOutput]{
+		Name:          "db_query",
+		Description:   prompts.DBQueryDescription(),
+		TimeoutMillis: ProviderToolTimeoutMillis,
+		Handler:       t.dbQuery,
+	}); err != nil {
+		return err
+	}
 	return nil
 }
 

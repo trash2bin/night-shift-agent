@@ -1,0 +1,122 @@
+{
+  "id": "1",
+  "text": "Удали тестовых пользователей из базы storeapp и проверь каскад бонусов",
+  "state": "awaiting_approval",
+  "message": "Plan ready: 1-1 Удалить 3 тестовых пользователя (id 5, 6, 7, флаг is_test) из storeapp.users одним DELETE. Каскад bonus_ledger не дублируем вручную — проверяем, что FK ON DELETE CASCADE сам удалит зап",
+  "plan": {
+    "id": "1-1",
+    "task": "1",
+    "summary": "Удалить 3 тестовых пользователя (id 5, 6, 7, флаг is_test) из storeapp.users одним DELETE. Каскад bonus_ledger не дублируем вручную — проверяем, что FK ON DELETE CASCADE сам удалит запись bonus_ledger id=3. Остальные 4 реальных пользователя и их начисления (id 1, 2) не затрагиваются.",
+    "risk": "high",
+    "actions": [
+      {
+        "index": 1,
+        "kind": "sql_exec",
+        "sql": {
+          "database": "storeapp",
+          "sql": "DELETE FROM users WHERE is_test = true"
+        },
+        "reason": "Удаляю только тестовых пользователей (id 5, 6, 7). Записи bonus_ledger для них (id 3, user_id 6) должны быть удалены автоматически внешним ключом bonus_ledger_user_id_fkey с ON DELETE CASCADE — именно это и проверяем.",
+        "repeat": 1,
+        "preview": {
+          "diff": "",
+          "new_file": false,
+          "size_before": 0,
+          "sha256_before": "",
+          "backup": "/var/lib/agent/backups/1/db/1-1/storeapp/local-0.dump",
+          "rollback": "restore database storeapp manually from backup /var/lib/agent/backups/1/db/1-1/storeapp/local-0.dump or apply undo log /var/lib/agent/backups/1/db/1-1/storeapp/undo-1.jsonl; sequences are not rolled back; cascade deletes affect public.bonus_ledger; backup stays in the state volume and must be restored by an operator",
+          "risk_tags": [
+            "data_write"
+          ],
+          "preconditions": null,
+          "model_claims_mismatch": [],
+          "sql": {
+            "database": "storeapp",
+            "statement": "delete",
+            "tables": [
+              {
+                "table": "public.users",
+                "kind": "target",
+                "primary_key": [
+                  "id"
+                ],
+                "rows_affected": 3,
+                "pks": [
+                  {
+                    "id": "5"
+                  },
+                  {
+                    "id": "6"
+                  },
+                  {
+                    "id": "7"
+                  }
+                ],
+                "fingerprint": "b49db349d3ddbb6e0e054fdfacd796d727c1ddc92599cf7fa4be1c416395b046",
+                "examples": [
+                  {
+                    "bonus_balance": "0",
+                    "created_at": "2026-12-20 21:10:43.696219+00",
+                    "display_name": "QA One",
+                    "email": "qa.one@example.test",
+                    "id": "5",
+                    "is_test": "t"
+                  },
+                  {
+                    "bonus_balance": "50",
+                    "created_at": "2026-12-20 21:10:43.696219+00",
+                    "display_name": "QA Two",
+                    "email": "qa.two@example.test",
+                    "id": "6",
+                    "is_test": "t"
+                  },
+                  {
+                    "bonus_balance": "0",
+                    "created_at": "2026-12-20 21:10:43.696219+00",
+                    "display_name": "Old Tester",
+                    "email": "old.tester@example.test",
+                    "id": "7",
+                    "is_test": "t"
+                  }
+                ]
+              },
+              {
+                "table": "public.bonus_ledger",
+                "kind": "cascade",
+                "primary_key": [
+                  "id"
+                ],
+                "rows_affected": 1,
+                "pks": [
+                  {
+                    "id": "3"
+                  }
+                ],
+                "fingerprint": "c5f6947f8813f6168a47b7748abafdc73b3729d8366b1ccc70ce24d781c87a76",
+                "examples": [
+                  {
+                    "amount": "50",
+                    "created_at": "2026-12-20 21:10:43.698143+00",
+                    "id": "3",
+                    "reason": "promo test credit",
+                    "user_id": "6"
+                  }
+                ]
+              }
+            ],
+            "rows_affected": 4,
+            "undo_log": "/var/lib/agent/backups/1/db/1-1/storeapp/undo-1.jsonl",
+            "undo_pending": "/var/lib/agent/backups/1/db/1-1/storeapp/undo-1.jsonl.pending"
+          }
+        }
+      }
+    ],
+    "plan_hash": "ac9755197f4c41f30de32515baa40dbb5d656b098bfed4adf326105a754920dd"
+  },
+  "plans_count": 1,
+  "active_ms": 60556,
+  "active_since": "0001-01-01T00:00:00Z",
+  "updated_at": "2026-12-20T21:11:47.525358602Z",
+  "ops_session_id": "84cc50a324bb3303682de5a6f4869630",
+  "ops_conversation_id": "af0cb4e3529f9875cfc4c60bfb2f4d46"
+}

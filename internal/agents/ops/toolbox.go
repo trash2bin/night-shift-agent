@@ -13,6 +13,7 @@ import (
 	"github.com/trash2bin/agentygo/tools"
 
 	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
+	"github.com/trash2bin/night-shift-agent/internal/db"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/executor"
 	"github.com/trash2bin/night-shift-agent/internal/gate"
@@ -43,6 +44,7 @@ type Limits struct {
 	ScriptOutputCap     int
 	CommandTimeout      time.Duration
 	CommandTimeoutMax   time.Duration
+	DBQueryMaxRows      int
 }
 
 // зависимости набора тулов одной задачи.
@@ -58,6 +60,8 @@ type Options struct {
 	Outputs     *journal.Outputs
 	Memory      memory.Memory
 	Sandbox     sandbox.Runner
+	DBReader    db.Reader
+	DBConfig    db.Config
 	Limits      Limits
 	Logger      *slog.Logger
 	Observer    EventSink
@@ -73,8 +77,12 @@ type Toolbox struct {
 	classifier  Classifier
 	reader      target.Reader
 	recorder    *journal.Recorder
+	outputs     *journal.Outputs
+	journal     *journal.Writer
 	memory      memory.Memory
 	sandbox     sandbox.Runner
+	dbReader    db.Reader
+	dbConfig    db.Config
 	limits      Limits
 	logger      *slog.Logger
 	logSink     *LogSink
@@ -127,8 +135,12 @@ func NewToolbox(opts Options) (*Toolbox, error) {
 		classifier:  opts.Classifier,
 		reader:      opts.Reader,
 		recorder:    recorder,
+		outputs:     opts.Outputs,
+		journal:     opts.Journal,
 		memory:      opts.Memory,
 		sandbox:     opts.Sandbox,
+		dbReader:    opts.DBReader,
+		dbConfig:    opts.DBConfig,
 		limits:      opts.Limits,
 		logger:      logger,
 		logSink:     NewLogSink(logger),

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1021,4 +1022,157 @@ func TestListAndLiveShowTerminalOutcomes(t *testing.T) {
 			t.Errorf("trace.js does not update live outcome badge on sync: missing %q", want)
 		}
 	}
+}
+
+type webApproveOptionsFake struct {
+	*fakeService
+	lastOpts orchestrator.ApproveOptions
+	calls    int
+}
+
+func (s *webApproveOptionsFake) ApproveWithOptions(ctx context.Context, id domain.TaskID, note string, opts orchestrator.ApproveOptions) error {
+	s.mu.Lock()
+	s.lastOpts = opts
+	s.calls++
+	s.mu.Unlock()
+	return s.fakeService.Approve(ctx, id, note)
+}
+
+func sqlPlanView(id string) domain.TaskView {
+	return domain.TaskView{
+		ID: id, State: string(domain.StateAwaitingApproval), Message: "Plan ready: " + id + "-1 delete test users",
+		UpdatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), PlansCount: 1,
+		Plan: &domain.Plan{
+			ID: id + "-1", Task: domain.TaskID(id), Summary: "delete test users", Risk: domain.RiskHigh,
+			PlanHash: strings.Repeat("a", 64),
+			Actions: []domain.Action{{
+				Index: 1, Kind: domain.ActionKindSQLExec, Reason: "delete test users", Repeat: 1,
+				SQL: &domain.SQLAction{Database: "app", SQL: "DELETE FROM users WHERE is_test = true"},
+				Preview: domain.Preview{
+					Backup:              "/var/lib/agent/backups/7/db/7-1/app/localhost-5432.dump",
+					Rollback:            "restore database app manually from backup; sequences are not rolled back; cascade deletes affect public.ledger_entries",
+					RiskTags:            []string{"data_write"},
+					ModelClaimsMismatch: []string{},
+					SQL: &domain.SQLPreview{
+						Database: "app", Statement: "delete", RowsAffected: 5,
+						UndoLog:     "/var/lib/agent/backups/7/db/7-1/app/undo-1.jsonl",
+						UndoPending: "/var/lib/agent/backups/7/db/7-1/app/undo-1.jsonl.pending",
+						Tables: []domain.SQLTablePreview{
+							{Table: "public.users", Kind: "target", PrimaryKey: []string{"id"}, RowsAffected: 2,
+								PKs: []map[string]any{{"id": "1"}, {"id": "2"}}, Fingerprint: "fpusers",
+								Examples: []map[string]any{{"id": "1", "name": "alice"}}},
+							{Table: "public.ledger_entries", Kind: "cascade", PrimaryKey: []string{"id"}, RowsAffected: 3,
+								PKs: []map[string]any{{"id": "10"}}, Fingerprint: "fpledger",
+								Examples: []map[string]any{{"id": "10", "user_id": "1"}}},
+						},
+					},
+				},
+			}},
+		},
+	}
+}
+
+func TestWebSQLPlanCardShowsDataPreviewAndMandatoryBackup(t *testing.T) {
+	fake := &webApproveOptionsFake{fakeService: newFakeService(sqlPlanView("7"))}
+	server := httptest.NewServer(NewHandler(fake, nil))
+	defer server.Close()
+	body := fetch(t, server.URL+"/ui/tasks/7")
+	for _, want := range []string{
+		"DELETE FROM users WHERE is_test = true", "app", "public.users", "public.ledger_entries",
+		"data_write", "fpusers", "alice", "2", "5", "undo-1.jsonl", "sequences are not rolled back",
+		"name=\"delete_backup_after_verify\"",
+		"data-i18n=\"action.backupRequired\"", "data-i18n=\"action.backupDeleteAfterVerify\"",
+		"/var/lib/agent/backups/7/db/7-1/app/localhost-5432.dump",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("card missing %q", want)
+		}
+	}
+	if strings.Contains(body, `name="create_backup"`) || strings.Contains(body, "no-db-backup") {
+		t.Fatal("card must not offer disabling the mandatory database backup")
+	}
+	// delete checkbox is unchecked by default
+	if strings.Contains(body, `name="delete_backup_after_verify" value="true" checked`) {
+		t.Fatal("delete after verify checkbox must be unchecked by default")
+	}
+}
+
+func TestWebApproveFormBackupValues(t *testing.T) {
+	cases := []struct {
+		name       string
+		form       url.Values
+		wantDelete bool
+	}{
+		{"default form", url.Values{"note": {"ok"}}, false},
+		{"delete checked", url.Values{"note": {"ok"}, "delete_backup_after_verify": {"false", "true"}}, true},
+		{"legacy create_backup ignored", url.Values{"note": {"ok"}, "create_backup": {"false"}, "delete_backup_after_verify": {"false"}}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &webApproveOptionsFake{fakeService: newFakeService(sqlPlanView("7"))}
+			server := httptest.NewServer(NewHandler(fake, nil))
+			defer server.Close()
+			client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			resp, err := client.PostForm(server.URL+"/ui/tasks/7/approve", tc.form)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusSeeOther {
+				t.Fatalf("status = %d", resp.StatusCode)
+			}
+			fake.mu.Lock()
+			opts := fake.lastOpts
+			calls := fake.calls
+			fake.mu.Unlock()
+			if calls != 1 {
+				t.Fatalf("ApproveWithOptions calls = %d", calls)
+			}
+			if opts.DeleteBackupAfterVerify != tc.wantDelete {
+				t.Fatalf("opts = %+v", opts)
+			}
+		})
+	}
+	// non-SQL plan ignores flags and does not render backup options
+	view := domain.TaskView{
+		ID: "9", State: string(domain.StateAwaitingApproval), Message: "Plan ready", UpdatedAt: time.Now(), PlansCount: 1,
+		Plan: &domain.Plan{ID: "9-1", Task: "9", Summary: "cmd", Risk: domain.RiskLow, PlanHash: "h",
+			Actions: []domain.Action{{Index: 1, Kind: domain.ActionKindCommand, Command: &domain.CommandAction{Argv: []string{"ls"}}, Repeat: 1}}},
+	}
+	fake := &webApproveOptionsFake{fakeService: newFakeService(view)}
+	server := httptest.NewServer(NewHandler(fake, nil))
+	defer server.Close()
+	body := fetch(t, server.URL+"/ui/tasks/9")
+	if strings.Contains(body, `name="delete_backup_after_verify"`) || strings.Contains(body, `name="create_backup"`) {
+		t.Fatal("non-SQL plan shows database backup options")
+	}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.PostForm(server.URL+"/ui/tasks/9/approve", url.Values{"note": {"x"}, "delete_backup_after_verify": {"true"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	fake.mu.Lock()
+	opts := fake.lastOpts
+	fake.mu.Unlock()
+	if opts.DeleteBackupAfterVerify {
+		t.Fatalf("non-SQL plan passed backup opts: %+v", opts)
+	}
+}
+
+func fetch(t *testing.T, url string) string {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s status = %d", url, resp.StatusCode)
+	}
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }

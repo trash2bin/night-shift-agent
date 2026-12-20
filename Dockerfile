@@ -1,8 +1,12 @@
-# Dockerfile: статический бинарник агента и минимальный Python для песочницы.
+# Dockerfile: бинарник агента с cgo (pg_query_go) и минимальный Python для песочницы.
 FROM golang:1.27.5-bookworm AS build
 
 WORKDIR /src
-ENV GOWORK=off CGO_ENABLED=0
+ENV GOWORK=off CGO_ENABLED=1
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY go.mod go.sum ./
 RUN go mod download

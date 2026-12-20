@@ -107,7 +107,7 @@ func actorAllowed(typ EventType, actor Actor) bool {
 	case TypeApproval, TypeRejection, TypeReply:
 		return actor == ActorHuman
 	case TypeCommand:
-		return actor == ActorOps || actor == ActorVerify
+		return actor == ActorOps || actor == ActorVerify || actor == ActorSystem
 	case TypeVerify:
 		return actor == ActorVerify
 	}

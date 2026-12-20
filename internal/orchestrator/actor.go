@@ -547,6 +547,9 @@ func (a *taskActor) verdictSelf(v domain.Verdict) (domain.Task, error) {
 		return cloneTask(a.task), nil
 	}
 
+	if v.OK {
+		a.cleanupPlanBackups(a.task)
+	}
 	event := domain.EventVerifyRejected
 	if v.OK {
 		event = domain.EventVerifyPassed

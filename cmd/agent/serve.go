@@ -18,6 +18,7 @@ import (
 	"github.com/trash2bin/night-shift-agent/internal/channel/control"
 	"github.com/trash2bin/night-shift-agent/internal/channel/web"
 	"github.com/trash2bin/night-shift-agent/internal/config"
+	"github.com/trash2bin/night-shift-agent/internal/db"
 	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/executor"
 	"github.com/trash2bin/night-shift-agent/internal/gate"
@@ -115,6 +116,15 @@ func runServeOn(ctx context.Context, cfgPath string, logger *slog.Logger, listen
 	if err != nil {
 		return noteSetupFailure(err)
 	}
+	dbConfig := db.FromConfig(cfg, filepath.Join(cfg.StateDir, "backups"))
+	dbReader, err := db.NewReader(dbConfig, sshTarget)
+	if err != nil {
+		return noteSetupFailure(err)
+	}
+	dbWriter, err := db.NewWriter(dbConfig, sshTarget, sshTarget)
+	if err != nil {
+		return noteSetupFailure(err)
+	}
 	plan, err := planner.New(planner.Options{
 		Limits: planner.Limits{
 			MaxActions:   cfg.PlanMaxActions,
@@ -127,6 +137,8 @@ func runServeOn(ctx context.Context, cfgPath string, logger *slog.Logger, listen
 		Journal:     writer,
 		Outputs:     outputs,
 		BackupsRoot: filepath.Join(cfg.StateDir, "backups"),
+		DBReader:    dbReader,
+		DBConfig:    dbConfig,
 	})
 	if err != nil {
 		return noteSetupFailure(err)
@@ -139,6 +151,7 @@ func runServeOn(ctx context.Context, cfgPath string, logger *slog.Logger, listen
 		Outputs:        outputs,
 		Lock:           executor.NewChangeLock(),
 		CommandTimeout: cfg.CommandTimeoutMax.Duration(),
+		DBWriter:       dbWriter,
 		Logger:         logger,
 	})
 	if err != nil {
@@ -175,6 +188,8 @@ func runServeOn(ctx context.Context, cfgPath string, logger *slog.Logger, listen
 		Reader:       sshTarget,
 		Planner:      plan,
 		Executor:     exec,
+		DBReader:     dbReader,
+		DBConfig:     dbConfig,
 		Journal:      writer,
 		Outputs:      outputs,
 		Memory:       mem,

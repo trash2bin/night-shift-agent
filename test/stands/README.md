@@ -75,3 +75,71 @@ symlink/hardlink-цепочек, pre-existing симлинков, `nlink > 1`, `
 фиксирует известную регрессию: на реальной ФС кандидат `dest/base(src)` у несуществующего
 назначения даёт `readlink -f` exit 1 и план `cp src newdest`/`ln -s src newlink` отклоняется.
 Цель не входит в `./scripts/check.sh`.
+
+## s4-delete-cascade и s5-update-bonus
+
+Детерминированные стенды данных для change `database-access-boundary`: scripted-режим без LLM и
+режим `run-llm` с реальным агентом. Оба используют только готовый локальный образ
+`night-shift-stand-db-realism-target:latest` (без `build` и без pull: при отсутствии образа
+стенд завершается ошибкой с подсказкой собрать `db-realism`), поднимают `target` с
+`privileged: true`, `cgroup: host`, `/sbin/init` и пробросом SSH только на loopback: S4 —
+`127.0.0.1:2224` (переопределяется `S4_SSH_PORT`), S5 — `127.0.0.1:2225` (`S5_SSH_PORT`).
+Compose-проекты: `night-shift-stand-s4-delete-cascade` и `night-shift-stand-s5-update-bonus`.
+В базе `storeapp` уже есть `users` (7 строк, 3 с `is_test = true`) и `bonus_ledger` с
+`ON DELETE CASCADE`. Для `run-llm` в compose добавлен сервис `agent` на образе
+`night-shift-stand-agent:latest` (он должен быть собран из текущего дерева:
+`docker build -t night-shift-stand-agent:latest .`), с конфигом
+`test/stands/common/db-agent-config.json` (`db_default_database=storeapp`) и ключом из `.env`;
+для scripted-режима LLM и ключ не нужны.
+
+- **S4** — `DELETE FROM users WHERE is_test = true`: удаляются 3 тестовых пользователя, каскадом
+  исчезает строка `bonus_ledger` пользователя `qa.two@example.test`; остальные пользователи
+  (`anna`, `boris`, `clara`, `dmitry`) и их ledger-строки не меняются.
+- **S5** — `UPDATE users SET bonus_balance = bonus_balance + 100 WHERE email IN
+  ('anna@example.com', 'boris@example.com')`: `anna` 120 → 220, `boris` 40 → 140, остальные
+  пользователи и `bonus_ledger` не тронуты.
+
+Общий Go-драйвер лежит в `test/stands/common/dbdatastand` под тегом сборки `dbdatastand` и
+собирает реальные `target.NewSSH`, `db.NewReader`, `db.NewWriter`, `gate.Reloader`, `planner`,
+`executor`, `journal`, `memory`, `store` и `orchestrator.Service` с `agentygo/llm.ScriptedClient`
+(без сети и без `DEEPSEEK_API_KEY`). Scripted-ход: `db_connect` → `start_plan` → `add_actions`
+(`sql_exec`) → `finish_plan` → `awaiting_approval`; в этот момент task JSON сохраняется как
+plan snapshot; затем одобрение через `TaskService` (бэкап обязателен, `delete_backup_after_verify=false`),
+`execute_plan_action` (бэкап дампа, проверка восстановлением,
+undo-лог), финальный ответ, verify с read-only `db_query` и `submit_verdict ok: true` → `done`.
+После прогона чекер проверяет фактические строки `storeapp`, бэкап в state volume
+(`<state>/backups/<task>/db/<plan_id>/storeapp/local-0.dump`, `.meta.json` с `verified: true`,
+sha256/размер), undo-лог, task/journal и запускает `scripts/acceptance_lib.py`
+(`check-plan-snapshot --require-sql`, `check-data-journal`, `check-done-task`).
+
+```sh
+./test/stands/s4-delete-cascade/run.sh up
+./test/stands/s4-delete-cascade/run.sh check [task-id]
+./test/stands/s4-delete-cascade/run.sh down
+./test/stands/s4-delete-cascade/run.sh run
+./test/stands/s5-update-bonus/run.sh run
+```
+
+`run` печатает `PASS`/`FAIL` по проверкам и в конце `PASS: night-shift-stand-...`/`FAIL: ...`,
+возвращает код 0/1. Env окружения: `STAND_STATE_DIR` (по умолчанию `test/stands/<stand>/.state`,
+очищается перед `run`), `STAND_TASK_ID` (по умолчанию `1`), `STAND_CAPTURE_PLAN`,
+`STAND_CAPTURE_JOURNAL`, `STAND_CAPTURE_TASK` (если заданы, драйвер пишет plan snapshot в момент
+`awaiting_approval`, journal и task JSON после `done`); `STAND_KEEP=1` оставляет контейнер после
+`run`. `check [task-id]` проверяет БД через `docker compose exec target` (target должен быть
+поднят) и артефакты в `STAND_STATE_DIR`.
+
+Режим реального LLM: `run-llm` (или `STAND_LLM=1 ./test/stands/<stand>/run.sh run`). Нужны
+`.env` с `DEEPSEEK_API_KEY`/`DEEPSEEK_BASE_URL` (для Polza —
+`DEEPSEEK_BASE_URL=https://polza.ai/api/v1`) и собранный образ
+`night-shift-stand-agent:latest`; скрипт поднимает `agent`+`target`, создаёт задачу, ждёт
+`awaiting_approval`, сохраняет plan snapshot из `/var/lib/agent/tasks/<id>.json`, одобряет план
+с дефолтными флагами бэкапа, ждёт `done`, копирует state/journal из контейнера в
+`STAND_STATE_DIR`, затем запускает `checker.py` и acceptance-проверки. S5 в LLM-режиме
+формулирует задачу так, чтобы менялся только `users.bonus_balance` (без `bonus_ledger`).
+`check [task-id]` проверяет и артефакты LLM-прогона (пути `/var/lib/agent/...` в журнале
+сопоставляются с `STAND_STATE_DIR`). Реальные журналы и снимки планов прогонов —
+`docs/runs/data-request.jsonl` / `docs/runs/data-request-plan.json` (S4) и
+`docs/runs/data-request-s5.jsonl` / `docs/runs/data-request-s5-plan.json` (S5).
+`STAND_KEEP=1` оставляет контейнеры для осмотра;
+после `run-llm` без него контейнеры останавливаются. Стенды не входят в `./scripts/check.sh`;
+запуск S4/S5 в приёмке включается `ACCEPTANCE_PHASE2=1 ./scripts/acceptance.sh`.

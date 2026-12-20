@@ -113,7 +113,7 @@ func TestLoadOverrideIgnoresPermanent(t *testing.T) {
 		rule    string
 	}{
 		{"rm -rf /", "forbidden-rm"},
-		{"psql", "forbidden-database"},
+		{"psql", "forbidden-psql"},
 		{"tail -f /var/log/nginx/error.log", "forbidden-tail-follow"},
 	}
 	for _, tc := range checks {

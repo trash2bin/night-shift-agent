@@ -130,7 +130,7 @@ func TestVerifySessionUsesOwnConversationAndSavesIDs(t *testing.T) {
 	for _, def := range first.Tools {
 		names = append(names, def.Name)
 	}
-	if len(names) != 4 {
+	if len(names) != 5 {
 		t.Fatalf("verify tools = %v", names)
 	}
 	for _, name := range names {

@@ -302,8 +302,18 @@ func (s *Service) Get(ctx context.Context, id domain.TaskID) (domain.TaskView, e
 	return taskView(task), nil
 }
 
-// Approve записывает одобрение текущего плана и возобновляет ops-сессию решением.
+// ApproveOptions — необязательные флаги очистки бэкапа БД при одобрении плана.
+type ApproveOptions struct {
+	DeleteBackupAfterVerify bool
+}
+
+// Approve записывает одобрение текущего плана с дефолтными флагами бэкапа.
 func (s *Service) Approve(ctx context.Context, id domain.TaskID, note string) error {
+	return s.ApproveWithOptions(ctx, id, note, ApproveOptions{})
+}
+
+// ApproveWithOptions записывает одобрение с явными флагами бэкапа БД.
+func (s *Service) ApproveWithOptions(ctx context.Context, id domain.TaskID, note string, opts ApproveOptions) error {
 	actor, err := s.actor(id)
 	if err != nil {
 		return err
@@ -322,6 +332,9 @@ func (s *Service) Approve(ctx context.Context, id domain.TaskID, note string) er
 			Decision: domain.DecisionApprove,
 			Note:     combineNotes(note, task.PendingNote),
 		}
+		if planHasSQLExec(task.Plan) {
+			decision.DeleteBackupAfterVerify = opts.DeleteBackupAfterVerify
+		}
 		next, err := applyTransition(a.task, domain.EventApprove, func(next *domain.Task) error {
 			next.Decision = &decision
 			next.PendingNote = ""
@@ -337,10 +350,11 @@ func (s *Service) Approve(ctx context.Context, id domain.TaskID, note string) er
 		a.appendJournal(journal.NewApprovalEvent(next.ID, decision))
 		ops.EmitPoolReset(s.observer, s.logger, next.ID, s.limits.PlanPoolResetOnNewPlan)
 		payload, err := json.Marshal(decisionPayload{
-			Decision: domain.DecisionApprove,
-			Note:     decision.Note,
-			PlanID:   decision.PlanID,
-			PlanHash: decision.PlanHash,
+			Decision:                domain.DecisionApprove,
+			Note:                    decision.Note,
+			PlanID:                  decision.PlanID,
+			PlanHash:                decision.PlanHash,
+			DeleteBackupAfterVerify: decision.DeleteBackupAfterVerify,
 		})
 		if err != nil {
 			return err
@@ -824,10 +838,23 @@ func (s *Service) publish(id domain.TaskID, ev domain.TaskEvent) {
 }
 
 type decisionPayload struct {
-	Decision string `json:"decision"`
-	Note     string `json:"note"`
-	PlanID   string `json:"plan_id"`
-	PlanHash string `json:"plan_hash"`
+	Decision                string `json:"decision"`
+	Note                    string `json:"note"`
+	PlanID                  string `json:"plan_id"`
+	PlanHash                string `json:"plan_hash"`
+	DeleteBackupAfterVerify bool   `json:"delete_backup_after_verify,omitempty"`
+}
+
+func planHasSQLExec(plan *domain.Plan) bool {
+	if plan == nil {
+		return false
+	}
+	for _, action := range plan.Actions {
+		if action.Kind == domain.ActionKindSQLExec {
+			return true
+		}
+	}
+	return false
 }
 
 func checkDecisionTask(task domain.Task) error {
