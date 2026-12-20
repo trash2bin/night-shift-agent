@@ -318,6 +318,57 @@ func TestAskUserFreeTextReplyMapping(t *testing.T) {
 	}
 }
 
+func TestCoreSessionRejectsForeignUserAndTaskUnchanged(t *testing.T) {
+	h := newHarness(t)
+	call := core.ToolCall{
+		ID: "call-owned", Name: "ask_user",
+		Arguments: json.RawMessage(`{"title":"Port","free_text":[{"id":"q1","title":"Which port?","required":true}]}`),
+	}
+	eh := newEngineHarness(t, h, callsResponse(call), textResponse("configured"))
+	session, err := StartSession(context.Background(), eh.service, StartParams{
+		TaskID: "7", Repository: h.repo, Text: "fix nginx", SystemPrompt: "ops prompt",
+		Tools:  h.provider(t),
+		Budget: BudgetConfig{Model: "deepseek-chat", Pool: "smart", MaxTurns: 5, MaxToolCalls: 10, MaxDuration: time.Minute},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, session.Events, core.EventInteraction)
+	before, err := h.repo.Get("7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeJSON, err := json.Marshal(before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const foreign = "stranger"
+	if err := eh.service.Reply(context.Background(), session.ID, foreign, core.Reply{Text: "8080"}); !errors.Is(err, core.ErrSessionOwned) {
+		t.Fatalf("foreign reply = %v, want ErrSessionOwned", err)
+	}
+	if _, err := eh.service.Attach(context.Background(), session.ID, foreign); !errors.Is(err, core.ErrSessionOwned) {
+		t.Fatalf("foreign attach = %v, want ErrSessionOwned", err)
+	}
+	if _, err := eh.service.State(context.Background(), session.ID, foreign); !errors.Is(err, core.ErrSessionOwned) {
+		t.Fatalf("foreign state = %v, want ErrSessionOwned", err)
+	}
+	if err := eh.service.Stop(context.Background(), session.ID, foreign); !errors.Is(err, core.ErrSessionOwned) {
+		t.Fatalf("foreign stop = %v, want ErrSessionOwned", err)
+	}
+	after, err := h.repo.Get("7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterJSON, err := json.Marshal(after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterJSON) != string(beforeJSON) {
+		t.Fatalf("task changed after foreign calls: before=%s after=%s", beforeJSON, afterJSON)
+	}
+	_ = eh.service.Stop(context.Background(), session.ID, UserID)
+}
+
 func TestAskUserChoiceRequiresAnswers(t *testing.T) {
 	h := newHarness(t)
 	call := core.ToolCall{

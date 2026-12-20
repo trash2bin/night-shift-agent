@@ -473,6 +473,9 @@ func TestApproveValidationAndReplyPayload(t *testing.T) {
 	if task := h.task(t, id); task.Decision != nil {
 		t.Fatal("decision recorded on stale plan")
 	}
+	if len(h.agent.replies()) != 0 {
+		t.Fatalf("stale plan approve sent reply: %+v", h.agent.replies())
+	}
 	_, _ = actor.Mutate(ctx, "", func(next *domain.Task) error {
 		next.Plan.Task = "9"
 		return nil
@@ -616,7 +619,8 @@ func TestRejectRequiresReasonAndKeepsPlanPool(t *testing.T) {
 	if err := json.Unmarshal(replies[0].Payload, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.Decision != "reject" || payload.PlanID != "1-1" || payload.Note != "too risky" {
+	if payload.Decision != "reject" || payload.PlanID != "1-1" || payload.Note != "too risky" ||
+		payload.PlanHash != before.Plan.PlanHash {
 		t.Fatalf("reject payload = %+v", payload)
 	}
 	approvals, rejections, result := 0, 0, 0
@@ -703,6 +707,210 @@ func TestReplyAwaitingReplyTwoStepMappingAndLimit(t *testing.T) {
 	}
 	if countEvents(h.events(t), journal.TypeResult) != 1 {
 		t.Fatal("journal result failed event missing")
+	}
+}
+
+func TestReplyAwaitingReplySingleFreeTextUsesText(t *testing.T) {
+	h := newServiceHarness(t, nil)
+	ctx := context.Background()
+	id, err := h.svc.Create(ctx, "fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := h.svc.actor(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = actor.Mutate(ctx, "", func(next *domain.Task) error {
+		next.OpsSessionID = "sess-1"
+		return nil
+	})
+	h.setAwaitingReply(t, id, "Where are logs?")
+	if err := h.svc.Reply(ctx, id, "/var/log/app"); err != nil {
+		t.Fatal(err)
+	}
+	replies := h.agent.replies()
+	if len(replies) != 1 || replies[0].Text != "/var/log/app" || len(replies[0].Answers) != 0 ||
+		len(replies[0].Payload) != 0 {
+		t.Fatalf("single free-text reply = %+v", replies)
+	}
+	if len(h.agent.users) != 1 || h.agent.users[0] != "duty" {
+		t.Fatalf("reply user = %v, want duty", h.agent.users)
+	}
+	task := h.task(t, id)
+	if task.State != domain.StateInvestigating || task.Replies != 1 || task.AwaitText != "" ||
+		task.Message != "Investigating: task 1 is in progress" {
+		t.Fatalf("task after single free-text reply = %+v", task)
+	}
+	if n := countEvents(h.events(t), journal.TypeReply); n != 1 {
+		t.Fatalf("journal reply events = %d, want 1", n)
+	}
+}
+
+func TestReplyDoubleInvalidRestoresAwaitingState(t *testing.T) {
+	h := newServiceHarness(t, nil)
+	ctx := context.Background()
+	id, err := h.svc.Create(ctx, "fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := h.svc.actor(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = actor.Mutate(ctx, "", func(next *domain.Task) error {
+		next.OpsSessionID = "sess-1"
+		return nil
+	})
+	h.setAwaitingReply(t, id, "Which color?")
+	before := h.task(t, id)
+	h.agent.state = core.SessionState{PendingInput: &core.Interaction{
+		Kind: core.InteractionKindQuestion,
+		Choices: []core.ChoiceQuestion{{ID: "c1", Title: "Color?",
+			Options: []core.Option{{ID: "red", Label: "Red"}}}},
+	}}
+	attempts := 0
+	h.agent.replyFn = func(core.Reply) error {
+		attempts++
+		return core.ErrInvalidReply
+	}
+	err = h.svc.Reply(ctx, id, "red")
+	if err == nil || !errors.Is(err, core.ErrInvalidReply) {
+		t.Fatalf("double invalid reply = %v, want ErrInvalidReply", err)
+	}
+	if attempts != 2 || len(h.agent.replies()) != 2 {
+		t.Fatalf("attempts=%d replies=%+v, want 2 and 2", attempts, h.agent.replies())
+	}
+	task := h.task(t, id)
+	if task.State != before.State || task.Replies != before.Replies ||
+		task.AwaitText != before.AwaitText || task.Message != before.Message {
+		t.Fatalf("task changed after double invalid reply: before=%+v after=%+v", before, task)
+	}
+	if n := countEvents(h.events(t), journal.TypeReply); n != 0 {
+		t.Fatalf("journal reply events = %d, want 0", n)
+	}
+}
+
+func TestReplyWithoutPendingQuestionFailsBeforeSession(t *testing.T) {
+	t.Run("investigating", func(t *testing.T) {
+		h := newServiceHarness(t, nil)
+		ctx := context.Background()
+		id, err := h.svc.Create(ctx, "fix")
+		if err != nil {
+			t.Fatal(err)
+		}
+		actor, err := h.svc.actor(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = actor.Mutate(ctx, "", func(next *domain.Task) error {
+			next.OpsSessionID = "sess-1"
+			return nil
+		})
+		if err := h.svc.Reply(ctx, id, "answer"); err == nil {
+			t.Fatal("reply in investigating accepted")
+		}
+		if len(h.agent.replies()) != 0 {
+			t.Fatalf("session received reply in investigating: %+v", h.agent.replies())
+		}
+		if task := h.task(t, id); task.State != domain.StateInvestigating {
+			t.Fatalf("task state after reply in investigating = %+v", task)
+		}
+	})
+
+	t.Run("executing", func(t *testing.T) {
+		h := newServiceHarness(t, nil)
+		ctx := context.Background()
+		id, err := h.svc.Create(ctx, "fix")
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.seedAwaitingPlan(t, id, samplePlan(id, 1, sampleAction(1)))
+		if err := h.svc.Approve(ctx, id, ""); err != nil {
+			t.Fatal(err)
+		}
+		actor, err := h.svc.actor(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := actor.Mutate(ctx, domain.EventExecuteAction, func(next *domain.Task) error {
+			next.Pool[0].ExecutionsUsed = 1
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		before := len(h.agent.replies())
+		if err := h.svc.Reply(ctx, id, "answer"); err == nil {
+			t.Fatal("reply in executing accepted")
+		}
+		if len(h.agent.replies()) != before {
+			t.Fatalf("session received reply in executing: %+v", h.agent.replies())
+		}
+		if task := h.task(t, id); task.State != domain.StateExecuting {
+			t.Fatalf("task state after reply in executing = %+v", task)
+		}
+	})
+}
+
+func TestAwaitingApprovalNoteDoesNotConsumeReplyLimit(t *testing.T) {
+	h := newServiceHarness(t, func(opts *Options) {
+		opts.Limits.Replies = 1
+	})
+	ctx := context.Background()
+	id, err := h.svc.Create(ctx, "fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.seedAwaitingPlan(t, id, samplePlan(id, 1, sampleAction(1)))
+	if err := h.svc.Reply(ctx, id, "do not restart nginx"); err != nil {
+		t.Fatal(err)
+	}
+	task := h.task(t, id)
+	if task.State != domain.StateAwaitingApproval || task.Replies != 0 ||
+		task.PendingNote != "do not restart nginx" {
+		t.Fatalf("task after awaiting_approval note = %+v", task)
+	}
+	if len(h.agent.replies()) != 0 {
+		t.Fatalf("awaiting_approval note resumed session: %+v", h.agent.replies())
+	}
+	if err := h.svc.Approve(ctx, id, "approved"); err != nil {
+		t.Fatal(err)
+	}
+	h.setAwaitingReply(t, id, "Where are logs?")
+	if err := h.svc.Reply(ctx, id, "/var/log"); err != nil {
+		t.Fatalf("reply after note hit reply limit: %v", err)
+	}
+	task = h.task(t, id)
+	if task.State != domain.StateInvestigating || task.Replies != 1 {
+		t.Fatalf("task after real reply = %+v", task)
+	}
+}
+
+func TestRejectStalePlanDoesNotReplyOrChangeState(t *testing.T) {
+	h := newServiceHarness(t, nil)
+	ctx := context.Background()
+	id, err := h.svc.Create(ctx, "fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.seedAwaitingPlan(t, id, samplePlan(id, 1, sampleAction(1)))
+	actor, err := h.svc.actor(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = actor.Mutate(ctx, "", func(next *domain.Task) error {
+		next.Plan.PlanHash = "deadbeef"
+		return nil
+	})
+	if err := h.svc.Reject(ctx, id, "too risky"); err == nil || !strings.HasPrefix(err.Error(), "plan_stale:") {
+		t.Fatalf("stale plan reject = %v", err)
+	}
+	if len(h.agent.replies()) != 0 {
+		t.Fatalf("stale plan reject sent reply: %+v", h.agent.replies())
+	}
+	task := h.task(t, id)
+	if task.State != domain.StateAwaitingApproval || task.Decision != nil {
+		t.Fatalf("task changed after stale reject: %+v", task)
 	}
 }
 

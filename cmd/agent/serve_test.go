@@ -232,3 +232,38 @@ func TestServeRejectsLooseStateDirWithoutChmod(t *testing.T) {
 		t.Fatalf("state dir mode = %o, want unchanged 755", perm)
 	}
 }
+
+func TestServeRejectsUnknownModelPoolOnStart(t *testing.T) {
+	dir := t.TempDir()
+	stateDir := filepath.Join(dir, "state")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	registryPath := filepath.Join(dir, "models.json")
+	if err := os.WriteFile(registryPath, []byte(serveRegistryJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := writeServeTestKey(t, dir)
+	cfgPath := filepath.Join(dir, "config.json")
+	cfgJSON := `{
+  "model": "deepseek-chat",
+  "pool": "missing",
+  "model_registry": "` + registryPath + `",
+  "state_dir": "` + stateDir + `",
+  "journal_path": "` + filepath.Join(stateDir, "journal.jsonl") + `",
+  "control_socket": "` + filepath.Join(dir, "control.sock") + `"
+}`
+	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DEEPSEEK_API_KEY", "sk-test-key")
+	t.Setenv("DEEPSEEK_BASE_URL", "https://api.example.invalid/v1")
+	t.Setenv("TARGET_SSH_HOST", "target")
+	t.Setenv("TARGET_SSH_USER", "ops")
+	t.Setenv("TARGET_SSH_KEY", keyPath)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	err := runServeOn(context.Background(), cfgPath, logger, "127.0.0.1:0")
+	if err == nil || !strings.Contains(err.Error(), `"pool"`) {
+		t.Fatalf("runServeOn error = %v, want unknown pool error naming config key", err)
+	}
+}

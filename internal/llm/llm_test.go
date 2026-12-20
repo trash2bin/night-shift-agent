@@ -69,6 +69,12 @@ func TestLoadRegistryStrictAndModelPoolCheck(t *testing.T) {
 	if err := CheckModelPool(registry, "deepseek-chat", "missing"); err == nil || !strings.Contains(err.Error(), `"pool"`) {
 		t.Fatalf("unknown pool error = %v", err)
 	}
+	if err := CheckModelPool(registry, "", "smart"); err == nil || !strings.Contains(err.Error(), `"model"`) {
+		t.Fatalf("empty model error = %v", err)
+	}
+	if err := CheckModelPool(registry, "deepseek-chat", ""); err == nil || !strings.Contains(err.Error(), `"pool"`) {
+		t.Fatalf("empty pool error = %v", err)
+	}
 	badPath := writeRegistry(t, strings.Replace(testRegistryJSON, `"timeout_ms": 5000`, `"timeout_ms": 5000, "pool": "smart"`, 1))
 	if _, err := LoadRegistry(badPath); err == nil || !strings.Contains(err.Error(), badPath) || !strings.Contains(err.Error(), "pool") {
 		t.Fatalf("unknown field error = %v", err)
