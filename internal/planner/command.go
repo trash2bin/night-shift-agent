@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -183,6 +184,10 @@ func (r *planRun) staticCommand(ctx context.Context, argv []string, stdin string
 	if len(analysis.Reasons) > 0 {
 		return analysis, scriptActionError(analysis.Reasons)
 	}
+	analysis, err := r.resolveReadAliases(ctx, analysis, line)
+	if err != nil {
+		return analysis, err
+	}
 	if res.Class == gate.Forbidden {
 		cause := res.Cause
 		if cause == "" {
@@ -196,6 +201,69 @@ func (r *planRun) staticCommand(ctx context.Context, argv []string, stdin string
 	if len(analysis.Executables) == 0 {
 		return analysis, errors.New("script_action_required: command has no executable")
 	}
+	return analysis, nil
+}
+
+func (r *planRun) readIdentity(ctx context.Context, path, user string) (target.WriteIdentity, error) {
+	value, err := target.ReadPreconditionValue(
+		ctx,
+		taskReader{p: r.p, task: r.task},
+		domain.Precondition{Kind: "write_identity", Target: path, User: user},
+	)
+	if err != nil {
+		return target.WriteIdentity{}, fmt.Errorf("planner: read identity %s: %w", path, err)
+	}
+	identity, ok := target.ParseWriteIdentity(value)
+	if !ok {
+		return target.WriteIdentity{}, fmt.Errorf(
+			"planner: read identity %s: unexpected value %q", path, value,
+		)
+	}
+	return identity, nil
+}
+
+// resolveReadAliases раскрывает статические read-пути команды, чтобы симлинк-алиас
+// чувствительного файла не скрывал secret_read/forbid в предпросмотре плана.
+func (r *planRun) resolveReadAliases(
+	ctx context.Context,
+	analysis gate.CommandAnalysis,
+	line string,
+) (gate.CommandAnalysis, error) {
+	if len(analysis.Reads) == 0 {
+		return analysis, nil
+	}
+	sensitive := append([]string(nil), analysis.SensitiveReads...)
+	for _, item := range analysis.Reads {
+		if r.p.classifier.SensitiveReadPath(item.Path).Class != gate.Read {
+			continue
+		}
+		canonical, err := r.canonicalWritePath(ctx, item.Path, item.User)
+		if err != nil {
+			return analysis, fmt.Errorf("planner: resolve read path %s: %w", item.Path, err)
+		}
+		if canonical != item.Path {
+			res := r.p.classifier.SensitiveReadPath(canonical)
+			switch res.Class {
+			case gate.Forbidden:
+				return analysis, &RuleError{
+					Rule: res.Rule, Class: res.Class, Subject: "command " + line, Cause: res.Cause,
+				}
+			case gate.Mutate:
+				if !slices.Contains(sensitive, res.Cause) {
+					sensitive = append(sensitive, res.Cause)
+				}
+				continue
+			}
+		}
+		identity, err := r.readIdentity(ctx, item.Path, item.User)
+		if err != nil {
+			return analysis, err
+		}
+		if identity.MultiLink() {
+			return analysis, fmt.Errorf("script_action_required: read path %s has multiple links", item.Path)
+		}
+	}
+	analysis.SensitiveReads = sensitive
 	return analysis, nil
 }
 

@@ -70,9 +70,10 @@ type CommandAnalysis struct {
 	Targets        []WriteTarget
 	Reasons        []string // короткие машинные причины fail-closed
 	StdinFed       bool
-	Lookup         bool     // command -v/sudo -l: исполнения команды нет
-	NeedsCwd       bool     // относительный путь требует cwd target (pwd)
-	SensitiveReads []string // пути чувствительных чтений из правил sensitive_reads
+	Lookup         bool       // command -v/sudo -l: исполнения команды нет
+	NeedsCwd       bool       // относительный путь требует cwd target (pwd)
+	SensitiveReads []string   // пути чувствительных чтений из правил sensitive_reads
+	Reads          []ReadPath // все статические пути чтения эффективной команды
 }
 
 func (a *CommandAnalysis) addReason(format string, args ...any) {
@@ -137,6 +138,9 @@ func (e *Engine) AnalyzeCommand(argv []string, stdin, cwd string) CommandAnalysi
 	e.extractCommandTargets(&res, ctx, cwd, stdin != "")
 	reads, dynamic, needsCwd := e.sensitiveReadsFromEffective(res.Effective, ctx, cwd)
 	res.SensitiveReads = reads
+	var readPaths ReadAnalysis
+	e.collectEffectiveReads(&readPaths, staticArgs(res.Effective...), ctx, cwd)
+	res.Reads = readPaths.Reads
 	if needsCwd {
 		res.NeedsCwd = true
 	}

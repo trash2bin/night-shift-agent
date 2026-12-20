@@ -107,6 +107,9 @@ func (defaultClassifier) ExecDirs() []string {
 func (defaultClassifier) SensitiveReadPath(raw string) gate.Result {
 	return gate.SensitiveReadPath(raw)
 }
+func (defaultClassifier) AnalyzeShellReads(command, cwd string) gate.ReadAnalysis {
+	return gate.AnalyzeShellReads(command, cwd)
+}
 
 type fakeSandbox struct {
 	mu     sync.Mutex
@@ -254,6 +257,24 @@ func (c *eventCapture) snapshot() []Event {
 	return append([]Event(nil), c.events...)
 }
 
+// lockedBuffer — потокобезопасный буфер логов для тестов с горутинами.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 type testHarness struct {
 	dir         string
 	repo        *testRepo
@@ -268,7 +289,7 @@ type testHarness struct {
 	toolbox     *Toolbox
 	coord       *testCoordinator
 	events      *eventCapture
-	logBuf      *bytes.Buffer
+	logBuf      *lockedBuffer
 }
 
 type harnessOptions struct {
@@ -300,7 +321,7 @@ func defaultLimits() Limits {
 func newHarnessWith(t *testing.T, opts harnessOptions) *testHarness {
 	t.Helper()
 	dir := t.TempDir()
-	logBuf := &bytes.Buffer{}
+	logBuf := &lockedBuffer{}
 	logger := slog.New(slog.NewTextHandler(logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	repo := newTestRepo(t, filepath.Join(dir, "tasks"))
 	taskID := opts.taskID
@@ -434,7 +455,7 @@ func (h *testHarness) journalEvents(t *testing.T) []journal.Event {
 // isPlannerReadContent отличает служебные чтения планировщика и предусловий от исполнения действия.
 func isPlannerReadContent(content string) bool {
 	for _, prefix := range []string{
-		"readlink -f -- ", "stat -c ", "head -c ", "sha256sum -- ", "command -v ", "pwd",
+		"readlink -f -- ", "stat -c ", "stat -L -c ", "head -c ", "sha256sum -- ", "command -v ", "pwd",
 		"systemctl cat ", "cat -- ",
 	} {
 		if content == strings.TrimSpace(prefix) || strings.HasPrefix(content, prefix) {

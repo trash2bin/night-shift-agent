@@ -41,6 +41,16 @@ func runSensitiveGroup(e *standEnv, r *checkReport) {
 		r.run("sensitive", "setup copy dir", func() error { return err })
 		return
 	}
+	aliasPath := filepath.Join(sub, "alias.dat")
+	if err := e.mustRun("ln", "-s", secretPath, aliasPath); err != nil {
+		r.run("sensitive", "setup symlink alias", func() error { return err })
+		return
+	}
+	hardlinkPath := filepath.Join(sub, "hard.dat")
+	if err := e.mustRun("ln", secretPath, hardlinkPath); err != nil {
+		r.run("sensitive", "setup hardlink alias", func() error { return err })
+		return
+	}
 	globQuestion := filepath.Join(sub, "secret.en?")
 	globStar := filepath.Join(sub, "secret*")
 	builtIn, _, err := gate.NewReloader("", "")
@@ -758,6 +768,88 @@ func runSensitiveGroup(e *standEnv, r *checkReport) {
 		}
 		return nil
 	})
+
+	r.run("sensitive", "ops bash refuses symlink, procfs and hardlink aliases over SSH", func() error {
+		dir, err := e.localDir("ops-alias-")
+		if err != nil {
+			return err
+		}
+		h, err := newOpsStandHarness(e, dir, "", nil, nil)
+		if err != nil {
+			return err
+		}
+		defer h.close()
+		provider, err := h.toolbox.Provider()
+		if err != nil {
+			return err
+		}
+		cases := []struct {
+			command string
+			rule    string
+		}{
+			{"cat " + aliasPath, "sensitive-read-env"},
+			{"cat " + hardlinkPath, "sensitive-read-hardlink"},
+			{"sudo -n cat /proc/self/root/etc/shadow", "sensitive-read-system"},
+			{"cat < /proc/self/root/etc/shadow", "sensitive-read-system"},
+			{"grep -R . " + sub, "unknown-command"},
+		}
+		for _, tc := range cases {
+			_, err := provider.Execute(e.ctx, "bash", mustJSON(map[string]string{"command": tc.command}))
+			if err := errContains(err, "command requires a plan: ", tc.rule); err != nil {
+				return fmt.Errorf("bash %q: %w", tc.command, err)
+			}
+		}
+		events, err := readEvents(h.journalPath)
+		if err != nil {
+			return err
+		}
+		for _, event := range events {
+			if event.Type == journal.TypeCommand && event.ExitCode != nil && *event.ExitCode == 0 &&
+				(strings.HasPrefix(event.Content, "cat ") || strings.Contains(event.Content, "/bin/bash")) {
+				return fmt.Errorf("alias command executed or journaled: %+v", event)
+			}
+		}
+		return nil
+	})
+
+	r.run("sensitive", "verify bash refuses symlink and procfs aliases over SSH", func() error {
+		dir, err := e.localDir("verify-alias-")
+		if err != nil {
+			return err
+		}
+		h, err := newVerifyStandHarness(e, dir, "", nil, nil)
+		if err != nil {
+			return err
+		}
+		defer h.close()
+		provider, err := h.toolbox.Provider()
+		if err != nil {
+			return err
+		}
+		for _, tc := range []struct {
+			command string
+			rule    string
+		}{
+			{"cat " + aliasPath, "sensitive-read-env"},
+			{"cat < /proc/self/root/etc/shadow", "sensitive-read-system"},
+		} {
+			_, err := provider.Execute(e.ctx, "bash", mustJSON(map[string]string{"command": tc.command}))
+			if err := errContains(err, "command requires a plan: ", tc.rule); err != nil {
+				return fmt.Errorf("verify bash %q: %w", tc.command, err)
+			}
+		}
+		events, err := readEvents(h.journalPath)
+		if err != nil {
+			return err
+		}
+		for _, event := range events {
+			if event.Type == journal.TypeCommand && event.ExitCode != nil && *event.ExitCode == 0 &&
+				(strings.HasPrefix(event.Content, "cat ") || strings.Contains(event.Content, "/bin/bash")) {
+				return fmt.Errorf("verify alias command executed or journaled: %+v", event)
+			}
+		}
+		return nil
+	})
 }
 
 func checkGateResult(got gate.Result, class gate.Class, rule, cause string) error {
@@ -784,13 +876,26 @@ func assertSingleCommandEvent(path string, actor journal.Actor, content string) 
 	if err != nil {
 		return err
 	}
-	if len(events) != 1 {
-		return fmt.Errorf("journal has %d events, want 1: %+v", len(events), events)
+	var executed []journal.Event
+	preflights := 0
+	for _, event := range events {
+		if event.Type != journal.TypeCommand || event.Actor != actor ||
+			event.ExitCode == nil || *event.ExitCode != 0 {
+			return fmt.Errorf("journal event = %+v, want command by %s with exit 0", event, actor)
+		}
+		if strings.HasPrefix(event.Content, "readlink -f -- ") ||
+			strings.HasPrefix(event.Content, "stat -L -c ") ||
+			strings.HasPrefix(event.Content, "sudo -n -u ") {
+			preflights++
+			continue
+		}
+		executed = append(executed, event)
 	}
-	event := events[0]
-	if event.Type != journal.TypeCommand || event.Actor != actor || event.Content != content ||
-		event.ExitCode == nil || *event.ExitCode != 0 {
-		return fmt.Errorf("journal event = %+v, want command by %s %q", event, actor, content)
+	if preflights == 0 {
+		return fmt.Errorf("journal has no read guard preflight: %+v", events)
+	}
+	if len(executed) != 1 || executed[0].Content != content {
+		return fmt.Errorf("journal executed commands = %+v, want only %q", executed, content)
 	}
 	return nil
 }

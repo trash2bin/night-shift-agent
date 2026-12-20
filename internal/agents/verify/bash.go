@@ -44,6 +44,15 @@ func (t *Toolbox) bash(ctx context.Context, _ string, in BashInput) (BashOutput,
 		t.noteCode(shared.GateRefusalNote("command", result, in.Command))
 		return BashOutput{}, shared.GateRefusal(result)
 	}
+	refusal, refused, err := t.readGuard(timeout).Check(ctx, in.Command)
+	if err != nil {
+		return BashOutput{}, err
+	}
+	if refused {
+		t.logger.Warn("read path refused", "task", string(t.taskID), "rule", refusal.Rule, "cause", refusal.Cause)
+		t.noteCode(shared.GateRefusalNote("command", refusal, in.Command))
+		return BashOutput{}, shared.GateRefusal(refusal)
+	}
 	res, err := t.readCommand(ctx, in.Command, timeout)
 	if err != nil {
 		return BashOutput{}, err

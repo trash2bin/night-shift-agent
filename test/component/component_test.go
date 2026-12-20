@@ -342,9 +342,21 @@ func TestComponentVerifyToolsReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 1 || events[0].Actor != journal.ActorVerify ||
-		events[0].Type != journal.TypeCommand || events[0].ExitCode == nil || *events[0].ExitCode != 0 {
-		t.Fatalf("verify read journal = %+v", events)
+	var executed []journal.Event
+	preflights := 0
+	for _, ev := range events {
+		if ev.Actor != journal.ActorVerify || ev.Type != journal.TypeCommand ||
+			ev.ExitCode == nil || *ev.ExitCode != 0 {
+			t.Fatalf("verify read journal = %+v", events)
+		}
+		if isReadGuardPreflight(ev.Content) {
+			preflights++
+			continue
+		}
+		executed = append(executed, ev)
+	}
+	if preflights == 0 || len(executed) != 1 || executed[0].Content != "cat -- "+remotePath {
+		t.Fatalf("verify read journal = %+v, want preflights and cat -- %s", events, remotePath)
 	}
 
 	mutating := fmt.Sprintf(`{"command":"sed -i 's/verify/changed/' %s"}`, remotePath)
@@ -973,4 +985,10 @@ func TestComponentBinaryTamperedAfterApprovalIsStale(t *testing.T) {
 			t.Fatalf("mode changed err = %v, want ErrPlanStale", err)
 		}
 	})
+}
+
+func isReadGuardPreflight(content string) bool {
+	return strings.HasPrefix(content, "readlink -f -- ") ||
+		strings.HasPrefix(content, "stat -L -c ") ||
+		strings.HasPrefix(content, "sudo -n -u ")
 }

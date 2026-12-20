@@ -152,3 +152,11 @@ func (t *Toolbox) noteCode(text string) {
 func (t *Toolbox) resolveTimeout(timeoutMS *int) (time.Duration, error) {
 	return shared.ResolveTimeout(timeoutMS, t.limits.CommandTimeout, t.limits.CommandTimeoutMax)
 }
+
+func (t *Toolbox) readGuard(timeout time.Duration) shared.ReadGuard {
+	return shared.ReadGuard{
+		TaskID: t.taskID, Actor: journal.ActorVerify,
+		Classifier: shared.AsReadClassifier(t.classifier),
+		Reader:     t.reader, Recorder: t.recorder, Timeout: timeout, OutputCap: t.limits.ReadOutputCap,
+	}
+}

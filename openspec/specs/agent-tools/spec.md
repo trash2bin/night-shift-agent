@@ -13,7 +13,7 @@ SHALL Отказы `bash` в ops- и verify-сессиях содержат пр
 классификатора: для `mutate` — `command requires a plan: <rule>: <cause>`, для `forbidden` —
 `command is forbidden by rule <rule>: <cause>`. Причина — однострочная, не длиннее 120 рун; для
 правил без причины допускается только имя правила. Команда при отказе не исполняется, записей
-`type: command` в журнале нет; отказ не зависит от состояния задачи и одобрения.
+`type: command` о ней в журнале нет; отказ не зависит от состояния задачи и одобрения.
 
 #### Scenario: Мутирующая вложенная команда через bash
 
@@ -137,17 +137,18 @@ SHALL `execute_plan_action` для `command` запускает `Preview.Resolve
 SHALL `bash` ops- и verify-сессий, `target_read` ops/verify и мост `run_script` вызывают
 классификатор с политикой `sensitive_reads`: при режиме `plan` чтение даёт отказ `command requires
 a plan: <rule>: <cause>`, при `forbid` — `command is forbidden by rule <rule>: <cause>`. Команда не
-исполняется, запись `type: command` в журнал не добавляется, вывод не возвращается модели.
+исполняется, запись `type: command` о самой команде в журнал не добавляется, вывод не возвращается
+модели.
 
 #### Scenario: Ops читает .env вне плана
 
 - **WHEN** ops-модель вызвала `bash` с `sudo -n cat /etc/store-app/store-app.env` или `cat .env`
-- **THEN** команда не исполнена, модель получила отказ с правилом чувствительного чтения и путём, в журнале нет новой записи `command`
+- **THEN** команда не исполнена, модель получила отказ с правилом чувствительного чтения и путём, в журнале нет записи об исходной команде
 
 #### Scenario: Verify и мост target_read
 
 - **WHEN** verify-сессия вызывает `bash` с `cat .env` или `run_script` делает `target_read("cat .env")`
-- **THEN** оба вызова отклонены до исполнения, команда не попала в журнал, мост не вернул содержимое
+- **THEN** оба вызова отклонены до исполнения, исходная команда не попала в журнал, мост не вернул содержимое
 
 #### Scenario: Правило forbid
 
@@ -157,7 +158,31 @@ a plan: <rule>: <cause>`, при `forbid` — `command is forbidden by rule <rul
 #### Scenario: Относительный выход через ..
 
 - **WHEN** `bash` или `target_read` получает `sudo -n cat ../../etc/shadow` без известного cwd
-- **THEN** команда отклонена с `sensitive-read-dynamic` до исполнения и не попала в журнал
+- **THEN** команда отклонена с `sensitive-read-dynamic` до исполнения и не попала в журнал как исполненная
+
+### Requirement: Preflight-проверка путей чтения
+
+SHALL Перед read-only `bash`/`target_read` статические пути чтения проверяются на target:
+`readlink -f --` канонизирует путь от эффективного пользователя, `stat -L` отклоняет regular file
+с `nlink > 1`; динамические и неразрешимые пути дают отказ fail-closed. Служебные
+preflight-чтения (`readlink`, `stat`, `pwd`) пишутся в журнал как `command` с actor сессии и
+`exit_code`; исходная команда при отказе не исполняется, её вывод не возвращается, запись
+`command` о ней не добавляется.
+
+#### Scenario: Симлинк-алиас на секрет
+
+- **WHEN** `bash` получил `cat /tmp/alias`, а `readlink -f -- /tmp/alias` вернул `/etc/shadow`
+- **THEN** команда отклонена `sensitive-read-system`, в журнале есть preflight `readlink`, записи `cat /tmp/alias` нет
+
+#### Scenario: Hardlink-алиас
+
+- **WHEN** read-путь указывает на regular file с `nlink > 1`
+- **THEN** команда отклонена `sensitive-read-hardlink`, исходная команда не исполнена и не записана
+
+#### Scenario: Рекурсивный grep
+
+- **WHEN** `bash` получил `grep -R . /home/ops` или `grep -r ...`
+- **THEN** команда отклонена как не-read до обращения к target, рекурсивный поиск по каталогу не исполняется
 
 ### Requirement: submit_verdict принимает исход проверки
 

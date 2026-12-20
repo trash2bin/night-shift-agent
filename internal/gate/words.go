@@ -11,10 +11,11 @@ import (
 )
 
 type arg struct {
-	value        string
-	raw          string
-	static       bool
-	substitution bool
+	value           string
+	raw             string
+	static          bool
+	substitution    bool
+	optionExpansion bool
 }
 
 func argsFromWords(words []*syntax.Word) []arg {
@@ -25,9 +26,42 @@ func argsFromWords(words []*syntax.Word) []arg {
 		if !ok {
 			args[i].raw = wordSource(word)
 			args[i].substitution = onlyCommandSubstitution(word)
+			args[i].optionExpansion = wordCanExpandToOption(word)
 		}
 	}
 	return args
+}
+
+// wordCanExpandToOption сообщает, что параметр с default/alternate значением может
+// раскрыться в строку с ведущим '-' или несколькими словами (например, ${X:--R .}).
+func wordCanExpandToOption(w *syntax.Word) bool {
+	if w == nil {
+		return false
+	}
+	for _, part := range w.Parts {
+		switch p := part.(type) {
+		case *syntax.ParamExp:
+			if p.Exp == nil {
+				continue
+			}
+			if p.Exp.Word == nil {
+				return true
+			}
+			value, ok := wordValue(p.Exp.Word)
+			if !ok {
+				return true
+			}
+			value = strings.TrimSpace(value)
+			if strings.HasPrefix(value, "-") || strings.ContainsAny(value, " \t") {
+				return true
+			}
+		case *syntax.DblQuoted:
+			if wordCanExpandToOption(&syntax.Word{Parts: p.Parts}) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func onlyCommandSubstitution(w *syntax.Word) bool {

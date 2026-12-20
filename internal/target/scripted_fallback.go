@@ -56,16 +56,19 @@ func defaultResolutionFallback(regular map[string]bool) ScriptedFallback {
 			}
 			return Result{ExitCode: 0, Stdout: []byte(target + "\n")}, true, nil
 		}
-		if len(rest) >= 4 && rest[0] == "stat" && rest[1] == "-c" {
-			target := lastArg(rest)
+		if target, format, ok := statQuery(rest); ok {
+			target = path.Clean(target)
 			if knownFakeFile(target, regular) {
-				switch rest[2] {
+				switch format {
 				case "%F %a %d %i":
 					mode := "644"
 					if isFakeBinary(target) {
 						mode = "755"
 					}
 					out := fmt.Sprintf("regular file %s 1 %d\n", mode, fakeInode(target))
+					return Result{ExitCode: 0, Stdout: []byte(out)}, true, nil
+				case "%F %h %d %i":
+					out := fmt.Sprintf("regular file 1 1 %d\n", fakeInode(target))
 					return Result{ExitCode: 0, Stdout: []byte(out)}, true, nil
 				case "%F":
 					return Result{ExitCode: 0, Stdout: []byte("regular file\n")}, true, nil
@@ -79,13 +82,20 @@ func defaultResolutionFallback(regular map[string]bool) ScriptedFallback {
 					return Result{ExitCode: 0, Stdout: []byte(mode + "\n")}, true, nil
 				}
 			}
-			switch rest[2] {
+			switch format {
 			case "%F":
 				if target == "/tmp" || target == "/home/ops" {
 					return Result{ExitCode: 0, Stdout: []byte("directory\n")}, true, nil
 				}
 				stderr := "stat: cannot stat '" + target + "': No such file or directory\n"
 				return Result{ExitCode: 1, Stderr: []byte(stderr)}, true, nil
+			case "%F %h %d %i":
+				if target == "/tmp" || target == "/home/ops" {
+					out := fmt.Sprintf("directory 2 1 %d\n", fakeInode(target))
+					return Result{ExitCode: 0, Stdout: []byte(out)}, true, nil
+				}
+				out := fmt.Sprintf("regular file 1 1 %d\n", fakeInode(target))
+				return Result{ExitCode: 0, Stdout: []byte(out)}, true, nil
 			case "%F %a %d %i", "%d:%i", "%a":
 				return Result{ExitCode: 1}, true, nil
 			}
@@ -184,6 +194,20 @@ func stripSudoPrefix(argv []string) (rest []string, user string, sudo bool) {
 		i = len(argv)
 	}
 	return argv[i:], user, true
+}
+
+func statQuery(argv []string) (target, format string, ok bool) {
+	if len(argv) < 4 || argv[0] != "stat" {
+		return "", "", false
+	}
+	index := 1
+	if argv[index] == "-L" {
+		index++
+	}
+	if index+1 >= len(argv) || argv[index] != "-c" {
+		return "", "", false
+	}
+	return lastArg(argv), argv[index+1], true
 }
 
 func lastArg(argv []string) string {

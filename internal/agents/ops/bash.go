@@ -48,6 +48,15 @@ func (t *Toolbox) bash(ctx context.Context, _ string, in BashInput) (out BashOut
 		t.noteCode(shared.GateRefusalNote("command", result, in.Command))
 		return BashOutput{}, shared.GateRefusal(result)
 	}
+	refusal, refused, err := t.readGuard(timeout).Check(ctx, in.Command)
+	if err != nil {
+		return BashOutput{}, err
+	}
+	if refused {
+		t.logger.Warn("read path refused", "task", string(t.taskID), "rule", refusal.Rule, "cause", refusal.Cause)
+		t.noteCode(shared.GateRefusalNote("command", refusal, in.Command))
+		return BashOutput{}, shared.GateRefusal(refusal)
+	}
 	res, err := t.readCommand(ctx, in.Command, timeout)
 	if err != nil {
 		return BashOutput{}, err
@@ -89,6 +98,15 @@ func (t *Toolbox) targetRead(ctx context.Context, command string) (sandbox.ReadR
 		t.logger.Warn("target_read rejected by gate", "task", string(t.taskID), "rule", result.Rule, "cause", result.Cause)
 		t.noteCode(shared.GateRefusalNote("target_read", result, command))
 		return sandbox.ReadResult{}, shared.GateRefusal(result)
+	}
+	refusal, refused, err := t.readGuard(t.limits.CommandTimeout).Check(ctx, command)
+	if err != nil {
+		return sandbox.ReadResult{}, err
+	}
+	if refused {
+		t.logger.Warn("target_read path refused", "task", string(t.taskID), "rule", refusal.Rule, "cause", refusal.Cause)
+		t.noteCode(shared.GateRefusalNote("target_read", refusal, command))
+		return sandbox.ReadResult{}, shared.GateRefusal(refusal)
 	}
 	t.logger.Info("target_read", "task", string(t.taskID), "command", shared.TruncateRunes(command, shared.ArgsSummaryMaxRunes))
 	res, err := t.readCommand(ctx, command, t.limits.CommandTimeout)

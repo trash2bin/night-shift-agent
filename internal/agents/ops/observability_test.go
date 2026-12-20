@@ -94,21 +94,29 @@ func TestChangeLockWaitVisible(t *testing.T) {
 		_, err := provider.Execute(ctx, "execute_plan_action", json.RawMessage(`{"plan_id":"7-1","index":1}`))
 		done <- err
 	}()
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(2 * time.Second)
 	waited := false
+	logged := false
 	for time.Now().Before(deadline) {
 		for _, ev := range h.events.snapshot() {
 			if ev.Phase == "lock_wait" {
 				waited = true
 			}
 		}
-		if waited {
+		// Ждём не только событие ops-тула, но и лог исполнителя: только после него
+		// ExecuteAction действительно стоит в Acquire, иначе освобождение замка
+		// гоняет тест с логом «change lock wait».
+		logged = strings.Contains(h.logBuf.String(), "change lock wait")
+		if waited && logged {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	if !waited {
 		t.Fatal("lock wait event not emitted")
+	}
+	if !logged {
+		t.Fatal("executor did not log change lock wait before release")
 	}
 	if err := h.lock.Release("target", "8"); err != nil {
 		t.Fatal(err)

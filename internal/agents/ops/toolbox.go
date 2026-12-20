@@ -242,6 +242,14 @@ func (t *Toolbox) resolveTimeout(timeoutMS *int) (time.Duration, error) {
 	return shared.ResolveTimeout(timeoutMS, t.limits.CommandTimeout, t.limits.CommandTimeoutMax)
 }
 
+func (t *Toolbox) readGuard(timeout time.Duration) shared.ReadGuard {
+	return shared.ReadGuard{
+		TaskID: t.taskID, Actor: journal.ActorOps,
+		Classifier: shared.AsReadClassifier(t.classifier),
+		Reader:     t.reader, Recorder: t.recorder, Timeout: timeout, OutputCap: t.limits.ReadOutputCap,
+	}
+}
+
 func (t *Toolbox) readCommand(ctx context.Context, command string, timeout time.Duration) (target.Result, error) {
 	return shared.ReadCommand(ctx, shared.ReadOptions{
 		TaskID: t.taskID, Actor: journal.ActorOps, Command: command, Timeout: timeout,

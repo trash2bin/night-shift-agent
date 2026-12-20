@@ -38,6 +38,15 @@ func (t *Toolbox) targetRead(ctx context.Context, command string) (sandbox.ReadR
 		t.noteCode(shared.GateRefusalNote("target_read", result, command))
 		return sandbox.ReadResult{}, shared.GateRefusal(result)
 	}
+	refusal, refused, err := t.readGuard(t.limits.CommandTimeout).Check(ctx, command)
+	if err != nil {
+		return sandbox.ReadResult{}, err
+	}
+	if refused {
+		t.logger.Warn("target_read path refused", "task", string(t.taskID), "rule", refusal.Rule, "cause", refusal.Cause)
+		t.noteCode(shared.GateRefusalNote("target_read", refusal, command))
+		return sandbox.ReadResult{}, shared.GateRefusal(refusal)
+	}
 	t.logger.Info("target_read", "task", string(t.taskID), "command", shared.TruncateRunes(command, shared.ArgsSummaryMaxRunes))
 	res, err := t.readCommand(ctx, command, t.limits.CommandTimeout)
 	if err != nil {

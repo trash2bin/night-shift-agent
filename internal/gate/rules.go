@@ -31,6 +31,7 @@ type Rule struct {
 	ArgvPrefix      []string  `json:"argv_prefix"`
 	RequireFlagsAny []string  `json:"require_flags_any,omitempty"`
 	DenyFlags       []string  `json:"deny_flags,omitempty"`
+	RecursiveFlags  []string  `json:"recursive_flags,omitempty"`
 	DenyArgs        []string  `json:"deny_args,omitempty"`
 	MinArgs         int       `json:"min_args,omitempty"`
 	MaxArgs         *int      `json:"max_args,omitempty"`
@@ -129,7 +130,7 @@ func validateRule(rule *Rule, seen map[string]bool) error {
 		return fmt.Errorf("rule %q: min_args exceeds max_args", rule.Name)
 	}
 	for _, group := range [][]string{
-		rule.RequireFlagsAny, rule.DenyFlags, rule.DenyArgs,
+		rule.RequireFlagsAny, rule.DenyFlags, rule.RecursiveFlags, rule.DenyArgs,
 		rule.ValueFlags, rule.URLValueFlags,
 	} {
 		if slices.Contains(group, "") {
@@ -237,6 +238,10 @@ func matchesConditions(rule Rule, rest []arg) bool {
 	if len(rule.DenyFlags) > 0 && anyFlagPresent(rest, rule.DenyFlags) {
 		return false
 	}
+	if len(rule.RecursiveFlags) > 0 &&
+		(anyFlagPresent(rest, rule.RecursiveFlags) || anyOptionExpansion(rest) || anySubstitution(rest)) {
+		return false
+	}
 	if len(rule.DenyFlags) > 0 && hasUnknownLongFlag(rest, rule) {
 		return false
 	}
@@ -288,6 +293,24 @@ func hasUnknownLongFlag(args []arg, rule Rule) bool {
 		if !slices.ContainsFunc(known, func(flag string) bool {
 			return flagMatches(a.value, flag)
 		}) {
+			return true
+		}
+	}
+	return false
+}
+
+func anyOptionExpansion(args []arg) bool {
+	for _, a := range args {
+		if a.optionExpansion {
+			return true
+		}
+	}
+	return false
+}
+
+func anySubstitution(args []arg) bool {
+	for _, a := range args {
+		if a.substitution {
 			return true
 		}
 	}

@@ -112,6 +112,14 @@
       "argv_prefix": [
         "grep"
       ],
+      "recursive_flags": [
+        "-r",
+        "-R",
+        "--recursive",
+        "--dereference-recursive",
+        "-d",
+        "--directories"
+      ],
       "value_flags": [
         "-e",
         "--regexp",

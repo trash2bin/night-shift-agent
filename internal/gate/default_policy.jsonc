@@ -165,6 +165,13 @@
         "mode": "plan"
       },
       {
+        "rule": "sensitive-read-proc-environ",
+        "suffixes": [
+          "/environ"
+        ],
+        "mode": "plan"
+      },
+      {
         "rule": "sensitive-read-ssh-key",
         "basenames": [
           "id_rsa",

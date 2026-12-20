@@ -326,12 +326,13 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   `timed_out: true`, возврат уже полученного вывода; класс `mutate` — отказ
   `command requires a plan: <rule>: <cause>`, класс `forbidden` — отказ
   `command is forbidden by rule <rule>: <cause>` (при пустой причине суффикс опускается). Причина —
-  однострочная, не длиннее 120 рун, из `Result.Cause`; команда при отказе не исполняется и не
-  пишется в журнал `command`; те же правило и причина идут в `slog` (`rule`, `cause`) и заметку
+  однострочная, не длиннее 120 рун, из `Result.Cause`; команда при отказе не исполняется и
+  запись `command` о ней не пишется (служебные preflight-чтения путей записываются как `command` с
+  actor сессии и `exit_code`); те же правило и причина идут в `slog` (`rule`, `cause`) и заметку
   памяти `source: code`. Verify-тул `bash` и мост `target_read` (ops и verify) возвращают тот же
   формат. Чтение чувствительного файла по `sensitive_reads` даёт тот же отказ: режим `plan` —
   `command requires a plan: <rule>: <path>`, режим `forbid` — `command is forbidden by rule
-  <rule>: <path>`; команда не исполняется и в журнал не пишется. Вывод ограничен
+  <rule>: <path>`; исходная команда не исполняется и в журнал не пишется. Вывод ограничен
   `read_output_cap`.
 - `start_plan`: открывает черновик плана задачи; необязательный `title` — имя плана (обрезается
   кодом до 200 символов). Повторный вызов при открытом черновике — ошибка `draft_open:`.
@@ -962,7 +963,9 @@ Read-правила, читающие файлы (`ls`, `cat`, `head`, `tail`, `
 метаданные `path_args` (`pattern`, `pattern_flags`, `path_flags`); по ним операнды проверяются
 правилами `sensitive_reads`, включая значения `path_flags` (например, `grep -f FILE`,
 `openssl x509 -in`, `openssl s_client -key/-cert/-CAfile/-CApath`, `systemd-analyze cat-config`,
-`nginx` позиционные/`-p`). Обычные нечувствительные пути и формы без путей сохраняют класс `read`.
+`nginx` позиционные/`-p`). `read-grep` отклоняет рекурсивные флаги `-r`/`-R`/`--recursive`/
+`--dereference-recursive`/`-d`/`--directories`: рекурсивный `grep` не получает класс `read` и
+требует плана. Обычные нечувствительные пути и формы без путей сохраняют класс `read`.
 
 Снятие обёрток (`wrapper-*`):
 
@@ -1151,8 +1154,8 @@ fail-closed причину. `command -v/-V` и lookup-действия поме�
   путь нормализуется `path.Clean`; `forbid` сильнее `plan`. Встроенная политика содержит
   правила для `.env`/`.env.*`/`*.env`, `/etc/shadow` и `/etc/shadow-`, `/etc/gshadow` и
   `/etc/gshadow-`, `/etc/passwd` и `/etc/passwd-`, `/etc/group` и `/etc/group-`, `/etc/sudoers*`,
-  `/root` и `/root/**`, `/var/backups/**`, приватных SSH-ключей и типовых секретных файлов
-  с режимом `plan`. Правило валидируется: непустое имя и шаблоны, известный режим, корректный
+  `/root` и `/root/**`, `/var/backups/**`, `/proc/*/environ`, приватных SSH-ключей и типовых
+  секретных файлов с режимом `plan`. Правило валидируется: непустое имя и шаблоны, известный режим, корректный
   glob, уникальное имя; ошибка останавливает загрузку (битый внешний файл не заменяет прошлый
   движок). Внешний `gate_policy` — полная замена: без раздела `sensitive_reads` правил нет.
 - `env`: `unsafe_vars`, `safe_vars`, `safe_prefixes`.

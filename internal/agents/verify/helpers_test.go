@@ -28,6 +28,12 @@ import (
 type defaultClassifier struct{}
 
 func (defaultClassifier) Classify(command string) gate.Result { return gate.Classify(command) }
+func (defaultClassifier) AnalyzeShellReads(command, cwd string) gate.ReadAnalysis {
+	return gate.AnalyzeShellReads(command, cwd)
+}
+func (defaultClassifier) SensitiveReadPath(raw string) gate.Result {
+	return gate.SensitiveReadPath(raw)
+}
 
 type testCoordinator struct {
 	mu   sync.Mutex
@@ -148,6 +154,7 @@ type verifyHarness struct {
 	writer      *journal.Writer
 	sessions    *testSessionStore
 	sandbox     *fakeSandbox
+	scripted    *target.Scripted
 	toolbox     *Toolbox
 }
 
@@ -179,10 +186,11 @@ func newVerifyHarness(t *testing.T, task domain.Task, entries ...target.Scripted
 	if err != nil {
 		t.Fatal(err)
 	}
+	scripted := target.NewScripted(entries).SetFallback(target.DefaultResolutionFallback())
 	toolbox, err := NewToolbox(Options{
 		TaskID: task.ID, Host: "target", Coordinator: coord,
 		OpsConversationID: "ops-conv",
-		Classifier:        defaultClassifier{}, Reader: target.NewScripted(entries),
+		Classifier:        defaultClassifier{}, Reader: scripted,
 		Journal: writer, Outputs: outputs, SessionStore: sessions, Sandbox: sb,
 		Memory: mem,
 		Limits: Limits{
@@ -196,7 +204,8 @@ func newVerifyHarness(t *testing.T, task domain.Task, entries ...target.Scripted
 	}
 	return &verifyHarness{
 		dir: dir, repo: repo, coord: coord, journalPath: journalPath,
-		outputs: outputs, writer: writer, sessions: sessions, sandbox: sb, toolbox: toolbox,
+		outputs: outputs, writer: writer, sessions: sessions, sandbox: sb,
+		scripted: scripted, toolbox: toolbox,
 	}
 }
 
