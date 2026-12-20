@@ -129,3 +129,23 @@ func TestUntrustedMarkerCannotBeBrokenByNote(t *testing.T) {
 		t.Fatalf("untrusted payload broke wrapper: %s", untrusted)
 	}
 }
+
+func TestVerifyOutcomeGuidanceInPrompts(t *testing.T) {
+	verify := VerifySystem()
+	for _, want := range []string{
+		"unachievable", "refused", "read_ops_session", "ok false", "remarks", "explicit", "Waiting for approval",
+	} {
+		if !strings.Contains(verify, want) {
+			t.Errorf("verify system prompt missing %q: %s", want, verify)
+		}
+	}
+	desc := SubmitVerdictDescription()
+	for _, want := range []string{
+		"passed", "failed", "unachievable", "refused", "read_ops_session", "remarks", "explicit",
+		"Waiting for approval", "all checks to pass",
+	} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("submit_verdict description missing %q: %s", want, desc)
+		}
+	}
+}

@@ -60,9 +60,14 @@ func runServeOn(ctx context.Context, cfgPath string, logger *slog.Logger, listen
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(cfg.StateDir, 0o755); err != nil {
-		return fmt.Errorf("state dir %s: %w", cfg.StateDir, err)
+	stateDir, err := config.PrepareStateDirCanonical(cfg.StateDir)
+	if err != nil {
+		return err
 	}
+	if cfg.ControlSocket == filepath.Join(cfg.StateDir, "control.sock") {
+		cfg.ControlSocket = filepath.Join(stateDir, "control.sock")
+	}
+	cfg.StateDir = stateDir
 	if err := os.MkdirAll(filepath.Dir(cfg.JournalPath), 0o755); err != nil {
 		return fmt.Errorf("journal dir: %w", err)
 	}

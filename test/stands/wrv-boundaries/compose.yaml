@@ -1,0 +1,28 @@
+# compose.yaml: детерминированный target-стенд границ записи/чтения/verify с SSH и sudo.
+services:
+  target:
+    image: night-shift-stand-target:latest
+    build:
+      context: ../../../lab/target
+      dockerfile: Dockerfile
+    hostname: wrv-target
+    privileged: true
+    cgroup: host
+    stop_signal: SIGRTMIN+3
+    stop_grace_period: 15s
+    command: ["/sbin/init"]
+    ports:
+      - "127.0.0.1:${WRV_SSH_PORT:-2223}:22"
+    secrets:
+      - lab_authorized_key
+    networks:
+      target_net:
+        aliases:
+          - wrv-target
+
+networks:
+  target_net:
+
+secrets:
+  lab_authorized_key:
+    file: ${STAND_LAB_SSH_PUBKEY_HOST:-../../../secrets/lab_key.pub}

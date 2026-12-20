@@ -109,7 +109,11 @@
             {{if eq .State "done"}}
               {{if .Verdict}}<span data-i18n="summary.passedChecks" data-i18n-count="{{len .Verdict.Checks}}">Passed checks: {{len .Verdict.Checks}}</span>{{else}}<span data-i18n="summary.verified">Verified successfully</span>{{end}}
             {{else if eq .State "failed"}}
-              <span data-i18n="summary.failed">Task failed</span>
+              {{if or (eq .Failed "unachievable") (eq .Failed "refused")}}
+                <span class="outcome-badge outcome-badge-{{.Failed}}" data-outcome="{{.Failed}}" data-i18n="verify.{{.Failed}}">{{if eq .Failed "unachievable"}}Unachievable{{else}}Refused{{end}}</span> &middot; <code>{{.Failed}}</code>
+              {{else}}
+                <span data-i18n="summary.failed">Task failed</span>
+              {{end}}
             {{else}}
               {{.Message}}
             {{end}}

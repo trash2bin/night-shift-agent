@@ -48,6 +48,15 @@
     </section>
     {{end}}
     {{if eq .View.State "failed"}}
+    {{if or (eq .View.Failed "unachievable") (eq .View.Failed "refused")}}
+    <section class="outcome outcome-failed outcome-{{.View.Failed}}" data-outcome="{{.View.Failed}}" aria-label="Result">
+      <span class="outcome-mark" aria-hidden="true">{{if eq .View.Failed "unachievable"}}!{{else}}×{{end}}</span>
+      <div>
+        <p class="eyebrow"><span class="outcome-badge outcome-badge-{{.View.Failed}}" data-outcome="{{.View.Failed}}" data-i18n="verify.{{.View.Failed}}">{{if eq .View.Failed "unachievable"}}Unachievable{{else}}Refused{{end}}</span> &middot; <code>{{.View.Failed}}</code></p>
+        <p class="outcome-title">{{.View.Message}}</p>
+      </div>
+    </section>
+    {{else}}
     <section class="outcome outcome-failed" aria-label="Result">
       <span class="outcome-mark" aria-hidden="true">!</span>
       <div>
@@ -55,6 +64,7 @@
         <p class="outcome-title">{{.View.Message}}</p>
       </div>
     </section>
+    {{end}}
     {{end}}
 
     {{if eq .View.State "awaiting_reply"}}
@@ -131,7 +141,15 @@
           {{if .Preview.RiskTags}}
           <div class="meta-line">
             <span class="field-label" data-i18n="action.riskTags">risk_tags</span>
-            <ul class="risk-tags">{{range .Preview.RiskTags}}<li class="tag"{{if eq . "target_script"}} data-i18n="risk.target_script"{{else if eq . "executable_write"}} data-i18n="risk.executable_write" data-i18n-title="risk.executable_write"{{end}}>{{.}}</li>{{end}}</ul>
+            <ul class="risk-tags">{{range .Preview.RiskTags}}<li class="tag"{{if eq . "target_script"}} data-i18n="risk.target_script"{{else if eq . "executable_write"}} data-i18n="risk.executable_write" data-i18n-title="risk.executable_write"{{else if eq . "secret_read"}} data-i18n="risk.secret_read" data-i18n-title="risk.secret_read"{{end}}>{{.}}</li>{{end}}</ul>
+          </div>
+          {{end}}
+
+          {{if .Preview.SensitiveReads}}
+          <div class="warning sensitive-read-warning" role="note" data-sensitive-reads="{{join .Preview.SensitiveReads ", "}}">
+            <strong data-i18n="risk.secret_read">secret_read</strong>
+            <p data-i18n="action.sensitiveReadWarning">This action reads a sensitive file. Its content is not shown here.</p>
+            <ul class="sensitive-read-list">{{range .Preview.SensitiveReads}}<li><code>{{.}}</code></li>{{end}}</ul>
           </div>
           {{end}}
 
@@ -230,9 +248,10 @@
       </div>
       {{if .Rounds}}
       {{range .Rounds}}
-      <article class="verdict" data-round="{{.Round}}" data-ok="{{.OK}}">
+      {{$outcome := printf "%s" .EffectiveOutcome}}
+      <article class="verdict" data-round="{{.Round}}" data-ok="{{.OK}}" data-outcome="{{$outcome}}">
         <header class="verdict-head">
-          <span class="verdict-badge" data-i18n="{{if .OK}}verify.passed{{else}}verify.failed{{end}}">{{if .OK}}✓ Passed{{else}}✗ Failed{{end}}</span>
+          <span class="verdict-badge" data-outcome="{{$outcome}}" data-i18n="verify.{{$outcome}}">{{if eq $outcome "passed"}}✓ Passed{{else if eq $outcome "unachievable"}}! Unachievable{{else if eq $outcome "refused"}}× Refused{{else}}✗ Failed{{end}}</span>
       <h3 class="verdict-title" data-verify-round="{{.Round}}" data-ok="{{.OK}}">Round {{.Round}}</h3>
         </header>
         {{if .Checks}}

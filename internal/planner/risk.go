@@ -106,8 +106,8 @@ func commandRollback(argv []string) string {
 	return "no automatic rollback: command actions are not reversed; propose a new plan"
 }
 
-func fileWriteRiskTags(filePath string, newFile bool) []string {
-	tags := make([]string, 0, 2)
+func fileWriteRiskTags(filePath string, newFile, sensitive bool) []string {
+	tags := make([]string, 0, 3)
 	if newFile {
 		tags = append(tags, "new_file")
 	} else {
@@ -120,6 +120,9 @@ func fileWriteRiskTags(filePath string, newFile bool) []string {
 			break
 		}
 	}
+	if sensitive {
+		tags = append(tags, "secret_read")
+	}
 	return tags
 }
 
@@ -128,7 +131,7 @@ func planRisk(actions []domain.Action) domain.Risk {
 	for _, action := range actions {
 		for _, tag := range action.Preview.RiskTags {
 			switch tag {
-			case "service_restart", "data_write", "target_script", "executable_write":
+			case "service_restart", "data_write", "target_script", "executable_write", "secret_read":
 				return domain.RiskHigh
 			case "config_write", "file_overwrite", "new_file", "package_install":
 				risk = domain.RiskMedium

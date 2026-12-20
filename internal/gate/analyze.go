@@ -57,19 +57,22 @@ type WriteTarget struct {
 	Relative   bool     // исходный операнд относительный
 	Device     bool     // путь устройства
 	Stream     bool     // поток, а не файл
+	LinkKind   string   // symlink | hardlink для операций-ссылок
+	Sources    []string // абсолютные разрешённые источники ссылки
 }
 
 // результат разбора одного command-действия без запуска команд.
 type CommandAnalysis struct {
-	Original    []string
-	Effective   []string
-	Context     CommandContext
-	Executables []CommandExecutable
-	Targets     []WriteTarget
-	Reasons     []string // короткие машинные причины fail-closed
-	StdinFed    bool
-	Lookup      bool // command -v/sudo -l: исполнения команды нет
-	NeedsCwd    bool // относительный путь требует cwd target (pwd)
+	Original       []string
+	Effective      []string
+	Context        CommandContext
+	Executables    []CommandExecutable
+	Targets        []WriteTarget
+	Reasons        []string // короткие машинные причины fail-closed
+	StdinFed       bool
+	Lookup         bool     // command -v/sudo -l: исполнения команды нет
+	NeedsCwd       bool     // относительный путь требует cwd target (pwd)
+	SensitiveReads []string // пути чувствительных чтений из правил sensitive_reads
 }
 
 func (a *CommandAnalysis) addReason(format string, args ...any) {
@@ -132,6 +135,14 @@ func (e *Engine) AnalyzeCommand(argv []string, stdin, cwd string) CommandAnalysi
 		e.addWriteTarget(&res, side.ctx, cwd, "time", side.path, "write", false, false)
 	}
 	e.extractCommandTargets(&res, ctx, cwd, stdin != "")
+	reads, dynamic, needsCwd := e.sensitiveReadsFromEffective(res.Effective, ctx, cwd)
+	res.SensitiveReads = reads
+	if needsCwd {
+		res.NeedsCwd = true
+	}
+	for _, cause := range dynamic {
+		res.addReason("sensitive-read-dynamic: %s", cause)
+	}
 	return res
 }
 

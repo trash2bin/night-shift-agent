@@ -11,6 +11,9 @@ type callContext struct {
 	stdinFed   bool
 	privileged bool
 	depth      int
+	cwd        string // абсолютный cwd после обёрток с chdir
+	cwdChdir   bool   // обёртка меняла cwd
+	cwdUnknown bool   // cwd после chdir относительный/неизвестный
 }
 
 type walker struct {
@@ -84,6 +87,26 @@ func (w *walker) redirect(r *syntax.Redirect) {
 	if static && paths.isNetworkDevice(target) {
 		w.merge(Result{Class: Forbidden, Rule: "forbidden-network-device", Cause: cause})
 		return
+	}
+	if r.Op == syntax.RdrIn || r.Op == syntax.RdrInOut {
+		if !static || (static && hasPathExpansion(target)) {
+			if r.Op == syntax.RdrIn {
+				w.merge(Result{Class: Mutate, Rule: "sensitive-read-dynamic", Cause: cause})
+				return
+			}
+		} else if r.Op == syntax.RdrIn && !strings.HasPrefix(target, "/") && hasDotDot(target) {
+			w.merge(Result{Class: Mutate, Rule: "sensitive-read-dynamic", Cause: cause})
+			return
+		} else if match, ok := w.engine.policy.sensitiveRead(target); ok {
+			class := Mutate
+			if match.Mode == SensitiveReadModeForbid {
+				class = Forbidden
+			}
+			w.merge(Result{Class: class, Rule: match.Rule, Cause: match.Cause})
+			if r.Op == syntax.RdrIn {
+				return
+			}
+		}
 	}
 	if !writeRedirect(r) {
 		return

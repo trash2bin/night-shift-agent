@@ -39,6 +39,7 @@ type Classifier interface {
 	IsScriptCommand(argv []string) bool
 	AnalyzeCommand(argv []string, stdin, cwd string) gate.CommandAnalysis
 	ExecDirs() []string
+	SensitiveReadPath(raw string) gate.Result
 }
 
 // Зависимости планировщика; Reader нужен для предпросмотра и предусловий,
@@ -216,18 +217,18 @@ func (p *Planner) AddActions(
 
 	run := p.newRun(taskID)
 	knownRaw := writtenCollected(writtenPaths)
+	chainGroups := make([]chainGroup, 0, len(draft.Actions)+len(candidates))
 	for _, existing := range draft.Actions {
 		paths, err := run.actionPaths(ctx, existing)
 		if err != nil {
 			return AddResult{}, err
 		}
-		if existing.Kind == domain.ActionKindCommand {
-			paths, err = run.expandCommandPaths(ctx, paths)
-			if err != nil {
-				return AddResult{}, err
-			}
-		}
 		knownRaw = append(knownRaw, paths...)
+		group, err := run.actionTouches(ctx, existing, nil)
+		if err != nil {
+			return AddResult{}, err
+		}
+		chainGroups = append(chainGroups, group)
 	}
 	analyses := make([]gate.CommandAnalysis, len(candidates))
 	for i := range candidates {
@@ -242,15 +243,42 @@ func (p *Planner) AddActions(
 				return AddResult{}, err
 			}
 			analyses[i] = analysis
-			paths, err := run.expandCommandPaths(ctx, analysisCollectedPaths(analysis))
+		case domain.ActionKindFileWrite:
+			if err := p.checkFileWriteAction(action); err != nil {
+				return AddResult{}, err
+			}
+		}
+		var analysis *gate.CommandAnalysis
+		if action.Kind == domain.ActionKindCommand {
+			analysis = &analyses[i]
+		}
+		group, err := run.actionTouches(ctx, action, analysis)
+		if err != nil {
+			return AddResult{}, err
+		}
+		chainGroups = append(chainGroups, group)
+	}
+	if err := checkWriteChains(chainTouchLists(chainGroups)); err != nil {
+		return AddResult{}, err
+	}
+	canonicalGroups, err := run.canonicalChainGroups(ctx, chainGroups)
+	if err != nil {
+		return AddResult{}, err
+	}
+	if err := checkWriteChains(canonicalGroups); err != nil {
+		return AddResult{}, err
+	}
+	for i := range candidates {
+		action := candidates[i]
+		switch action.Kind {
+		case domain.ActionKindCommand:
+			paths, err := run.expandCommandPaths(
+				ctx, analysisCollectedPaths(analyses[i]), effectivePreconditionUser(analyses[i].Context))
 			if err != nil {
 				return AddResult{}, err
 			}
 			knownRaw = append(knownRaw, paths...)
 		case domain.ActionKindFileWrite:
-			if err := p.checkFileWriteAction(action); err != nil {
-				return AddResult{}, err
-			}
 			knownRaw = append(knownRaw, collectedPath{path: action.File.Path, content: true})
 		}
 	}
@@ -264,6 +292,9 @@ func (p *Planner) AddActions(
 			}
 		case domain.ActionKindFileWrite:
 			if err := p.checkFileWriteWritable(ctx, run, action.File.Path); err != nil {
+				return AddResult{}, err
+			}
+			if _, err := p.fileWriteIntegrity(ctx, run, action.File.Path); err != nil {
 				return AddResult{}, err
 			}
 		}
@@ -386,10 +417,21 @@ func (p *Planner) checkFileWriteAction(action domain.Action) error {
 	if res.Class != gate.Mutate {
 		return &RuleError{Rule: res.Rule, Class: res.Class, Subject: "file_write " + action.File.Path, Cause: res.Cause}
 	}
+	if err := p.checkFileWriteSensitiveForbidden(action.File.Path); err != nil {
+		return err
+	}
 	if hasShebangPrefix(action.File.Content) {
 		return fmt.Errorf("script_action_required: use a script action for %s", action.File.Path)
 	}
 	return nil
+}
+
+func (p *Planner) checkFileWriteSensitiveForbidden(path string) error {
+	res := p.classifier.SensitiveReadPath(path)
+	if res.Class != gate.Forbidden {
+		return nil
+	}
+	return &RuleError{Rule: res.Rule, Class: res.Class, Subject: "file_write " + path, Cause: res.Cause}
 }
 
 func hasShebangPrefix(content string) bool {
@@ -438,19 +480,12 @@ func (r *planRun) actionPaths(ctx context.Context, action domain.Action) ([]coll
 		if action.Command == nil {
 			return nil, nil
 		}
-		cwd := ""
-		if r.cwdKnown {
-			cwd = r.cwd
+		analysis, err := r.actionCommandAnalysis(ctx, action)
+		if err != nil {
+			return nil, err
 		}
-		analysis := r.p.classifier.AnalyzeCommand(action.Command.Argv, action.Command.Stdin, cwd)
-		if analysis.NeedsCwd && !r.cwdKnown {
-			resolved, err := r.targetCwd(ctx)
-			if err != nil {
-				return nil, err
-			}
-			analysis = r.p.classifier.AnalyzeCommand(action.Command.Argv, action.Command.Stdin, resolved)
-		}
-		return analysisCollectedPaths(analysis), nil
+		return r.expandCommandPaths(
+			ctx, analysisCollectedPaths(analysis), effectivePreconditionUser(analysis.Context))
 	default:
 		return nil, nil
 	}
@@ -498,6 +533,7 @@ func (p *Planner) Finish(
 	run := p.newRun(taskID)
 	knownRaw := writtenCollected(writtenPaths)
 	analyses := make([]gate.CommandAnalysis, len(actions))
+	chainGroups := make([]chainGroup, 0, len(actions))
 	for i := range actions {
 		action := &actions[i]
 		switch action.Kind {
@@ -510,15 +546,42 @@ func (p *Planner) Finish(
 				return domain.Plan{}, err
 			}
 			analyses[i] = analysis
-			paths, err := run.expandCommandPaths(ctx, analysisCollectedPaths(analysis))
+		case domain.ActionKindFileWrite:
+			if err := p.checkFileWriteAction(*action); err != nil {
+				return domain.Plan{}, err
+			}
+		}
+		var analysis *gate.CommandAnalysis
+		if action.Kind == domain.ActionKindCommand {
+			analysis = &analyses[i]
+		}
+		group, err := run.actionTouches(ctx, *action, analysis)
+		if err != nil {
+			return domain.Plan{}, err
+		}
+		chainGroups = append(chainGroups, group)
+	}
+	if err := checkWriteChains(chainTouchLists(chainGroups)); err != nil {
+		return domain.Plan{}, err
+	}
+	canonicalGroups, err := run.canonicalChainGroups(ctx, chainGroups)
+	if err != nil {
+		return domain.Plan{}, err
+	}
+	if err := checkWriteChains(canonicalGroups); err != nil {
+		return domain.Plan{}, err
+	}
+	for i := range actions {
+		action := &actions[i]
+		switch action.Kind {
+		case domain.ActionKindCommand:
+			paths, err := run.expandCommandPaths(
+				ctx, analysisCollectedPaths(analyses[i]), effectivePreconditionUser(analyses[i].Context))
 			if err != nil {
 				return domain.Plan{}, err
 			}
 			knownRaw = append(knownRaw, paths...)
 		case domain.ActionKindFileWrite:
-			if err := p.checkFileWriteAction(*action); err != nil {
-				return domain.Plan{}, err
-			}
 			knownRaw = append(knownRaw, collectedPath{path: action.File.Path, content: true})
 		}
 	}
@@ -531,7 +594,7 @@ func (p *Planner) Finish(
 		case domain.ActionKindCommand:
 			preview, err = p.previewCommand(ctx, run, *action, analyses[i], known)
 		case domain.ActionKindFileWrite:
-			preview, err = p.previewFileWrite(ctx, taskID, planSeq, *action)
+			preview, err = p.previewFileWrite(ctx, run, taskID, planSeq, *action)
 		case domain.ActionKindScript:
 			preview, err = p.previewScript(ctx, taskID, *action)
 		default:

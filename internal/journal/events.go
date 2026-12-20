@@ -26,10 +26,11 @@ type decisionContent struct {
 }
 
 type verifyContent struct {
-	Round        int    `json:"round"`
-	OK           bool   `json:"ok"`
-	FailedChecks int    `json:"failed_checks"`
-	Remarks      string `json:"remarks"`
+	Round        int                   `json:"round"`
+	OK           bool                  `json:"ok"`
+	FailedChecks int                   `json:"failed_checks"`
+	Remarks      string                `json:"remarks"`
+	Outcome      domain.VerdictOutcome `json:"outcome"`
 }
 
 type resultContent struct {
@@ -163,6 +164,7 @@ func NewVerifyEvent(task domain.TaskID, verdict domain.Verdict) Event {
 			OK:           verdict.OK,
 			FailedChecks: failed,
 			Remarks:      lineBreaks.Replace(verdict.Remarks),
+			Outcome:      verdict.EffectiveOutcome(),
 		}),
 	}
 }

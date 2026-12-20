@@ -22,69 +22,99 @@ var fakeSearchDirs = []string{
 // DefaultResolutionFallback отвечает на служебные чтения планировщика и предусловий
 // по виртуальной ФС: стандартные PATH-бинарники — ELF, writable зависит от пользователя.
 func DefaultResolutionFallback() ScriptedFallback {
+	return defaultResolutionFallback(nil)
+}
+
+// DefaultResolutionFallbackWithFiles дополняет виртуальную ФС существующими обычными файлами.
+func DefaultResolutionFallbackWithFiles(files ...string) ScriptedFallback {
+	regular := make(map[string]bool, len(files))
+	for _, file := range files {
+		if clean := path.Clean(file); clean != "." && clean != "/" {
+			regular[clean] = true
+		}
+	}
+	return defaultResolutionFallback(regular)
+}
+
+func defaultResolutionFallback(regular map[string]bool) ScriptedFallback {
 	return func(cmd Command) (Result, bool, error) {
 		argv := cmd.Argv
 		if len(argv) == 0 {
 			return Result{}, false, nil
 		}
-		if len(argv) == 1 && argv[0] == "pwd" {
+		rest, user, _ := stripSudoPrefix(argv)
+		if len(rest) == 0 {
+			return Result{}, false, nil
+		}
+		if len(rest) == 1 && rest[0] == "pwd" {
 			return Result{ExitCode: 0, Stdout: []byte("/home/ops\n")}, true, nil
 		}
-		if len(argv) >= 3 && argv[0] == "readlink" && argv[1] == "-f" {
-			target := lastArg(argv)
-			if isFakeBinary(target) {
-				return Result{ExitCode: 0, Stdout: []byte(target + "\n")}, true, nil
-			}
-			return Result{ExitCode: 1}, true, nil
-		}
-		if len(argv) >= 4 && argv[0] == "stat" && argv[1] == "-c" {
-			target := lastArg(argv)
-			switch argv[2] {
-			case "%F %a %d %i":
-				if isFakeBinary(target) {
-					out := fmt.Sprintf("regular file 755 1 %d\n", fakeInode(target))
-					return Result{ExitCode: 0, Stdout: []byte(out)}, true, nil
-				}
+		if len(rest) >= 3 && rest[0] == "readlink" && rest[1] == "-f" {
+			target := lastArg(rest)
+			if target == "" {
 				return Result{ExitCode: 1}, true, nil
+			}
+			return Result{ExitCode: 0, Stdout: []byte(target + "\n")}, true, nil
+		}
+		if len(rest) >= 4 && rest[0] == "stat" && rest[1] == "-c" {
+			target := lastArg(rest)
+			if knownFakeFile(target, regular) {
+				switch rest[2] {
+				case "%F %a %d %i":
+					mode := "644"
+					if isFakeBinary(target) {
+						mode = "755"
+					}
+					out := fmt.Sprintf("regular file %s 1 %d\n", mode, fakeInode(target))
+					return Result{ExitCode: 0, Stdout: []byte(out)}, true, nil
+				case "%F":
+					return Result{ExitCode: 0, Stdout: []byte("regular file\n")}, true, nil
+				case "%d:%i":
+					return Result{ExitCode: 0, Stdout: []byte("1:" + strconv.Itoa(fakeInode(target)) + "\n")}, true, nil
+				case "%a":
+					mode := "644"
+					if isFakeBinary(target) {
+						mode = "755"
+					}
+					return Result{ExitCode: 0, Stdout: []byte(mode + "\n")}, true, nil
+				}
+			}
+			switch rest[2] {
 			case "%F":
 				if target == "/tmp" || target == "/home/ops" {
 					return Result{ExitCode: 0, Stdout: []byte("directory\n")}, true, nil
 				}
 				stderr := "stat: cannot stat '" + target + "': No such file or directory\n"
 				return Result{ExitCode: 1, Stderr: []byte(stderr)}, true, nil
-			case "%d:%i":
-				if isFakeBinary(target) {
-					return Result{ExitCode: 0, Stdout: []byte("1:" + strconv.Itoa(fakeInode(target)) + "\n")}, true, nil
-				}
-				return Result{ExitCode: 1}, true, nil
-			case "%a":
-				if isFakeBinary(target) {
-					return Result{ExitCode: 0, Stdout: []byte("755\n")}, true, nil
-				}
+			case "%F %a %d %i", "%d:%i", "%a":
 				return Result{ExitCode: 1}, true, nil
 			}
 		}
-		if len(argv) >= 4 && argv[0] == "head" && argv[1] == "-c" && argv[2] == "4" {
-			target := lastArg(argv)
+		if len(rest) >= 4 && rest[0] == "head" && rest[1] == "-c" && rest[2] == "4" {
+			target := lastArg(rest)
 			if isFakeBinary(target) {
 				return Result{ExitCode: 0, Stdout: []byte{0x7f, 'E', 'L', 'F'}}, true, nil
 			}
 			return Result{ExitCode: 1}, true, nil
 		}
-		if len(argv) >= 3 && argv[0] == "sha256sum" {
-			target := lastArg(argv)
-			if isFakeBinary(target) {
+		if len(rest) >= 3 && rest[0] == "sha256sum" {
+			target := lastArg(rest)
+			if knownFakeFile(target, regular) {
 				sum := sha256.Sum256([]byte("ELF:" + target))
 				out := hex.EncodeToString(sum[:]) + "  " + target + "\n"
 				return Result{ExitCode: 0, Stdout: []byte(out)}, true, nil
 			}
 			return Result{ExitCode: 1}, true, nil
 		}
-		if shIndex := shellScriptIndex(argv); shIndex >= 0 {
-			script := argv[shIndex+2]
-			args := argv[shIndex+4:]
-			user := sudoUserBefore(argv[:shIndex])
+		if shIndex := shellScriptIndex(rest); shIndex >= 0 {
+			script := rest[shIndex+2]
+			args := rest[shIndex+4:]
 			switch {
+			case strings.Contains(script, "present:"):
+				if len(args) == 0 {
+					return Result{ExitCode: 2}, true, nil
+				}
+				return fakeWriteIdentity(args[0], regular), true, nil
 			case strings.Contains(script, "not-writable"):
 				if len(args) == 0 {
 					return Result{ExitCode: 0, Stdout: []byte("not-writable\n")}, true, nil
@@ -112,6 +142,50 @@ func DefaultResolutionFallback() ScriptedFallback {
 	}
 }
 
+func stripSudoPrefix(argv []string) (rest []string, user string, sudo bool) {
+	if len(argv) == 0 || argv[0] != "sudo" {
+		return argv, "", false
+	}
+	user = "root"
+	i := 1
+	for i < len(argv) {
+		token := argv[i]
+		if token == "--" {
+			i++
+			break
+		}
+		if token == "-" || !strings.HasPrefix(token, "-") {
+			break
+		}
+		switch {
+		case token == "-u" || token == "--user":
+			if i+1 >= len(argv) {
+				return nil, user, true
+			}
+			user = argv[i+1]
+			i += 2
+		case strings.HasPrefix(token, "--user="):
+			user = strings.TrimPrefix(token, "--user=")
+			i++
+		case strings.HasPrefix(token, "-u") && len(token) > 2:
+			user = token[2:]
+			i++
+		case token == "-g" || token == "--group" || token == "-h" || token == "--host" ||
+			token == "-p" || token == "--prompt" || token == "-D" || token == "--chdir" ||
+			token == "-R" || token == "--chroot" || token == "-C" || token == "--close-from" ||
+			token == "-U" || token == "--other-user" || token == "-r" || token == "--role" ||
+			token == "-t" || token == "--type" || token == "-T" || token == "--command-timeout":
+			i += 2
+		default:
+			i++
+		}
+	}
+	if i > len(argv) {
+		i = len(argv)
+	}
+	return argv[i:], user, true
+}
+
 func lastArg(argv []string) string {
 	if len(argv) == 0 {
 		return ""
@@ -124,6 +198,11 @@ func isFakeBinary(p string) bool {
 	return slices.ContainsFunc(fakeBinaryDirs, func(dir string) bool {
 		return strings.HasPrefix(clean, dir)
 	})
+}
+
+func knownFakeFile(target string, regular map[string]bool) bool {
+	clean := path.Clean(target)
+	return regular[clean] || isFakeBinary(clean)
 }
 
 func fakeInode(p string) int {
@@ -149,22 +228,17 @@ func shellScriptIndex(argv []string) int {
 	return -1
 }
 
-func sudoUserBefore(prefix []string) string {
-	if len(prefix) == 0 || prefix[0] != "sudo" {
-		return ""
-	}
-	user := "root"
-	for i := 1; i < len(prefix); i++ {
-		if (prefix[i] == "-u" || prefix[i] == "--user") && i+1 < len(prefix) {
-			user = prefix[i+1]
-			i++
-		}
-	}
-	return user
-}
-
 func fakeWritable(target, user string) string {
 	clean := path.Clean(target)
+	rootOnly := []string{"/root", "/etc/ssl/private", "/etc/sudoers.d"}
+	for _, dir := range rootOnly {
+		if clean == dir || strings.HasPrefix(clean, dir+"/") {
+			if user == "root" {
+				return ExpectedWritable
+			}
+			return ActualNotWritable
+		}
+	}
 	systemDirs := []string{"/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/local/sbin"}
 	for _, dir := range systemDirs {
 		if clean == dir || strings.HasPrefix(clean, dir+"/") {
@@ -175,4 +249,17 @@ func fakeWritable(target, user string) string {
 		}
 	}
 	return ExpectedWritable
+}
+
+func fakeWriteIdentity(target string, regular map[string]bool) Result {
+	clean := path.Clean(target)
+	if clean == "/tmp" || clean == "/home/ops" {
+		out := fmt.Sprintf("present:directory:1:%d:2\n", fakeInode(clean))
+		return Result{ExitCode: 0, Stdout: []byte(out)}
+	}
+	if knownFakeFile(clean, regular) {
+		out := fmt.Sprintf("present:regular file:1:%d:1\n", fakeInode(clean))
+		return Result{ExitCode: 0, Stdout: []byte(out)}
+	}
+	return Result{ExitCode: 0, Stdout: []byte(WriteIdentityMissing + "\n")}
 }

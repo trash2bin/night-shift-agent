@@ -10,6 +10,9 @@
       </div>
       <div class="task-status-group">
         <p id="trace-state" class="state state-{{.View.State}}" data-i18n-state="{{.View.State}}">{{.View.State}}</p>
+        {{if and (eq .View.State "failed") (or (eq .View.Failed "unachievable") (eq .View.Failed "refused"))}}
+        <span class="outcome-badge outcome-badge-{{.View.Failed}}" id="trace-outcome" data-outcome="{{.View.Failed}}" data-i18n="verify.{{.View.Failed}}">{{if eq .View.Failed "unachievable"}}Unachievable{{else}}Refused{{end}}</span>
+        {{end}}
         <p id="stream-status" class="stream-status">connecting</p>
       </div>
     </div>

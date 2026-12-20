@@ -50,50 +50,82 @@ func (p *Planner) newRun(task domain.TaskID) *planRun {
 	}
 }
 
-// canonicalWritePath раскрывает существующие симлинки в пути записи. Ошибка чтения
-// остаётся ошибкой, отсутствие/неполный путь дают исходный cleaned путь.
-func (r *planRun) canonicalWritePath(ctx context.Context, rawPath string) (string, error) {
+// canonicalWritePath раскрывает существующие симлинки в пути записи от эффективного
+// пользователя команды; неуспех readlink -f даёт fail-closed ошибку.
+func (r *planRun) canonicalWritePath(ctx context.Context, rawPath, user string) (string, error) {
+	real, _, err := r.canonicalWritePathMode(ctx, rawPath, user, true)
+	return real, err
+}
+
+// canonicalWritePathOptional разрешает путь, но не считает ошибку readlink -f фатальной:
+// используется для спекулятивных кандидатов cp/ln/install и известных путей плана.
+func (r *planRun) canonicalWritePathOptional(ctx context.Context, rawPath, user string) (string, bool, error) {
+	return r.canonicalWritePathMode(ctx, rawPath, user, false)
+}
+
+func (r *planRun) canonicalWritePathMode(ctx context.Context, rawPath, user string, strict bool) (string, bool, error) {
 	if rawPath == "" {
-		return "", nil
+		return "", true, nil
 	}
 	clean := filepath.Clean(rawPath)
-	if real, ok := r.writeCanon[clean]; ok {
-		return real, nil
+	key := clean + "\x00" + user
+	if real, ok := r.writeCanon[key]; ok {
+		return real, true, nil
 	}
-	res, err := r.p.read(ctx, r.task, []string{"readlink", "-f", "--", clean}, nil)
+	pre := domain.Precondition{Kind: "write_path", Target: clean, User: user}
+	res, err := r.p.read(ctx, r.task, target.PreconditionCommand(pre).Argv, nil)
 	if err != nil {
-		return "", fmt.Errorf("planner: resolve write path %s: %w", clean, err)
+		return "", false, fmt.Errorf("planner: resolve write path %s: %w", clean, err)
 	}
 	if res.TimedOut {
-		return "", fmt.Errorf("planner: resolve write path %s: timed out", clean)
+		return "", false, fmt.Errorf("planner: resolve write path %s: timed out", clean)
 	}
-	real := clean
-	if res.ExitCode == 0 {
-		out := strings.TrimRight(string(res.Stdout), "\r\n")
-		if filepath.IsAbs(out) {
-			real = filepath.Clean(out)
+	if res.ExitCode != 0 {
+		if !strict {
+			return clean, false, nil
 		}
+		return "", false, fmt.Errorf("planner: resolve write path %s: exit %d: %s",
+			clean, res.ExitCode, strings.TrimSpace(string(res.Stderr)))
 	}
-	r.writeCanon[clean] = real
-	return real, nil
+	out := strings.TrimRight(string(res.Stdout), "\r\n")
+	if !filepath.IsAbs(out) {
+		if !strict {
+			return clean, false, nil
+		}
+		return "", false, fmt.Errorf("planner: resolve write path %s: invalid path %q", clean, out)
+	}
+	real := filepath.Clean(out)
+	r.writeCanon[key] = real
+	return real, true, nil
 }
 
 // expandCommandPaths добавляет к путям записи их канонические цели: запись через
 // симлинк в PATH-каталог или защищённый файл не должна обходить проверки.
-func (r *planRun) expandCommandPaths(ctx context.Context, items []collectedPath) ([]collectedPath, error) {
+func (r *planRun) expandCommandPaths(ctx context.Context, items []collectedPath, user string) ([]collectedPath, error) {
 	out := make([]collectedPath, 0, len(items)*2)
 	for _, item := range items {
 		if item.path == "" {
 			continue
 		}
 		clean := filepath.Clean(item.path)
-		out = append(out, collectedPath{path: clean, content: item.content})
-		real, err := r.canonicalWritePath(ctx, clean)
-		if err != nil {
-			return nil, err
+		out = append(out, collectedPath{path: clean, content: item.content, candidate: item.candidate})
+		var real string
+		resolved := true
+		if item.candidate {
+			var err error
+			real, resolved, err = r.canonicalWritePathOptional(ctx, clean, user)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			var err error
+			real, err = r.canonicalWritePath(ctx, clean, user)
+			if err != nil {
+				return nil, err
+			}
 		}
-		if real != "" && real != clean {
-			out = append(out, collectedPath{path: real, content: item.content})
+		if resolved && real != "" && real != clean {
+			out = append(out, collectedPath{path: real, content: item.content, candidate: item.candidate})
 		}
 	}
 	return out, nil

@@ -1,1 +1,3 @@
-Submit the single verification verdict for this session: ok true with optional checks, or ok false with non-empty failed checks or remarks. Check names are non-empty and at most 64 characters.
+Submit the single verification verdict for this session.
+ok true with optional checks, or ok false with non-empty failed checks or remarks. Check names are non-empty and at most 64 characters.
+Optional outcome is passed (checks passed), failed (ordinary failure; ops gets another round), unachievable (the task cannot be done on this server regardless of ops) or refused (ops explicitly refused or stated that it would not execute). Waiting for approval, human rejection, gate refusal, or a failed command alone is not refused; use read_ops_session to confirm explicit refusal or intent. unachievable and refused require ok false and non-empty remarks. ok true requires all checks to pass; ok false requires a failed check or remarks.

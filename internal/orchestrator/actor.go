@@ -500,6 +500,32 @@ func (a *taskActor) verdictSelf(v domain.Verdict) (domain.Task, error) {
 	verdictCopy := v
 	verdictCopy.Round = round
 	verdictCopy.Checks = append([]domain.Check(nil), v.Checks...)
+	if verdictCopy.Outcome == "" {
+		verdictCopy.Outcome = verdictCopy.EffectiveOutcome()
+	}
+	if err := verdictCopy.Validate(); err != nil {
+		return domain.Task{}, err
+	}
+
+	if reason, terminal := verdictCopy.TerminalFailure(); terminal {
+		next, err := applyTransition(a.task, domain.EventFail, func(next *domain.Task) error {
+			next.Verdict = &verdictCopy
+			next.VerdictHistory = append(append([]domain.Verdict(nil), next.VerdictHistory...), verdictCopy)
+			next.VerifyRound = round
+			markFailed(next, reason)
+			return nil
+		})
+		if err != nil {
+			return domain.Task{}, err
+		}
+		if err := a.commitWith(next, func() { a.publishVerdict(next.ID, &verdictCopy) }); err != nil {
+			return domain.Task{}, err
+		}
+		a.appendJournal(journal.NewVerifyEvent(next.ID, verdictCopy))
+		a.appendJournal(journal.NewResultFailedEvent(next.ID, reason))
+		a.svc.afterTerminal(next)
+		return cloneTask(a.task), nil
+	}
 
 	limit := a.svc.limits.VerifyRounds
 	if !v.OK && limit != -1 && round >= limit {

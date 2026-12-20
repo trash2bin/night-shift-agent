@@ -3,6 +3,7 @@ package planner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -17,14 +18,17 @@ import (
 type commandWrites struct {
 	paths    []string
 	writable []domain.Precondition
+	writePre []domain.Precondition
 	riskTags []string
 }
 
-// collectedPath — путь, известный плану; content отмечает запись содержимого/удаление,
-// а не только смену прав (chmod/chown/chgrp).
+// путь, известный плану; content отмечает запись содержимого/удаление,
+// а не только смену прав (chmod/chown/chgrp), candidate — спекулятивный путь
+// dest/basename(src), который существует не всегда.
 type collectedPath struct {
-	path    string
-	content bool
+	path      string
+	content   bool
+	candidate bool
 }
 
 func isContentOp(op string) bool {
@@ -44,7 +48,7 @@ func analysisCollectedPaths(analysis gate.CommandAnalysis) []collectedPath {
 		}
 		for _, c := range t.Candidates {
 			if c != "" {
-				out = append(out, collectedPath{path: c, content: content})
+				out = append(out, collectedPath{path: c, content: content, candidate: true})
 			}
 		}
 	}
@@ -111,11 +115,20 @@ func (p *Planner) prepareCommandWrites(
 	full bool,
 ) (commandWrites, error) {
 	var out commandWrites
+	if action.Repeat > 1 && len(analysis.Targets) > 0 {
+		return out, errors.New("script_action_required: repeat > 1 is not allowed for a write action")
+	}
+	if err := p.checkCommandSensitiveReads(action, analysis); err != nil {
+		return out, err
+	}
 	allPaths, canon, err := collectCommandWritePaths(ctx, run, analysis)
 	if err != nil {
 		return out, err
 	}
 	if err := p.classifyWritePaths(allPaths, target.CommandLine(action.Command.Argv)); err != nil {
+		return out, err
+	}
+	if err := p.checkLinkSources(ctx, run, analysis, known); err != nil {
 		return out, err
 	}
 	if err := checkChmodExecutableWrites(analysis, known, canon); err != nil {
@@ -129,6 +142,11 @@ func (p *Planner) prepareCommandWrites(
 	if err := p.checkExecDirWrites(allPaths); err != nil {
 		return out, err
 	}
+	writePre, err := p.commandWriteIntegrity(ctx, run, analysis)
+	if err != nil {
+		return out, err
+	}
+	out.writePre = writePre
 	if !full {
 		return out, nil
 	}
@@ -137,6 +155,9 @@ func (p *Planner) prepareCommandWrites(
 		return out, err
 	}
 	out.riskTags = commandWriteRiskTags(analysis, canon, exists)
+	if len(analysis.SensitiveReads) > 0 {
+		out.riskTags = dedupeStrings(append(out.riskTags, "secret_read"))
+	}
 	out.paths = allPaths
 	return out, nil
 }
@@ -146,11 +167,32 @@ func collectCommandWritePaths(
 	run *planRun,
 	analysis gate.CommandAnalysis,
 ) ([]string, map[string]string, error) {
-	paths := sortedUniquePaths(analysisPathsForTargets(analysis))
+	user := effectivePreconditionUser(analysis.Context)
+	strict := make(map[string]bool)
+	var paths []string
+	for _, item := range analysisCollectedPaths(analysis) {
+		if item.path == "" {
+			continue
+		}
+		clean := filepath.Clean(item.path)
+		if _, seen := strict[clean]; !seen {
+			paths = append(paths, clean)
+			strict[clean] = !item.candidate
+		} else if !item.candidate {
+			strict[clean] = true
+		}
+	}
+	paths = sortedUniquePaths(paths)
 	canon := make(map[string]string, len(paths))
 	allPaths := append([]string(nil), paths...)
 	for _, path := range paths {
-		real, err := run.canonicalWritePath(ctx, path)
+		var real string
+		var err error
+		if strict[path] {
+			real, err = run.canonicalWritePath(ctx, path, user)
+		} else {
+			real, _, err = run.canonicalWritePathOptional(ctx, path, user)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -160,6 +202,24 @@ func collectCommandWritePaths(
 		}
 	}
 	return sortedUniquePaths(allPaths), canon, nil
+}
+
+// checkCommandSensitiveReads отклоняет чтение чувствительного пути с режимом forbid.
+func (p *Planner) checkCommandSensitiveReads(action domain.Action, analysis gate.CommandAnalysis) error {
+	if len(analysis.SensitiveReads) == 0 {
+		return nil
+	}
+	subject := "command"
+	if action.Command != nil {
+		subject = "command " + target.CommandLine(action.Command.Argv)
+	}
+	for _, path := range analysis.SensitiveReads {
+		res := p.classifier.SensitiveReadPath(path)
+		if res.Class == gate.Forbidden {
+			return &RuleError{Rule: res.Rule, Class: res.Class, Subject: subject, Cause: res.Cause}
+		}
+	}
+	return nil
 }
 
 func (p *Planner) classifyWritePaths(allPaths []string, line string) error {
@@ -330,14 +390,6 @@ func isConfigWritePath(path string) bool {
 		}
 	}
 	return false
-}
-
-func analysisPathsForTargets(analysis gate.CommandAnalysis) []string {
-	var out []string
-	for _, p := range analysisCollectedPaths(analysis) {
-		out = append(out, p.path)
-	}
-	return out
 }
 
 func knownContentContains(known []knownPath, path string) bool {

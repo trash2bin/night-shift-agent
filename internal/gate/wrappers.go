@@ -116,8 +116,11 @@ func (e *Engine) classifyArgs(args []arg, ctx callContext) (res Result) {
 	}
 	res = e.matchArgs(args)
 	if res.Class == Read {
+		rule, _ := e.ruleByName(res.Rule)
+		if sensitive, changed := e.checkSensitiveReadArgs(rule, args[1:], ctx); changed {
+			return sensitive
+		}
 		if reader, ok := e.stdinReader(base); ok {
-			rule, _ := e.ruleByName(res.Rule)
 			if !e.stdinHasInput(reader, args, rule, ctx.stdinFed) {
 				return Result{Class: Forbidden, Rule: "forbidden-stdin"}
 			}
@@ -374,6 +377,10 @@ func (e *Engine) classifySudo(rest []arg, ctx callContext) Result {
 	if errKind != "" {
 		return wrapperError("sudo", errKind)
 	}
+	next := ctx
+	if reason := applyClassifyChdir(&next, classifyWrapperFlags(rest[:index], e.policy.Wrappers.Sudo), "-D", "--chdir"); reason != "" {
+		return Result{Class: Forbidden, Rule: "wrapper-sudo-" + reason}
+	}
 	var side Result
 	for _, action := range actions {
 		switch action {
@@ -404,7 +411,7 @@ func (e *Engine) classifySudo(rest []arg, ctx callContext) Result {
 		}
 		index++
 	}
-	return e.finishSudo(rest[index:], side, ctx)
+	return e.finishSudo(rest[index:], side, next)
 }
 
 func (e *Engine) finishSudo(inner []arg, side Result, ctx callContext) Result {
@@ -416,10 +423,49 @@ func (e *Engine) finishSudo(inner []arg, side Result, ctx callContext) Result {
 	return mergeResult(e.classifyArgs(inner, next), side)
 }
 
+// classifyWrapperFlags повторно разбирает уже проверенные опции обёртки в значения флагов.
+func classifyWrapperFlags(rest []arg, spec OptionPolicy) []wrapperFlag {
+	values := make([]string, 0, len(rest))
+	for _, a := range rest {
+		values = append(values, a.value)
+	}
+	_, flags, _, _ := scanWrapperArgs(values, spec)
+	return flags
+}
+
+// applyClassifyChdir переносит эффективный cwd обёртки в контекст классификации.
+func applyClassifyChdir(ctx *callContext, flags []wrapperFlag, names ...string) string {
+	value, ok := wrapperFlagValue(flags, names...)
+	if !ok {
+		return ""
+	}
+	if value == "" {
+		return "chdir-empty"
+	}
+	if strings.HasPrefix(value, "/") {
+		ctx.cwd = path.Clean(value)
+		ctx.cwdChdir = true
+		ctx.cwdUnknown = false
+		return ""
+	}
+	if ctx.cwdChdir && !ctx.cwdUnknown && strings.HasPrefix(ctx.cwd, "/") {
+		ctx.cwd = path.Clean(path.Join(ctx.cwd, value))
+		return ""
+	}
+	ctx.cwd = ""
+	ctx.cwdChdir = true
+	ctx.cwdUnknown = true
+	return ""
+}
+
 func (e *Engine) classifyEnv(rest []arg, ctx callContext) Result {
 	index, actions, errKind := scanOptions(rest, e.policy.Wrappers.Env)
 	if errKind != "" {
 		return wrapperError("env", errKind)
+	}
+	next := ctx
+	if reason := applyClassifyChdir(&next, classifyWrapperFlags(rest[:index], e.policy.Wrappers.Env), "-C", "--chdir"); reason != "" {
+		return Result{Class: Forbidden, Rule: "wrapper-env-" + reason}
 	}
 	var side Result
 	for _, action := range actions {
@@ -450,7 +496,7 @@ func (e *Engine) classifyEnv(rest []arg, ctx callContext) Result {
 	if index >= len(rest) {
 		return Result{Class: Forbidden, Rule: "wrapper-env-no-command"}
 	}
-	return mergeResult(e.classifyArgs(rest[index:], ctx), side)
+	return mergeResult(e.classifyArgs(rest[index:], next), side)
 }
 
 func (e *Engine) classifyNice(rest []arg, ctx callContext) Result {

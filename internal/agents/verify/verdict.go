@@ -23,6 +23,7 @@ type SubmitVerdictInput struct {
 	OK      bool                `json:"ok"`
 	Checks  []VerdictCheckInput `json:"checks"`
 	Remarks string              `json:"remarks"`
+	Outcome string              `json:"outcome,omitempty" jsonschema:"enum=passed,enum=failed,enum=unachievable,enum=refused"`
 }
 
 // результат submit_verdict: вердикт принят и записан.
@@ -37,10 +38,15 @@ func (t *Toolbox) submitVerdict(ctx context.Context, _ string, in SubmitVerdictI
 	if err := validateVerdictInput(in); err != nil {
 		return SubmitVerdictOutput{}, err
 	}
+	outcome := domain.VerdictOutcome(in.Outcome)
 	verdict := domain.Verdict{
 		OK:      in.OK,
 		Checks:  make([]domain.Check, 0, len(in.Checks)),
 		Remarks: in.Remarks,
+		Outcome: outcome,
+	}
+	if verdict.Outcome == "" {
+		verdict.Outcome = verdict.EffectiveOutcome()
 	}
 	for _, check := range in.Checks {
 		verdict.Checks = append(verdict.Checks, domain.Check{
@@ -57,6 +63,12 @@ func (t *Toolbox) submitVerdict(ctx context.Context, _ string, in SubmitVerdictI
 }
 
 func validateVerdictInput(in SubmitVerdictInput) error {
+	verdict := domain.Verdict{
+		OK:      in.OK,
+		Checks:  make([]domain.Check, 0, len(in.Checks)),
+		Remarks: in.Remarks,
+		Outcome: domain.VerdictOutcome(in.Outcome),
+	}
 	for _, check := range in.Checks {
 		name := strings.TrimSpace(check.Name)
 		if name == "" {
@@ -65,11 +77,17 @@ func validateVerdictInput(in SubmitVerdictInput) error {
 		if utf8.RuneCountInString(check.Name) > 64 {
 			return errors.New("check name must not exceed 64 characters")
 		}
+		verdict.Checks = append(verdict.Checks, domain.Check{
+			Name: check.Name, Expected: check.Expected, Actual: check.Actual, Pass: check.Pass,
+		})
 	}
 	if !in.OK && len(in.Checks) == 0 && strings.TrimSpace(in.Remarks) == "" {
 		return errors.New("ok false requires checks or remarks")
 	}
-	return nil
+	if verdict.Outcome == "" {
+		verdict.Outcome = verdict.EffectiveOutcome()
+	}
+	return verdict.Validate()
 }
 
 // BeginSession сбрасывает вердикт прошлой verify-сессии перед новым запуском.

@@ -4,12 +4,14 @@ package verify
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/trash2bin/agentygo/core"
 
 	"github.com/trash2bin/night-shift-agent/internal/domain"
+	"github.com/trash2bin/night-shift-agent/internal/gate"
 	"github.com/trash2bin/night-shift-agent/internal/journal"
 	"github.com/trash2bin/night-shift-agent/internal/sandbox"
 	"github.com/trash2bin/night-shift-agent/internal/target"
@@ -252,6 +254,15 @@ func TestVerifySubmitVerdictValidationAndSingleCall(t *testing.T) {
 	if _, err := h.call(t, "submit_verdict", `{"ok":true,"checks":[{"name":"","expected":"","actual":"","pass":true}],"remarks":""}`); err == nil {
 		t.Fatal("empty check name accepted")
 	}
+	for _, bad := range []string{
+		`{"ok":true,"outcome":"passed","checks":[{"name":"nginx","expected":"active","actual":"failed","pass":false}],"remarks":""}`,
+		`{"ok":true,"checks":[{"name":"nginx","expected":"active","actual":"failed","pass":false}],"remarks":""}`,
+		`{"ok":false,"checks":[{"name":"nginx","expected":"active","actual":"active","pass":true}],"remarks":""}`,
+	} {
+		if _, err := h.call(t, "submit_verdict", bad); err == nil {
+			t.Fatalf("contradictory verdict accepted: %s", bad)
+		}
+	}
 	args := `{"ok":false,"checks":[{"name":"nginx","expected":"active","actual":"failed","pass":false}],"remarks":"still down"}`
 	raw, err := h.call(t, "submit_verdict", args)
 	if err != nil {
@@ -312,5 +323,163 @@ func TestVerdictIsPerSessionAndCanBeConsumed(t *testing.T) {
 	}
 	if _, ok := h.toolbox.ConsumeVerdict(); ok {
 		t.Fatal("verdict consumed twice")
+	}
+}
+
+func TestVerifyRefusesSensitiveReadsWithoutJournal(t *testing.T) {
+	h := newVerifyHarness(t, domain.Task{})
+	cases := []struct {
+		command string
+		want    string
+	}{
+		{"cat .env", "command requires a plan: sensitive-read-env: .env"},
+		{"sudo -n cat /etc/example/service.env", "command requires a plan: sensitive-read-env: /etc/example/service.env"},
+		{"cat < .env", "command requires a plan: sensitive-read-env: .env"},
+	}
+	for _, tc := range cases {
+		args, _ := json.Marshal(map[string]string{"command": tc.command})
+		if _, err := h.call(t, "bash", string(args)); err == nil || err.Error() != tc.want {
+			t.Fatalf("verify bash %q error = %v, want %q", tc.command, err, tc.want)
+		}
+	}
+	if events := h.journalEvents(t); len(events) != 0 {
+		t.Fatalf("sensitive read logged: %+v", events)
+	}
+
+	h2 := newVerifyHarness(t, domain.Task{})
+	h2.sandbox.run = func(ctx context.Context, req sandbox.Request) (sandbox.Result, error) {
+		if _, err := req.TargetRead(ctx, "cat .env"); err == nil ||
+			err.Error() != "command requires a plan: sensitive-read-env: .env" {
+			return sandbox.Result{}, err
+		}
+		if _, err := req.TargetRead(ctx, "sudo -n cat /etc/example/service.env"); err == nil ||
+			err.Error() != "command requires a plan: sensitive-read-env: /etc/example/service.env" {
+			return sandbox.Result{}, err
+		}
+		return sandbox.Result{}, nil
+	}
+	if _, err := h2.call(t, "run_script", `{"script":"print(1)"}`); err != nil {
+		t.Fatal(err)
+	}
+	if events := h2.journalEvents(t); len(events) != 0 {
+		t.Fatalf("refused target_read logged: %+v", events)
+	}
+}
+
+func TestVerifyBashRefusesWhenForbidRule(t *testing.T) {
+	h := newVerifyHarness(t, domain.Task{})
+	h.toolbox.classifier = fixedClassifier{result: gate.Result{Class: gate.Forbidden, Rule: "sensitive-read-env-forbid", Cause: ".env"}}
+	if _, err := h.call(t, "bash", `{"command":"cat .env"}`); err == nil ||
+		err.Error() != "command is forbidden by rule sensitive-read-env-forbid: .env" {
+		t.Fatalf("forbid error = %v", err)
+	}
+	if events := h.journalEvents(t); len(events) != 0 {
+		t.Fatalf("forbidden read logged: %+v", events)
+	}
+}
+
+type fixedClassifier struct{ result gate.Result }
+
+func (c fixedClassifier) Classify(string) gate.Result { return c.result }
+
+func TestSubmitVerdictOutcomesAndCompatibility(t *testing.T) {
+	cases := []struct {
+		name    string
+		args    string
+		want    domain.VerdictOutcome
+		wantOK  bool
+		wantRem string
+	}{
+		{"legacy passed", `{"ok":true,"checks":[],"remarks":""}`, domain.VerdictOutcomePassed, true, ""},
+		{"legacy failed", `{"ok":false,"checks":[{"name":"c","expected":"a","actual":"b","pass":false}],"remarks":"bad"}`, domain.VerdictOutcomeFailed, false, "bad"},
+		{"explicit passed", `{"ok":true,"outcome":"passed","checks":[],"remarks":""}`, domain.VerdictOutcomePassed, true, ""},
+		{"explicit failed", `{"ok":false,"outcome":"failed","checks":[],"remarks":"still down"}`, domain.VerdictOutcomeFailed, false, "still down"},
+		{"unachievable", `{"ok":false,"outcome":"unachievable","checks":[],"remarks":"no package exists"}`, domain.VerdictOutcomeUnachievable, false, "no package exists"},
+		{"refused", `{"ok":false,"outcome":"refused","checks":[],"remarks":"ops refused to execute"}`, domain.VerdictOutcomeRefused, false, "ops refused to execute"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newVerifyHarness(t, domain.Task{})
+			out, err := h.call(t, "submit_verdict", tc.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(out) != `{"accepted":true}` {
+				t.Fatalf("output = %s", out)
+			}
+			verdict, ok := h.toolbox.Verdict()
+			if !ok || verdict.OK != tc.wantOK || verdict.EffectiveOutcome() != tc.want ||
+				verdict.Remarks != tc.wantRem {
+				t.Fatalf("verdict = %+v", verdict)
+			}
+			if _, err := h.call(t, "submit_verdict", tc.args); err == nil {
+				t.Fatal("second verdict accepted")
+			}
+		})
+	}
+}
+
+func TestSubmitVerdictRejectsInvalidCombinations(t *testing.T) {
+	bad := []string{
+		`{"ok":true,"outcome":"failed","checks":[],"remarks":""}`,
+		`{"ok":false,"outcome":"passed","checks":[],"remarks":"x"}`,
+		`{"ok":true,"outcome":"unachievable","checks":[],"remarks":"x"}`,
+		`{"ok":false,"outcome":"unachievable","checks":[],"remarks":"  "}`,
+		`{"ok":true,"outcome":"refused","checks":[],"remarks":"x"}`,
+		`{"ok":false,"outcome":"refused","checks":[],"remarks":""}`,
+		`{"ok":false,"outcome":"unknown","checks":[],"remarks":"x"}`,
+	}
+	for _, args := range bad {
+		h := newVerifyHarness(t, domain.Task{})
+		if _, err := h.call(t, "submit_verdict", args); err == nil {
+			t.Fatalf("invalid verdict accepted: %s", args)
+		}
+		if verdict, ok := h.toolbox.Verdict(); ok {
+			t.Fatalf("invalid verdict stored: %+v", verdict)
+		}
+		// После отказа валидный вызов в этой же сессии должен быть возможен.
+		valid := `{"ok":false,"outcome":"refused","checks":[],"remarks":"ops refused"}`
+		if _, err := h.call(t, "submit_verdict", valid); err != nil {
+			t.Fatalf("valid retry after %s failed: %v", args, err)
+		}
+		verdict, ok := h.toolbox.Verdict()
+		if !ok || verdict.Outcome != domain.VerdictOutcomeRefused {
+			t.Fatalf("retry verdict = %+v", verdict)
+		}
+	}
+}
+
+func TestVerifyToolsUseLoadedForbidPolicy(t *testing.T) {
+	h := newVerifyHarness(t, domain.Task{})
+	policyPath := writeForbidSensitivePolicy(t, h.dir)
+	reloader, _, err := gate.NewReloader(policyPath, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.toolbox.classifier = reloader
+	if _, err := h.call(t, "bash", `{"command":"cat .env"}`); err == nil ||
+		err.Error() != "command is forbidden by rule sensitive-read-env-forbid: .env" {
+		t.Fatalf("verify bash forbid error = %v", err)
+	}
+	if _, err := h.call(t, "bash", `{"command":"sudo -n cat /etc/shadow"}`); err == nil ||
+		err.Error() != "command is forbidden by rule sensitive-read-system-forbid: /etc/shadow" {
+		t.Fatalf("verify bash shadow forbid error = %v", err)
+	}
+	h.sandbox.run = func(ctx context.Context, req sandbox.Request) (sandbox.Result, error) {
+		if _, err := req.TargetRead(ctx, "cat .env"); err == nil ||
+			err.Error() != "command is forbidden by rule sensitive-read-env-forbid: .env" {
+			return sandbox.Result{}, errors.New("target_read forbid error did not match")
+		}
+		if _, err := req.TargetRead(ctx, "sudo -n cat /etc/shadow"); err == nil ||
+			err.Error() != "command is forbidden by rule sensitive-read-system-forbid: /etc/shadow" {
+			return sandbox.Result{}, errors.New("target_read shadow forbid error did not match")
+		}
+		return sandbox.Result{}, nil
+	}
+	if _, err := h.call(t, "run_script", `{"script":"print(1)"}`); err != nil {
+		t.Fatal(err)
+	}
+	if events := h.journalEvents(t); len(events) != 0 {
+		t.Fatalf("forbidden sensitive reads logged: %+v", events)
 	}
 }

@@ -27,17 +27,25 @@ type RuleSet struct {
 
 // Правило классификации: префикс argv и необязательные условия по аргументам.
 type Rule struct {
-	Name            string   `json:"name,omitempty"`
-	ArgvPrefix      []string `json:"argv_prefix"`
-	RequireFlagsAny []string `json:"require_flags_any,omitempty"`
-	DenyFlags       []string `json:"deny_flags,omitempty"`
-	DenyArgs        []string `json:"deny_args,omitempty"`
-	MinArgs         int      `json:"min_args,omitempty"`
-	MaxArgs         *int     `json:"max_args,omitempty"`
-	ValueFlags      []string `json:"value_flags,omitempty"`
-	URLValueFlags   []string `json:"url_value_flags,omitempty"`
-	LocalURLs       bool     `json:"local_urls,omitempty"`
-	Class           Class    `json:"-"`
+	Name            string    `json:"name,omitempty"`
+	ArgvPrefix      []string  `json:"argv_prefix"`
+	RequireFlagsAny []string  `json:"require_flags_any,omitempty"`
+	DenyFlags       []string  `json:"deny_flags,omitempty"`
+	DenyArgs        []string  `json:"deny_args,omitempty"`
+	MinArgs         int       `json:"min_args,omitempty"`
+	MaxArgs         *int      `json:"max_args,omitempty"`
+	ValueFlags      []string  `json:"value_flags,omitempty"`
+	URLValueFlags   []string  `json:"url_value_flags,omitempty"`
+	LocalURLs       bool      `json:"local_urls,omitempty"`
+	PathArgs        *PathArgs `json:"path_args,omitempty"`
+	Class           Class     `json:"-"`
+}
+
+// PathArgs описывает извлечение путей чтения из операндов read-правила.
+type PathArgs struct {
+	Pattern      bool     `json:"pattern,omitempty"`
+	PatternFlags []string `json:"pattern_flags,omitempty"`
+	PathFlags    []string `json:"path_flags,omitempty"`
 }
 
 // Матчер правил; неизвестная команда получает mutate.
@@ -126,6 +134,13 @@ func validateRule(rule *Rule, seen map[string]bool) error {
 	} {
 		if slices.Contains(group, "") {
 			return fmt.Errorf("rule %q: flag or arg list contains empty token", rule.Name)
+		}
+	}
+	if rule.PathArgs != nil {
+		for _, group := range [][]string{rule.PathArgs.PatternFlags, rule.PathArgs.PathFlags} {
+			if slices.Contains(group, "") {
+				return fmt.Errorf("rule %q: path_args flag list contains empty token", rule.Name)
+			}
 		}
 	}
 	return nil

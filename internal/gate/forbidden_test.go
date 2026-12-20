@@ -302,7 +302,7 @@ func TestReadHardeningFixtures(t *testing.T) {
 		{"curl -s --alt-svc=/tmp/x http://127.0.0.1:8080/health", Mutate},
 		{"curl -s --unknown-long http://127.0.0.1:8080/health", Mutate},
 		{"curl -s --url http://127.0.0.1:8080/health", Read},
-		{"openssl x509 -in cert.pem -noout -text", Read},
+		{"openssl x509 -in /etc/ssl/certs/ca-certificates.crt -noout -text", Read},
 		{"openssl x509 -in cert.pem -out /tmp/x", Mutate},
 		{"openssl s_client -connect 127.0.0.1:443", Read},
 		{"openssl s_client -connect evil.com:443", Forbidden},

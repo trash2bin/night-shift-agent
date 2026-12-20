@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strings"
 
@@ -18,18 +19,19 @@ var defaultPolicyJSON []byte
 
 // Policy задаёт таблицы и лимиты гейта, которые нельзя вывести из AST.
 type Policy struct {
-	Urls        URLPolicy         `json:"urls"`
-	Paths       PathPolicy        `json:"paths"`
-	Env         EnvPolicy         `json:"env"`
-	Stdin       StdinPolicy       `json:"stdin"`
-	Unprovable  UnprovablePolicy  `json:"unprovable"`
-	Interactive InteractivePolicy `json:"interactive"`
-	Commands    CommandsPolicy    `json:"commands"`
-	SSH         SSHPolicy         `json:"ssh"`
-	Firewall    FirewallPolicy    `json:"firewall"`
-	Writes      WritesPolicy      `json:"writes"`
-	Wrappers    WrappersPolicy    `json:"wrappers"`
-	Resolve     ResolvePolicy     `json:"resolve"`
+	Urls           URLPolicy            `json:"urls"`
+	Paths          PathPolicy           `json:"paths"`
+	SensitiveReads SensitiveReadsPolicy `json:"sensitive_reads"`
+	Env            EnvPolicy            `json:"env"`
+	Stdin          StdinPolicy          `json:"stdin"`
+	Unprovable     UnprovablePolicy     `json:"unprovable"`
+	Interactive    InteractivePolicy    `json:"interactive"`
+	Commands       CommandsPolicy       `json:"commands"`
+	SSH            SSHPolicy            `json:"ssh"`
+	Firewall       FirewallPolicy       `json:"firewall"`
+	Writes         WritesPolicy         `json:"writes"`
+	Wrappers       WrappersPolicy       `json:"wrappers"`
+	Resolve        ResolvePolicy        `json:"resolve"`
 }
 
 // задаёт PATH по умолчанию для env -i/command -p и лимит раскрытия симлинков.
@@ -64,6 +66,27 @@ type ProtectedFileRule struct {
 	Prefixes []string `json:"prefixes,omitempty"`
 	Suffixes []string `json:"suffixes,omitempty"`
 }
+
+// задаёт правила чтения чувствительных путей с режимом plan или forbid.
+type SensitiveReadsPolicy struct {
+	Rules []SensitiveReadRule `json:"rules"`
+}
+
+// сопоставляет путь чтения с именем правила и режимом plan/forbid.
+type SensitiveReadRule struct {
+	Rule      string   `json:"rule"`
+	Exact     []string `json:"exact,omitempty"`
+	Prefixes  []string `json:"prefixes,omitempty"`
+	Suffixes  []string `json:"suffixes,omitempty"`
+	Basenames []string `json:"basenames,omitempty"`
+	Mode      string   `json:"mode"`
+}
+
+// Режимы чтения чувствительного пути: plan требует явного плана, forbid запрещает всегда.
+const (
+	SensitiveReadModePlan   = "plan"
+	SensitiveReadModeForbid = "forbid"
+)
 
 // задаёт безопасные и опасные переменные окружения.
 type EnvPolicy struct {
@@ -222,6 +245,8 @@ type CopyLikePolicy struct {
 	OptionalValueFlags []string `json:"optional_value_flags,omitempty"`
 	BoolFlags          []string `json:"bool_flags,omitempty"`
 	DirectoryFlags     []string `json:"directory_flags,omitempty"`
+	SymlinkFlags       []string `json:"symlink_flags,omitempty"`
+	HardlinkFlags      []string `json:"hardlink_flags,omitempty"`
 }
 
 // описывает пишущую команду со списком флагов-значений;
@@ -350,6 +375,9 @@ func (p *Policy) validate() error {
 	if err := p.Paths.validate(); err != nil {
 		return err
 	}
+	if err := p.SensitiveReads.validate(); err != nil {
+		return err
+	}
 	if err := validateStrings("env.unsafe_vars", p.Env.UnsafeVars); err != nil {
 		return err
 	}
@@ -440,6 +468,41 @@ func (p *PathPolicy) validate() error {
 		} {
 			if err := validateStrings(field, values); err != nil {
 				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (p *SensitiveReadsPolicy) validate() error {
+	seen := make(map[string]bool, len(p.Rules))
+	for _, rule := range p.Rules {
+		if rule.Rule == "" {
+			return fmt.Errorf("sensitive_reads.rules requires rule")
+		}
+		if seen[rule.Rule] {
+			return fmt.Errorf("sensitive_reads rule %q is duplicated", rule.Rule)
+		}
+		seen[rule.Rule] = true
+		if len(rule.Exact)+len(rule.Prefixes)+len(rule.Suffixes)+len(rule.Basenames) == 0 {
+			return fmt.Errorf("sensitive_reads %q has no path patterns", rule.Rule)
+		}
+		if rule.Mode != SensitiveReadModePlan && rule.Mode != SensitiveReadModeForbid {
+			return fmt.Errorf("sensitive_reads %q has unknown mode %q", rule.Rule, rule.Mode)
+		}
+		for field, values := range map[string][]string{
+			"sensitive_reads.exact":     rule.Exact,
+			"sensitive_reads.prefixes":  rule.Prefixes,
+			"sensitive_reads.suffixes":  rule.Suffixes,
+			"sensitive_reads.basenames": rule.Basenames,
+		} {
+			if err := validateStrings(field, values); err != nil {
+				return err
+			}
+		}
+		for _, pattern := range rule.Basenames {
+			if _, err := path.Match(pattern, ""); err != nil {
+				return fmt.Errorf("sensitive_reads %q has invalid basename pattern %q: %w", rule.Rule, pattern, err)
 			}
 		}
 	}
@@ -623,6 +686,8 @@ func (p *WritesPolicy) validate() error {
 			"writes.copy_like.optional_value_flags": spec.OptionalValueFlags,
 			"writes.copy_like.bool_flags":           spec.BoolFlags,
 			"writes.copy_like.directory_flags":      spec.DirectoryFlags,
+			"writes.copy_like.symlink_flags":        spec.SymlinkFlags,
+			"writes.copy_like.hardlink_flags":       spec.HardlinkFlags,
 		} {
 			if err := validateStrings(field, values); err != nil {
 				return err

@@ -364,3 +364,50 @@ func TestParseArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateStateDirPath(t *testing.T) {
+	valid := []string{
+		"/var/lib/agent",
+		"/tmp/state",
+		"/srv/night-shift/state",
+		"/home/agent/state",
+		"/opt/night-shift/state",
+	}
+	for _, path := range valid {
+		if err := ValidateStateDirPath(path); err != nil {
+			t.Errorf("ValidateStateDirPath(%q) = %v, want nil", path, err)
+		}
+	}
+	invalid := []string{
+		"",
+		"state",
+		"/",
+		"/state",
+		"/var",
+		"/var/lib",
+		"/var/lib/../lib",
+		"/var/lib/agent/",
+		"/tmp",
+		"/tmp/../var/lib",
+		"/etc",
+		"/etc/agent",
+		"/usr/local/state",
+		"/run/agent",
+		"/home",
+	}
+	for _, path := range invalid {
+		if err := ValidateStateDirPath(path); err == nil {
+			t.Errorf("ValidateStateDirPath(%q) = nil, want error", path)
+		}
+	}
+}
+
+func TestLoadRejectsUnsafeStateDir(t *testing.T) {
+	for _, path := range []string{"/var/lib", "/", "relative/state", "/etc/agent"} {
+		body := `{"model":"m","pool":"p","state_dir":"` + path + `"}`
+		_, err := Load(writeConfig(t, body))
+		if err == nil || !strings.Contains(err.Error(), "state_dir") {
+			t.Errorf("state_dir=%q error = %v, want state_dir rejection", path, err)
+		}
+	}
+}

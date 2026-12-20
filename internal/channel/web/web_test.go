@@ -844,3 +844,181 @@ func TestCardEscapesModelText(t *testing.T) {
 		t.Fatal("escaped summary missing")
 	}
 }
+
+func TestCardSensitiveReadWarningAndLocale(t *testing.T) {
+	view := samplePlanView()
+	view.Plan.Actions = []domain.Action{{
+		Index: 1, Kind: domain.ActionKindCommand,
+		Command: &domain.CommandAction{Argv: []string{"cat", ".env"}},
+		Reason:  "inspect environment", Repeat: 1,
+		Preview: domain.Preview{
+			Rollback:       "no automatic rollback: command actions are not reversed; propose a new plan",
+			RiskTags:       []string{"secret_read"},
+			SensitiveReads: []string{".env"},
+			ResolvedArgv:   []string{"/usr/bin/cat", ".env"},
+		},
+	}}
+	handler := NewHandler(newFakeService(view), nil)
+	_, body := getBody(t, handler, "/ui/tasks/7")
+	for _, want := range []string{
+		`data-i18n="risk.secret_read"`,
+		`class="warning sensitive-read-warning"`,
+		`data-sensitive-reads=".env"`,
+		`<code>.env</code>`,
+		`data-i18n="action.sensitiveReadWarning"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("card missing sensitive read marker %q\n%s", want, body)
+		}
+	}
+	if strings.Index(body, "sensitive-read-warning") > strings.Index(body, `action="/ui/tasks/7/approve"`) {
+		t.Fatal("sensitive read warning must be shown before the approve button")
+	}
+	if strings.Contains(body, "SECRET") {
+		t.Fatal("sensitive read content leaked to card")
+	}
+	_, script := getBody(t, handler, "/static/i18n.js")
+	for _, want := range []string{
+		`"risk.secret_read": "reads a sensitive file"`,
+		`"risk.secret_read": "чтение чувствительного файла"`,
+		`"action.sensitiveReadWarning": "This action reads a sensitive file. Its content is not shown here."`,
+		`"action.sensitiveReadWarning": "Это действие читает чувствительный файл. Его содержимое здесь не показывается."`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("i18n missing %q", want)
+		}
+	}
+}
+
+func TestCardVerdictOutcomesAndLegacyRendering(t *testing.T) {
+	cases := []struct {
+		name         string
+		failed       domain.FailureReason
+		outcome      domain.VerdictOutcome
+		wantOutcome  string
+		wantBadgeKey string
+	}{
+		{"unachievable", domain.FailureUnachievable, domain.VerdictOutcomeUnachievable, "unachievable", "verify.unachievable"},
+		{"refused", domain.FailureRefused, domain.VerdictOutcomeRefused, "refused", "verify.refused"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			verdict := domain.Verdict{
+				Round: 1, OK: false, Outcome: tc.outcome, Remarks: "facts",
+				Checks: []domain.Check{{Name: "fact", Expected: "ok", Actual: "no", Pass: false}},
+			}
+			view := domain.TaskView{
+				ID: "12", State: string(domain.StateFailed), Failed: string(tc.failed),
+				FailedFrom:  string(domain.StateVerifying),
+				Message:     "Failed: " + string(tc.failed),
+				UpdatedAt:   time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+				VerifyRound: 1, Verdict: &verdict, VerdictHistory: []domain.Verdict{verdict},
+			}
+			handler := NewHandler(newFakeService(view), nil)
+			_, body := getBody(t, handler, "/ui/tasks/12")
+			for _, want := range []string{
+				`data-outcome="` + tc.wantOutcome + `"`,
+				`data-i18n="` + tc.wantBadgeKey + `"`,
+				`Failed: ` + string(tc.failed),
+				string(tc.failed),
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("card missing %q\n%s", want, body)
+				}
+			}
+			if strings.Contains(body, `data-i18n="outcome.failed"`) {
+				t.Fatal("terminal outcome rendered as ordinary failed")
+			}
+		})
+	}
+
+	legacy := domain.Verdict{Round: 1, OK: false, Remarks: "ordinary failure"}
+	view := domain.TaskView{
+		ID: "13", State: string(domain.StateInvestigating),
+		Message:     "Investigating: task 13 is in progress",
+		UpdatedAt:   time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		VerifyRound: 1, Verdict: &legacy, VerdictHistory: []domain.Verdict{legacy},
+	}
+	handler := NewHandler(newFakeService(view), nil)
+	_, body := getBody(t, handler, "/ui/tasks/13")
+	for _, want := range []string{`data-outcome="failed"`, `data-i18n="verify.failed"`, `Round 1`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("legacy card missing %q\n%s", want, body)
+		}
+	}
+}
+
+func TestListAndLiveShowTerminalOutcomes(t *testing.T) {
+	unachievable := domain.Verdict{Round: 1, OK: false, Outcome: domain.VerdictOutcomeUnachievable, Remarks: "facts"}
+	views := []domain.TaskView{
+		{
+			ID: "21", Text: "impossible", State: string(domain.StateFailed),
+			Failed: string(domain.FailureUnachievable), Message: "Failed: unachievable",
+			UpdatedAt:   time.Date(2026, 1, 2, 3, 4, 6, 0, time.UTC),
+			VerifyRound: 1, Verdict: &unachievable, VerdictHistory: []domain.Verdict{unachievable},
+		},
+		{
+			ID: "22", Text: "refused", State: string(domain.StateFailed),
+			Failed: string(domain.FailureRefused), Message: "Failed: refused",
+			UpdatedAt:   time.Date(2026, 1, 2, 3, 4, 7, 0, time.UTC),
+			VerifyRound: 1,
+			Verdict:     &domain.Verdict{Round: 1, OK: false, Outcome: domain.VerdictOutcomeRefused, Remarks: "no"},
+		},
+	}
+	handler := NewHandler(newFakeService(views...), nil)
+	_, list := getBody(t, handler, "/")
+	for _, want := range []string{
+		`data-i18n="verify.unachievable"`, `data-i18n="verify.refused"`,
+		`data-outcome="unachievable"`, `data-outcome="refused"`,
+		`<code>unachievable</code>`, `<code>refused</code>`,
+	} {
+		if !strings.Contains(list, want) {
+			t.Errorf("list missing %q\n%s", want, list)
+		}
+	}
+	for _, tc := range []struct {
+		id      string
+		outcome string
+		label   string
+	}{
+		{"21", "unachievable", "Failed: unachievable"},
+		{"22", "refused", "Failed: refused"},
+	} {
+		_, live := getBody(t, handler, "/ui/tasks/"+tc.id+"/live")
+		for _, want := range []string{
+			`id="trace-outcome"`, `data-outcome="` + tc.outcome + `"`,
+			`data-i18n="verify.` + tc.outcome + `"`, tc.label,
+		} {
+			if !strings.Contains(live, want) {
+				t.Errorf("live %s missing %q\n%s", tc.id, want, live)
+			}
+		}
+	}
+	_, script := getBody(t, handler, "/static/i18n.js")
+	for _, want := range []string{
+		`"verify.unachievable": "! Unachievable"`,
+		`"verify.unachievable": "! Невыполнимо"`,
+		`"verify.refused": "× Refused"`,
+		`"verify.refused": "× Отказ модели"`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("i18n missing %q", want)
+		}
+	}
+	_, appJS := getBody(t, handler, "/static/app.js")
+	if !strings.Contains(appJS, "verdict.outcome") || !strings.Contains(appJS, "outcome=") {
+		t.Fatal("app.js does not render verify outcome")
+	}
+	_, traceJS := getBody(t, handler, "/static/trace.js")
+	if !strings.Contains(traceJS, "verdict.outcome") || !strings.Contains(traceJS, `data-outcome`) {
+		t.Fatal("trace.js does not render verify outcome")
+	}
+	for _, want := range []string{
+		`"trace-outcome"`, `function updateOutcome`, `view.failed`,
+		`existing.setAttribute("data-outcome", outcome)`, `updateOutcome(view)`,
+	} {
+		if !strings.Contains(traceJS, want) {
+			t.Errorf("trace.js does not update live outcome badge on sync: missing %q", want)
+		}
+	}
+}

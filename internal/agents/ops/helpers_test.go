@@ -104,6 +104,9 @@ func (defaultClassifier) AnalyzeCommand(argv []string, stdin, cwd string) gate.C
 func (defaultClassifier) ExecDirs() []string {
 	return gate.ExecDirs()
 }
+func (defaultClassifier) SensitiveReadPath(raw string) gate.Result {
+	return gate.SensitiveReadPath(raw)
+}
 
 type fakeSandbox struct {
 	mu     sync.Mutex
@@ -438,7 +441,9 @@ func isPlannerReadContent(content string) bool {
 			return true
 		}
 	}
-	return strings.Contains(content, "for dir in $PATH") || strings.Contains(content, "not-writable")
+	return strings.Contains(content, "for dir in $PATH") ||
+		strings.Contains(content, "not-writable") ||
+		strings.Contains(content, "write_identity")
 }
 
 func (h *testHarness) executedCommandEvents(t *testing.T) []journal.Event {
@@ -484,4 +489,53 @@ func (h *testHarness) provider(t *testing.T) tools.ToolProvider {
 func (h *testHarness) call(t *testing.T, name, args string) (json.RawMessage, error) {
 	t.Helper()
 	return h.provider(t).Execute(context.Background(), name, json.RawMessage(args))
+}
+
+// writeForbidSensitivePolicy пишет внешнюю политику с forbid-правилами sensitive_reads.
+func writeForbidSensitivePolicy(t *testing.T, dir string) string {
+	t.Helper()
+	raw, err := os.ReadFile("../../gate/default_policy.jsonc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	key := `"sensitive_reads"`
+	start := strings.Index(text, key)
+	if start < 0 {
+		t.Fatal("default policy missing sensitive_reads")
+	}
+	open := strings.Index(text[start:], "{")
+	if open < 0 {
+		t.Fatal("sensitive_reads has no object")
+	}
+	open += start
+	depth := 0
+	end := -1
+	for i := open; i < len(text); i++ {
+		switch text[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				end = i + 1
+			}
+		}
+		if end >= 0 {
+			break
+		}
+	}
+	if end < 0 {
+		t.Fatal("cannot locate sensitive_reads block")
+	}
+	rules := `"rules": [
+		{"rule": "sensitive-read-env-forbid", "basenames": [".env", ".env.*", "*.env"], "mode": "forbid"},
+		{"rule": "sensitive-read-system-forbid", "exact": ["/etc/shadow"], "mode": "forbid"}
+	]`
+	policy := text[:start] + key + ": {" + rules + "}" + text[end:]
+	path := filepath.Join(dir, "gate-policy-forbid.jsonc")
+	if err := os.WriteFile(path, []byte(policy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

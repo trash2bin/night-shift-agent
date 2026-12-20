@@ -1034,6 +1034,25 @@ input[type="text"]:focus {
 }
 .verdict[data-ok="true"] .verdict-badge { color: var(--success); border-color: var(--success); }
 .verdict[data-ok="false"] .verdict-badge { color: var(--accent); border-color: var(--accent); }
+.verdict[data-outcome="unachievable"] .verdict-badge,
+.outcome-badge[data-outcome="unachievable"] { color: var(--warning); border-color: var(--warning); }
+.verdict[data-outcome="refused"] .verdict-badge,
+.outcome-badge[data-outcome="refused"] { color: var(--text-primary); border-color: var(--border-visible); border-style: dashed; }
+.outcome-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-sm);
+  border: 1px solid var(--border-visible);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.activity-item[data-outcome="unachievable"] .activity-dot,
+.trace-item[data-outcome="unachievable"] .trace-item-title { color: var(--warning); }
+.activity-item[data-outcome="refused"] .activity-dot,
+.trace-item[data-outcome="refused"] .trace-item-title { color: var(--text-primary); }
 .check-details { margin-top: var(--space-sm); }
 .check-details > summary { cursor: pointer; color: var(--text-secondary); }
 .verdict-title {
@@ -1597,3 +1616,6 @@ input[type="text"]:focus {
   .trace-panel { padding: var(--space-md); }
   .trace-log { min-height: 160px; }
 }
+
+.sensitive-read-warning p { margin: 0 0 var(--space-xs); }
+.sensitive-read-list { margin: 0; padding-left: var(--space-md); }

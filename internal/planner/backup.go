@@ -35,9 +35,18 @@ func (p *Planner) writeBackup(task domain.TaskID, backupPath string, content []b
 	return nil
 }
 
+const (
+	backupDirMode  os.FileMode = 0o700
+	backupFileMode os.FileMode = 0o600
+)
+
 func writeBackupFile(backupPath string, content []byte) error {
 	dir := filepath.Dir(backupPath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, backupDirMode); err != nil {
+		return err
+	}
+	// MkdirAll не меняет права существующих каталогов, а бэкап может содержать секреты.
+	if err := os.Chmod(dir, backupDirMode); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, ".backup-*")
@@ -45,7 +54,7 @@ func writeBackupFile(backupPath string, content []byte) error {
 		return err
 	}
 	tmpName := tmp.Name()
-	if err := tmp.Chmod(0o644); err != nil {
+	if err := tmp.Chmod(backupFileMode); err != nil {
 		tmp.Close()
 		os.Remove(tmpName)
 		return err

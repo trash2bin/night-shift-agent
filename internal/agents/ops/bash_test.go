@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
+	"github.com/trash2bin/night-shift-agent/internal/gate"
+	"github.com/trash2bin/night-shift-agent/internal/sandbox"
 	"github.com/trash2bin/night-shift-agent/internal/target"
 )
 
@@ -254,5 +257,105 @@ func TestCapBytesKeepsUTF8Boundary(t *testing.T) {
 	}
 	if s, tr := shared.CapString("abcdef", 4, true); s != "abcd" || !tr {
 		t.Fatalf("capString long = %q, %v", s, tr)
+	}
+}
+
+func TestBashRefusesSensitiveReadsWithoutJournal(t *testing.T) {
+	h := newHarness(t)
+	provider, err := h.toolbox.Provider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		command string
+		want    string
+	}{
+		{"cat .env", "command requires a plan: sensitive-read-env: .env"},
+		{"sudo -n cat /etc/example/service.env", "command requires a plan: sensitive-read-env: /etc/example/service.env"},
+		{"cat < .env", "command requires a plan: sensitive-read-env: .env"},
+	}
+	for _, tc := range cases {
+		_, err := provider.Execute(context.Background(), "bash", json.RawMessage(`{"command":`+jsonQuote(tc.command)+`}`))
+		if err == nil || err.Error() != tc.want {
+			t.Fatalf("bash %q error = %v, want %q", tc.command, err, tc.want)
+		}
+	}
+	if events := h.journalEvents(t); len(events) != 0 {
+		t.Fatalf("sensitive read logged command: %+v", events)
+	}
+	if calls := h.scripted.Calls(); len(calls) != 0 {
+		t.Fatalf("sensitive read reached target: %+v", calls)
+	}
+}
+
+func TestBashRefusesSensitiveReadWhenForbidRule(t *testing.T) {
+	h := newHarness(t)
+	h.toolbox.classifier = fixedClassifier{result: gate.Result{Class: gate.Forbidden, Rule: "sensitive-read-env-forbid", Cause: ".env"}}
+	provider, err := h.toolbox.Provider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = provider.Execute(context.Background(), "bash", json.RawMessage(`{"command":"cat .env"}`))
+	if err == nil || err.Error() != "command is forbidden by rule sensitive-read-env-forbid: .env" {
+		t.Fatalf("forbid error = %v", err)
+	}
+	if len(h.journalEvents(t)) != 0 || len(h.scripted.Calls()) != 0 {
+		t.Fatal("forbidden sensitive read logged or reached target")
+	}
+}
+
+type fixedClassifier struct{ result gate.Result }
+
+func (c fixedClassifier) Classify(string) gate.Result { return c.result }
+
+func jsonQuote(value string) string {
+	data, _ := json.Marshal(value)
+	return string(data)
+}
+
+func TestBashAndTargetReadUseLoadedForbidPolicy(t *testing.T) {
+	h := newHarness(t)
+	policyPath := writeForbidSensitivePolicy(t, h.dir)
+	reloader, _, err := gate.NewReloader(policyPath, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.toolbox.classifier = reloader
+	provider, err := h.toolbox.Provider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		command string
+		want    string
+	}{
+		{"cat .env", "command is forbidden by rule sensitive-read-env-forbid: .env"},
+		{"sudo -n cat /etc/shadow", "command is forbidden by rule sensitive-read-system-forbid: /etc/shadow"},
+	}
+	for _, tc := range cases {
+		raw, _ := json.Marshal(map[string]string{"command": tc.command})
+		if _, err := provider.Execute(context.Background(), "bash", raw); err == nil || err.Error() != tc.want {
+			t.Fatalf("bash %q error = %v, want %q", tc.command, err, tc.want)
+		}
+	}
+	h.sandbox.run = func(ctx context.Context, req sandbox.Request) (sandbox.Result, error) {
+		if _, err := req.TargetRead(ctx, "cat .env"); err == nil ||
+			err.Error() != "command is forbidden by rule sensitive-read-env-forbid: .env" {
+			return sandbox.Result{}, errors.New("target_read forbid error = " + fmt.Sprint(err))
+		}
+		if _, err := req.TargetRead(ctx, "sudo -n cat /etc/shadow"); err == nil ||
+			err.Error() != "command is forbidden by rule sensitive-read-system-forbid: /etc/shadow" {
+			return sandbox.Result{}, errors.New("target_read shadow forbid error = " + fmt.Sprint(err))
+		}
+		return sandbox.Result{}, nil
+	}
+	if _, err := h.call(t, "run_script", `{"script":"print(1)"}`); err != nil {
+		t.Fatal(err)
+	}
+	if events := h.journalEvents(t); len(events) != 0 {
+		t.Fatalf("forbidden sensitive reads logged: %+v", events)
+	}
+	if calls := h.scripted.Calls(); len(calls) != 0 {
+		t.Fatalf("forbidden sensitive reads reached target: %+v", calls)
 	}
 }

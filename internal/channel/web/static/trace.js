@@ -85,6 +85,26 @@
       statusEl.setAttribute("data-state", value);
     }
 
+    function updateOutcome(view) {
+      var failed = view && view.state === "failed" ? String(view.failed || "") : "";
+      var outcome = failed === "unachievable" || failed === "refused" ? failed : "";
+      var existing = document.getElementById("trace-outcome");
+      if (!outcome) {
+        if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+        return;
+      }
+      if (!existing) {
+        existing = make("span", "outcome-badge", "");
+        existing.id = "trace-outcome";
+        if (stateEl && stateEl.parentNode) stateEl.parentNode.insertBefore(existing, stateEl.nextSibling);
+        else return;
+      }
+      existing.className = "outcome-badge outcome-badge-" + outcome;
+      existing.setAttribute("data-outcome", outcome);
+      existing.setAttribute("data-i18n", "verify." + outcome);
+      existing.textContent = tr("verify." + outcome);
+    }
+
     function setFollow(value) {
       follow = value;
       if (!followBtn) return;
@@ -246,9 +266,14 @@
 
       if (kind === "verdict") {
         var verdict = ev.verdict || {};
+        var outcome = verdict.outcome || (verdict.ok ? "passed" : "failed");
+        var outcomeLabel = tr("verify." + outcome);
+        if (outcomeLabel === "verify." + outcome) outcomeLabel = outcome;
         node.setAttribute("data-ok", verdict.ok ? "true" : "false");
+        node.setAttribute("data-outcome", outcome);
         title.textContent = tr("trace.verdict", { round: verdict.round || "?" });
-        var badge = make("p", "trace-text", verdict.ok ? tr("verify.passed") : tr("verify.failed"));
+        var badge = make("p", "trace-text", outcomeLabel + " · " + outcome);
+        badge.setAttribute("data-outcome", outcome);
         node.appendChild(badge);
         renderChecks(node, verdict.checks);
         if (verdict.remarks) {
@@ -437,6 +462,7 @@
               stateEl.className = "state state-" + view.state;
               stateEl.setAttribute("data-i18n-state", view.state);
             }
+            updateOutcome(view);
             if (isTerminal(view.state)) finish();
           }
           if (messageEl) {
@@ -566,6 +592,7 @@
               stateEl.setAttribute("data-i18n-state", data.state);
             }
             root.setAttribute("data-state", data.state);
+            updateOutcome(data);
             if (isTerminal(data.state)) finish();
             scheduleSync();
           }

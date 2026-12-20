@@ -139,6 +139,8 @@ func TestBuildMessageAllStatesAndFailureReasons(t *testing.T) {
 		domain.FailureSSHError,
 		domain.FailureLLMError,
 		domain.FailureInterrupted,
+		domain.FailureUnachievable,
+		domain.FailureRefused,
 	} {
 		task := domain.Task{
 			ID: "7", State: domain.StateFailed, Failed: reason, FailedFrom: domain.StateInvestigating,

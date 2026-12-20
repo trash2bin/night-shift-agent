@@ -182,6 +182,15 @@ func (e *Engine) extractCopyLike(
 			executable = modeEnablesExec(mode)
 		}
 	}
+	linkKind := ""
+	if len(spec.SymlinkFlags) > 0 && parsed.hasBool(spec.SymlinkFlags...) {
+		linkKind = "symlink"
+	} else if len(spec.HardlinkFlags) > 0 && parsed.hasBool(spec.HardlinkFlags...) {
+		linkKind = "hardlink"
+	}
+	if base == "ln" && linkKind == "" {
+		linkKind = "hardlink"
+	}
 	op := copyOp(base, executable)
 	targetDir, hasTargetDir := parsed.lastValue(spec.TargetDirFlags...)
 	noTargetDir := parsed.hasBool("-T", "--no-target-directory")
@@ -201,7 +210,7 @@ func (e *Engine) extractCopyLike(
 		return
 	}
 	if base == "ln" {
-		e.extractLinks(res, ctx, cwd, base, parsed, targetDir, hasTargetDir, noTargetDir)
+		e.extractLinks(res, ctx, cwd, base, parsed, targetDir, hasTargetDir, noTargetDir, linkKind)
 		return
 	}
 	if hasTargetDir {
@@ -228,7 +237,10 @@ func (e *Engine) extractCopyLike(
 				name = rel
 			}
 			dest := path.Join(targetDir, name)
-			e.addWriteTarget(res, ctx, cwd, base, dest, op, fromStdin(src), executable)
+			t := e.addWriteTarget(res, ctx, cwd, base, dest, op, fromStdin(src), executable)
+			if linkKind != "" {
+				e.setLinkTarget(res, ctx, cwd, base, t, linkKind, []string{src})
+			}
 			if base == "mv" {
 				e.addWriteTarget(res, ctx, cwd, base, src, "move-src", false, false)
 			}
@@ -247,7 +259,10 @@ func (e *Engine) extractCopyLike(
 				res.addReason("%s --parents: source %q escapes destination", base, src)
 				return
 			}
-			e.addWriteTarget(res, ctx, cwd, base, path.Join(dest, rel), op, fromStdin(src), executable)
+			t := e.addWriteTarget(res, ctx, cwd, base, path.Join(dest, rel), op, fromStdin(src), executable)
+			if linkKind != "" {
+				e.setLinkTarget(res, ctx, cwd, base, t, linkKind, []string{src})
+			}
 			if base == "mv" {
 				e.addWriteTarget(res, ctx, cwd, base, src, "move-src", false, false)
 			}
@@ -263,6 +278,9 @@ func (e *Engine) extractCopyLike(
 			candidate = path.Join(dest, name)
 		}
 		t := e.addWriteTarget(res, ctx, cwd, base, dest, op, fromStdin(src), executable)
+		if linkKind != "" {
+			e.setLinkTarget(res, ctx, cwd, base, t, linkKind, []string{src})
+		}
 		if candidate != "" {
 			e.addCandidate(res, ctx, cwd, t, candidate)
 		}
@@ -282,7 +300,10 @@ func (e *Engine) extractCopyLike(
 			res.addReason("%s: source %q has dynamic basename", base, src)
 			return
 		}
-		e.addWriteTarget(res, ctx, cwd, base, path.Join(destDir, name), op, fromStdin(src), executable)
+		t := e.addWriteTarget(res, ctx, cwd, base, path.Join(destDir, name), op, fromStdin(src), executable)
+		if linkKind != "" {
+			e.setLinkTarget(res, ctx, cwd, base, t, linkKind, []string{src})
+		}
 		if base == "mv" {
 			e.addWriteTarget(res, ctx, cwd, base, src, "move-src", false, false)
 		}
@@ -296,6 +317,7 @@ func (e *Engine) extractLinks(
 	parsed parsedArgs,
 	targetDir string,
 	hasTargetDir, noTargetDir bool,
+	linkKind string,
 ) {
 	op := "link"
 	if hasTargetDir {
@@ -309,7 +331,8 @@ func (e *Engine) extractLinks(
 				res.addReason("ln -t: target %q has dynamic basename", src)
 				return
 			}
-			e.addWriteTarget(res, ctx, cwd, base, path.Join(targetDir, name), op, false, false)
+			t := e.addWriteTarget(res, ctx, cwd, base, path.Join(targetDir, name), op, false, false)
+			e.setLinkTarget(res, ctx, cwd, base, t, linkKind, []string{src})
 		}
 		return
 	}
@@ -326,7 +349,8 @@ func (e *Engine) extractLinks(
 			res.addReason("ln: target %q has dynamic basename", parsed.Pos[0])
 			return
 		}
-		e.addWriteTarget(res, ctx, cwd, base, name, op, false, false)
+		t := e.addWriteTarget(res, ctx, cwd, base, name, op, false, false)
+		e.setLinkTarget(res, ctx, cwd, base, t, linkKind, []string{parsed.Pos[0]})
 	case 2:
 		src, dest := parsed.Pos[0], parsed.Pos[1]
 		var candidate string
@@ -339,6 +363,7 @@ func (e *Engine) extractLinks(
 			candidate = path.Join(dest, name)
 		}
 		t := e.addWriteTarget(res, ctx, cwd, base, dest, op, false, false)
+		e.setLinkTarget(res, ctx, cwd, base, t, linkKind, []string{src})
 		if candidate != "" {
 			e.addCandidate(res, ctx, cwd, t, candidate)
 		}
@@ -354,7 +379,36 @@ func (e *Engine) extractLinks(
 				res.addReason("ln: target %q has dynamic basename", src)
 				return
 			}
-			e.addWriteTarget(res, ctx, cwd, base, path.Join(destDir, name), op, false, false)
+			t := e.addWriteTarget(res, ctx, cwd, base, path.Join(destDir, name), op, false, false)
+			e.setLinkTarget(res, ctx, cwd, base, t, linkKind, []string{src})
+		}
+	}
+}
+
+// setLinkTarget заполняет вид ссылки и абсолютные источники цели ссылки.
+func (e *Engine) setLinkTarget(
+	res *CommandAnalysis,
+	ctx CommandContext,
+	cwd, base string,
+	t *WriteTarget,
+	linkKind string,
+	sources []string,
+) {
+	if t == nil || linkKind == "" {
+		return
+	}
+	t.LinkKind = linkKind
+	for _, raw := range sources {
+		abs, _, needs, reason := resolveTargetPath(raw, ctx.effectiveCwd(cwd))
+		if needs {
+			res.NeedsCwd = true
+		}
+		if reason != "" {
+			res.addReason("%s: %s", base, reason)
+			continue
+		}
+		if abs != "" {
+			t.Sources = append(t.Sources, abs)
 		}
 	}
 }

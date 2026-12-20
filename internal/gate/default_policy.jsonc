@@ -131,6 +131,81 @@
       }
     ]
   },
+  // Чувствительные пути чтения: mode plan — читать можно только явным действием плана
+  // с тегом secret_read, forbid — чтение запрещено всегда.
+  "sensitive_reads": {
+    "rules": [
+      {
+        "rule": "sensitive-read-env",
+        "basenames": [
+          ".env",
+          ".env.*",
+          "*.env"
+        ],
+        "mode": "plan"
+      },
+      {
+        "rule": "sensitive-read-system",
+        "exact": [
+          "/etc/shadow",
+          "/etc/shadow-",
+          "/etc/gshadow",
+          "/etc/gshadow-",
+          "/etc/passwd",
+          "/etc/passwd-",
+          "/etc/group",
+          "/etc/group-",
+          "/root"
+        ],
+        "prefixes": [
+          "/etc/sudoers",
+          "/root/",
+          "/var/backups/"
+        ],
+        "mode": "plan"
+      },
+      {
+        "rule": "sensitive-read-ssh-key",
+        "basenames": [
+          "id_rsa",
+          "id_dsa",
+          "id_ecdsa",
+          "id_ed25519",
+          "id_ecdsa_sk",
+          "id_ed25519_sk"
+        ],
+        "suffixes": [
+          "_rsa",
+          "_dsa",
+          "_ecdsa",
+          "_ed25519",
+          "_key"
+        ],
+        "mode": "plan"
+      },
+      {
+        "rule": "sensitive-read-secret-file",
+        "basenames": [
+          ".netrc",
+          ".pgpass",
+          ".npmrc",
+          ".pypirc",
+          ".git-credentials",
+          ".dockercfg",
+          "secrets.json",
+          "credentials.json"
+        ],
+        "suffixes": [
+          "/.ssh/id_",
+          ".pem",
+          ".key",
+          ".p12",
+          ".pfx"
+        ],
+        "mode": "plan"
+      }
+    ]
+  },
   // Переменные окружения, которые нельзя передавать обёртками.
   "env": {
     "unsafe_vars": [
@@ -890,6 +965,14 @@
           "-t",
           "--target-directory"
         ],
+        "symlink_flags": [
+          "-s",
+          "--symbolic-link"
+        ],
+        "hardlink_flags": [
+          "-l",
+          "--link"
+        ],
         "value_flags": [
           "-S",
           "--suffix",
@@ -1032,6 +1115,10 @@
         "target_dir_flags": [
           "-t",
           "--target-directory"
+        ],
+        "symlink_flags": [
+          "-s",
+          "--symbolic"
         ],
         "value_flags": [
           "-S",

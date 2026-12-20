@@ -43,6 +43,7 @@ func (p *Planner) previewCommand(
 	if err != nil {
 		return domain.Preview{}, err
 	}
+	preconditions = append(preconditions, writes.writePre...)
 	return domain.Preview{
 		Rollback:            commandRollback(argv),
 		RiskTags:            writes.riskTags,
@@ -50,6 +51,7 @@ func (p *Planner) previewCommand(
 		ModelClaimsMismatch: []string{},
 		ResolvedArgv:        buildResolvedArgv(argv, infos),
 		WritePaths:          writes.paths,
+		SensitiveReads:      append([]string(nil), analysis.SensitiveReads...),
 	}, nil
 }
 
@@ -109,12 +111,22 @@ func (p *Planner) previewScript(ctx context.Context, task domain.TaskID, action 
 
 func (p *Planner) previewFileWrite(
 	ctx context.Context,
+	run *planRun,
 	task domain.TaskID,
 	planSeq int,
 	action domain.Action,
 ) (domain.Preview, error) {
 	filePath := action.File.Path
-	oldContent, exists, err := p.inspectFile(ctx, task, filePath)
+	if err := p.checkFileWriteSensitiveForbidden(filePath); err != nil {
+		return domain.Preview{}, err
+	}
+	integrity, err := p.fileWriteIntegrity(ctx, run, filePath)
+	if err != nil {
+		return domain.Preview{}, err
+	}
+	sensitivePaths := p.fileWriteSensitivePaths(filePath, writePathExpected(integrity))
+	sensitive := len(sensitivePaths) > 0
+	oldContent, exists, err := p.inspectFile(ctx, task, filePath, sensitive)
 	if err != nil {
 		return domain.Preview{}, err
 	}
@@ -127,15 +139,21 @@ func (p *Planner) previewFileWrite(
 	if err != nil {
 		return domain.Preview{}, err
 	}
+	preconditions = append(preconditions, integrity...)
 
+	diff := unifiedDiff(filePath, oldContent, newContent)
+	if sensitive {
+		diff = redactedDiff(filePath, newContent)
+	}
 	preview := domain.Preview{
-		Diff:                unifiedDiff(filePath, oldContent, newContent),
+		Diff:                diff,
 		NewFile:             !exists,
 		SizeBefore:          len(oldContent),
-		RiskTags:            fileWriteRiskTags(filePath, !exists),
+		RiskTags:            fileWriteRiskTags(filePath, !exists, sensitive),
 		Preconditions:       preconditions,
 		ModelClaimsMismatch: []string{},
 		WritePaths:          []string{filepath.Clean(filePath)},
+		SensitiveReads:      sensitivePaths,
 	}
 	if exists {
 		oldHash := sha256Hex(oldContent)
@@ -191,8 +209,46 @@ func (p *Planner) fileWritePreconditions(
 	return preconditions, nil
 }
 
+func writePathExpected(pre []domain.Precondition) string {
+	for _, item := range pre {
+		if item.Kind == "write_path" {
+			return item.Expected
+		}
+	}
+	return ""
+}
+
+func (p *Planner) fileWriteSensitivePaths(raw, canonical string) []string {
+	var out []string
+	seenInput := map[string]bool{}
+	seenCause := map[string]bool{}
+	for _, candidate := range []string{raw, canonical} {
+		if candidate == "" {
+			continue
+		}
+		clean := filepath.Clean(candidate)
+		if seenInput[clean] {
+			continue
+		}
+		seenInput[clean] = true
+		res := p.classifier.SensitiveReadPath(clean)
+		if res.Class == gate.Read {
+			continue
+		}
+		cause := res.Cause
+		if cause == "" {
+			cause = clean
+		}
+		if !seenCause[cause] {
+			seenCause[cause] = true
+			out = append(out, cause)
+		}
+	}
+	return out
+}
+
 // inspectFile возвращает текущее содержимое обычного файла или признак отсутствия.
-func (p *Planner) inspectFile(ctx context.Context, task domain.TaskID, filePath string) ([]byte, bool, error) {
+func (p *Planner) inspectFile(ctx context.Context, task domain.TaskID, filePath string, sensitive bool) ([]byte, bool, error) {
 	res, err := p.read(ctx, task, []string{"stat", "-c", "%F", "--", filePath}, nil)
 	if err != nil {
 		return nil, false, fmt.Errorf("file_write %s: stat: %w", filePath, err)
@@ -215,7 +271,12 @@ func (p *Planner) inspectFile(ctx context.Context, task domain.TaskID, filePath 
 	default:
 		return nil, false, fmt.Errorf("file_write %s: unsupported file type %q", filePath, kind)
 	}
-	catRes, err := p.read(ctx, task, []string{"cat", "--", filePath}, nil)
+	var catRes target.Result
+	if sensitive {
+		catRes, err = p.readRedacted(ctx, task, []string{"cat", "--", filePath}, nil)
+	} else {
+		catRes, err = p.read(ctx, task, []string{"cat", "--", filePath}, nil)
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("file_write %s: read: %w", filePath, err)
 	}

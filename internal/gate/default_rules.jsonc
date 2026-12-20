@@ -7,13 +7,15 @@
       "name": "read-ls",
       "argv_prefix": [
         "ls"
-      ]
+      ],
+      "path_args": {}
     },
     {
       "name": "read-cat",
       "argv_prefix": [
         "cat"
-      ]
+      ],
+      "path_args": {}
     },
     {
       "name": "read-head",
@@ -25,7 +27,8 @@
         "--lines",
         "-c",
         "--bytes"
-      ]
+      ],
+      "path_args": {}
     },
     {
       "name": "read-tail",
@@ -46,14 +49,16 @@
         "--sleep-interval",
         "--pid",
         "--max-unchanged-stats"
-      ]
+      ],
+      "path_args": {}
     },
     {
       "name": "read-stat",
       "argv_prefix": [
         "stat"
       ],
-      "min_args": 1
+      "min_args": 1,
+      "path_args": {}
     },
     {
       "name": "read-wc",
@@ -62,13 +67,15 @@
       ],
       "value_flags": [
         "--files0-from"
-      ]
+      ],
+      "path_args": {}
     },
     {
       "name": "read-du",
       "argv_prefix": [
         "du"
-      ]
+      ],
+      "path_args": {}
     },
     {
       "name": "read-df",
@@ -81,21 +88,24 @@
       "argv_prefix": [
         "readlink"
       ],
-      "min_args": 1
+      "min_args": 1,
+      "path_args": {}
     },
     {
       "name": "read-realpath",
       "argv_prefix": [
         "realpath"
       ],
-      "min_args": 1
+      "min_args": 1,
+      "path_args": {}
     },
     {
       "name": "read-file",
       "argv_prefix": [
         "file"
       ],
-      "min_args": 1
+      "min_args": 1,
+      "path_args": {}
     },
     {
       "name": "read-grep",
@@ -127,7 +137,20 @@
         "--devices",
         "--binary-files",
         "--group-separator"
-      ]
+      ],
+      "path_args": {
+        "pattern": true,
+        "pattern_flags": [
+          "-e",
+          "--regexp",
+          "-f",
+          "--file"
+        ],
+        "path_flags": [
+          "-f",
+          "--file"
+        ]
+      }
     },
     // find: без исполнения и записи (-exec, -delete, -fprint*).
     {
@@ -210,7 +233,8 @@
         "hibernate",
         "kill",
         "set-default"
-      ]
+      ],
+      "path_args": {}
     },
     {
       "name": "read-journalctl",
@@ -378,7 +402,12 @@
         "-g",
         "-p",
         "-e"
-      ]
+      ],
+      "path_args": {
+        "path_flags": [
+          "-p"
+        ]
+      }
     },
     // curl: только локальные http/https URL; запись, редиректы,
     // прокси и подмена адреса запрещены.
@@ -524,7 +553,17 @@
         "-passout",
         "-CAcreateserial",
         "-CAserial"
-      ]
+      ],
+      "path_args": {
+        "path_flags": [
+          "-in",
+          "-CAfile",
+          "-CApath",
+          "-CA",
+          "-certfile",
+          "-extfile"
+        ]
+      }
     },
     {
       "name": "read-openssl-version",
@@ -606,6 +645,14 @@
       "url_value_flags": [
         "-connect"
       ],
+      "path_args": {
+        "path_flags": [
+          "-CAfile",
+          "-CApath",
+          "-cert",
+          "-key"
+        ]
+      },
       "local_urls": true
     },
     {

@@ -615,6 +615,9 @@ func (s *Service) ApplyVerdict(ctx context.Context, id domain.TaskID, verdict do
 	if verdict.OK {
 		return nil
 	}
+	if _, terminal := verdict.TerminalFailure(); terminal || task.State != domain.StateInvestigating {
+		return nil
+	}
 	return s.resumeAfterRejection(ctx, task)
 }
 

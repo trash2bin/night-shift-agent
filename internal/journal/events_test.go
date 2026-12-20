@@ -92,7 +92,17 @@ func TestVerifyEvent(t *testing.T) {
 		Remarks: "nginx is\ndown",
 	})
 	assertEvent(t, ev, ActorVerify, TypeVerify,
-		`{"round":2,"ok":false,"failed_checks":2,"remarks":"nginx is down"}`)
+		`{"round":2,"ok":false,"failed_checks":2,"remarks":"nginx is down","outcome":"failed"}`)
+
+	unachievable := NewVerifyEvent("7", domain.Verdict{
+		Round: 1, OK: false, Outcome: domain.VerdictOutcomeUnachievable, Remarks: "requires root",
+	})
+	assertEvent(t, unachievable, ActorVerify, TypeVerify,
+		`{"round":1,"ok":false,"failed_checks":0,"remarks":"requires root","outcome":"unachievable"}`)
+
+	passed := NewVerifyEvent("7", domain.Verdict{Round: 3, OK: true})
+	assertEvent(t, passed, ActorVerify, TypeVerify,
+		`{"round":3,"ok":true,"failed_checks":0,"remarks":"","outcome":"passed"}`)
 }
 
 func TestResultEvents(t *testing.T) {

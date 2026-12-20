@@ -213,6 +213,9 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("field %q: must not be empty", f.name)
 		}
 	}
+	if err := ValidateStateDirPath(c.StateDir); err != nil {
+		return fmt.Errorf("field %q: %w", "state_dir", err)
+	}
 
 	for _, f := range []struct {
 		name  string

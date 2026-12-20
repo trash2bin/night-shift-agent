@@ -28,11 +28,11 @@
 | `pool` | — (обязателен) | имя пула из секции `pools` реестра; проверяется по `Registry.Pools` на старте, уходит в `core.Budget.Pool` |
 | `language` | `ru` | язык человекочитаемых ответов модели (`ru`/`en` или иное имя/код); ядро получает его в системных промптах ops и verify; машинные значения и команды не переводятся |
 | `model_registry` | `/etc/agent/models.json` | реестр моделей ядра |
-| `state_dir` | `/var/lib/agent` | состояние задач, черновики, бэкапы, память |
+| `state_dir` | `/var/lib/agent` | выделенный каталог состояния (задачи, черновики, бэкапы, память); абсолютный clean-путь, не общий/системный корень, конечный каталог не симлинк; создаётся `0700`, существующий не меняется и обязан быть `0700` и принадлежать UID процесса; все предки — root или UID процесса и не доступны на запись группе/остальным (кроме sticky); промежуточные симлинки резолвятся, сервис использует канонический путь |
 | `journal_path` | `/var/log/agent/journal.jsonl` | журнал задач (контрактный путь) |
 | `control_socket` | `/var/lib/agent/control.sock` | unix-сокет службы задач для CLI |
 | `gate_rules` | `""` (значит `<state_dir>/gate-rules.jsonc`) | JSONC-лайт файл переопределения правил гейта |
-| `gate_policy` | `""` (значит `<state_dir>/gate-policy.jsonc`) | JSONC-лайт политика гейта (пути, устройства, команды, флаги, stdin, обёртки); отсутствует — встроенная, изменения читаются на горячую |
+| `gate_policy` | `""` (значит `<state_dir>/gate-policy.jsonc`) | JSONC-лайт политика гейта (пути, устройства, `sensitive_reads`, команды, флаги, stdin, обёртки); отсутствует — встроенная, изменения читаются на горячую; внешний файл — полная замена |
 | `plans_per_task` | `10` | максимум принятых планов на задачу; `-1` — без лимита |
 | `verify_rounds` | `3` | максимум раундов проверки; `-1` — без лимита |
 | `plan_max_actions` | `20` | максимум действий в одном плане; `-1` — без лимита |
@@ -314,7 +314,8 @@ read_ops_session      args {"query"?: string, "offset"?: int, "limit"?: int}
                               "total_matches": int, "offset": int, "has_more": bool}
 submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": string,
                                                     "actual": string, "pass": bool}],
-                              "remarks": string}
+                              "remarks": string,
+                              "outcome"?: "passed"|"failed"|"unachievable"|"refused"}
                       result {"accepted": bool}
 ```
 
@@ -328,7 +329,10 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   однострочная, не длиннее 120 рун, из `Result.Cause`; команда при отказе не исполняется и не
   пишется в журнал `command`; те же правило и причина идут в `slog` (`rule`, `cause`) и заметку
   памяти `source: code`. Verify-тул `bash` и мост `target_read` (ops и verify) возвращают тот же
-  формат. Вывод ограничен `read_output_cap`.
+  формат. Чтение чувствительного файла по `sensitive_reads` даёт тот же отказ: режим `plan` —
+  `command requires a plan: <rule>: <path>`, режим `forbid` — `command is forbidden by rule
+  <rule>: <path>`; команда не исполняется и в журнал не пишется. Вывод ограничен
+  `read_output_cap`.
 - `start_plan`: открывает черновик плана задачи; необязательный `title` — имя плана (обрезается
   кодом до 200 символов). Повторный вызов при открытом черновике — ошибка `draft_open:`.
 - `add_actions`: дописывает пачку действий в открытый черновик атомарно; `index` назначает код в
@@ -337,7 +341,8 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   вложенный атом), `read`-действия не запрещаются; план с ними всё равно требует одобрения.
   `reason` — зачем действие (необязательное, обрезается до 500 символов). `repeat` — сколько раз
   действие разрешено исполнить, по умолчанию 1, от 1 до `plan_action_repeat_max`; у `file_write`
-  `repeat` не принимается. `script` требует только `script.interpreter` (`bash` или `python3`) и
+  `repeat` не принимается, а у пишущей `command` (есть цели записи/предусловия записи) `repeat > 1`
+  отклоняется ошибкой `script_action_required:` до одобрения. `script` требует только `script.interpreter` (`bash` или `python3`) и
   непустой `script.content`; лишние поля отклоняются, `repeat` принимается как у `command`.
   `file_write` с содержимым, начинающимся с `#!` (с точностью до ведущих пробелов/BOM), или с
   NUL, `script` с NUL, `command` с NUL в `argv`/`stdin`, `command` с `argv[0]` из `shell_names`
@@ -367,7 +372,32 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   `script_action_required:`. Запись `command` в `writes.exec_dirs` (системные PATH-каталоги),
   `stdin` пишущей команды с `#!` и `chmod +x` на известном пути также дают
   `script_action_required:`. Невыполненное предусловие `writable` даёт `precondition_failed:`
-  до парковки. Лимиты: размер пачки `plan_add_batch_max`, общее число действий `plan_max_actions`,
+  до парковки. Ссылки `ln` и link-формы `cp` (`-s`/`-l`) дополнительно проверяют исходные
+  операнды: защищённый путь (`ClassifyFileWritePath`) и правило `sensitive_reads` с режимом
+  `forbid` дают `forbidden_action:`, путь из `writes.exec_dirs`, известный путь черновика или
+  `Task.WrittenPaths` либо план-правило `sensitive_reads` — `script_action_required:`.
+  Повторная запись/изменение прав пути, уже затронутого предыдущим действием того же плана
+  (кроме `move-src`/`remove`), запись внутрь пути ссылки, созданной предыдущим действием, и
+  существующая цель с `nlink > 1` для `command` дают `script_action_required:`, для
+  `file_write` — `precondition_failed:`. Цепочки сравниваются по canonical-путям (с учётом
+  эффективного `sudo`-пользователя действия; ошибка `readlink -f` — fail-closed отказ), поэтому
+  запись в `/tmp/real` и последующая запись через существующий `/tmp/link -> /tmp/real` тоже
+  отклоняется. `analysis.SensitiveReads` собирает чувствительные пути из всех статических
+  операндов эффективной команды (включая источники `cp`/`mv`/`install` и не-read команды вроде
+  `base64`/`xxd`/`systemd-analyze cat-config`), с резолвом относительно cwd обёртки/`pwd`;
+  правило `forbid` для любого из них даёт `forbidden_action:` в `add_actions` и `finish_plan`,
+  правило `plan` — `secret_read`/`high`/`Preview.SensitiveReads`. Динамический чувствительный
+  операнд (glob/brace/tilde/подстановка или неразобранное значение флага) в плане даёт
+  `script_action_required:` с причиной `sensitive-read-dynamic`, а не принимается молча.
+  Относительный путь чтения с `..` при неизвестном cwd также даёт `sensitive-read-dynamic`
+  (нельзя проверить, куда он ведёт); в плане cwd резолвится через `pwd`, а read-only
+  инструменты такой путь не исполняют. `file_write` проверяется по `sensitive_reads` для
+  исходного и canonical-пути до чтения содержимого: `forbid` даёт `forbidden_action:` в
+  `add_actions`/`finish_plan`, `plan` — `secret_read`, риск `high`, `Preview.SensitiveReads` и
+  предупреждение в карточке; старый контент не попадает в diff предпросмотра и в журнал
+  (чтение для plan/preconditions пишется без stdout/stderr), но сохраняется в бэкапе для
+  отката.
+  Лимиты: размер пачки `plan_add_batch_max`, общее число действий `plan_max_actions`,
   число вызовов на черновик `plan_add_calls_max`. При превышении пачка отклоняется целиком,
   черновик сохраняется, ошибка называет текущее число и лимит (`add_limit:`/`plan_limit:`), а
   модель видит лимиты в описании тула и в результате успешного `add_actions` (`add_calls_left: -1`
@@ -379,7 +409,8 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   до 200). Отказ планировщика — ошибка
   `forbidden_action: <subject> denied by rule <rule>: <cause>` (или иная ошибка схемы/лимита),
   черновик остаётся открытым, парковки нет, счётчик планов не двигается; `read`-действия плана не
-  запрещаются. После возобновления результат
+  запрещаются. `finish_plan` повторяет проверку `sensitive_reads` (действие с `forbid` отклоняется
+  `forbidden_action:`) и проверки целостности целей записи/ссылок с `Task.WrittenPaths`. После возобновления результат
   вызова несёт решение человека `{decision, note, plan_id, plan_hash}`. Неоткрытый черновик —
   ошибка `no_open_draft:`; пустой — `draft_empty:`. Если счётчик планов задачи уже равен
   `plans_per_task`, `finish_plan` не паркует, а задача переходит в `failed` с `Failed: plans_limit`;
@@ -389,7 +420,9 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
 - `execute_plan_action`: один вызов — одно действие одобренного плана (`plan_id`, `index`).
   Код проверяет: план у задачи есть, решение `approve` записано, `plan_hash` совпал, действие есть
   в пуле одобренных действий, его счётчик исполнений меньше `repeat`, предусловие всё ещё
-  выполнено. Отказы — короткие тексты с машинными префиксами:
+  выполнено; для `command` и `file_write` до исполнения перепроверяются `write_path` и
+  `write_identity`. Расхождение этих предусловий даёт `plan_stale:` без записи, без инкремента
+  счётчика и без добавления `Task.WrittenPaths`. Отказы — короткие тексты с машинными префиксами:
   `plan_not_approved:`, `plan_stale:`, `unknown_action:`, `action_exhausted:`. Исполняется только
   замороженное действие из хранилища, с таймаутом `command_timeout_max`; перед исполнением берётся
   замок окна изменения (если ещё не взят) и держится до конца проверки. Результат возвращает модели
@@ -402,6 +435,8 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   файла на target; перед каждым запуском проверяется `executable`-предусловие. Каждое исполнение
   пишется в журнал `command` с `exit_code`; `file_write` — `content: "file_write <path>"`,
   `script` — `content: "script <interpreter> sha256=<hex>"`, у обоих есть `output_file`.
+  Предусловие `content_sha256` проверяется через `sha256sum -- <path>`; вывод старого
+  содержимого чувствительного `file_write` в журнал и его артефакты не пишется.
   Для `command` исполняется `Preview.ResolvedArgv` (при отсутствии `ResolvedArgv` у старого
   плана — `plan_stale:` без запуска); исходный `Action.Command.Argv` остаётся в плане,
   `plan_hash`, эхе и журнале. Транспортно завершённое исполнение (включая ненулевой код и
@@ -410,13 +445,20 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   добавляет. Успешно исполненный `file_write` дописывает разрешённый путь как раньше.
 - `ask_user` — встроенный тул ядра, ответ по правилу одного исхода `core.Reply` (ниже).
 - `run_script`: лимит строк `script_max_lines`, лимит вывода `script_output_cap`; stateless
-  (временный каталог удаляется).
+  (временный каталог удаляется); мост `target_read` внутри скрипта проверяет `sensitive_reads`
+  тем же гейтом и не возвращает содержимое при отказе.
 - `read_ops_session`: `limit` по умолчанию 50, максимум 200, больше — ошибка вызова; текст одной
   записи обрезается до 4096 байт с `truncated: true`; читает через хранилище ядра
   (`store.SessionStore.LoadHistory` по `ConversationID` ops-сессии).
 - `submit_verdict`: `name` — свободный непустой текст ≤ 64 символов; `checks` может быть пустым;
-  при `ok: false` нужен непустой `checks` либо непустые `remarks`; один вызов на сессию, повторный
-  отклоняется.
+  `ok: true` требует, чтобы все переданные `checks` имели `pass: true`; при `ok: false` нужен
+  хотя бы один проваленный check либо непустые `remarks`; один вызов на сессию, повторный
+  отклоняется. Необязательный `outcome` (`passed`, `failed`, `unachievable`, `refused`): пустое
+  значение выводится из `ok` (`passed`/`failed`) и сохраняется в вердикте; `passed` требует
+  `ok: true`, `failed` — `ok: false`, `unachievable`/`refused` — `ok: false` и непустые
+  `remarks`. Противоречивые `ok`/`checks`/`outcome` и неизвестное значение отклоняются без
+  сохранения вердикта (та же проверка выполняется при `ApplyVerdict`), повторный валидный вызов
+  в этой же сессии остаётся возможным.
 - Результат `bash` и моста `target_read` несёт машинные поля `source` (сама команда) и
   `truncated`; `run_script` и `execute_plan_action` несут `truncated` и свои поля (эхо действия,
   вывод, счётчики). Длинные тексты для модели — шаблоны `internal/prompts/*.tmpl`, короткие
@@ -475,12 +517,13 @@ type Preview struct {
 	RiskTags            []string       `json:"risk_tags"`
 	Preconditions       []Precondition `json:"preconditions"`
 	ModelClaimsMismatch []string       `json:"model_claims_mismatch"`
-	ResolvedArgv        []string       `json:"resolved_argv,omitempty"` // копия argv с абсолютными путями исполняемых слотов; в plan_hash не входит
-	WritePaths          []string       `json:"write_paths,omitempty"`   // вычисленные цели записи; в plan_hash не входит
+	ResolvedArgv        []string       `json:"resolved_argv,omitempty"`   // копия argv с абсолютными путями исполняемых слотов; в plan_hash не входит
+	WritePaths          []string       `json:"write_paths,omitempty"`     // вычисленные цели записи; в plan_hash не входит
+	SensitiveReads      []string       `json:"sensitive_reads,omitempty"` // пути чувствительных чтений; содержимое не читается и в plan_hash не входит
 }
 
 type Precondition struct {
-	Kind     string `json:"kind"`           // unit | dir | file | content_sha256 | executable | binary_path | binary_sha256 | binary_inode | binary_mode | writable
+	Kind     string `json:"kind"`           // unit | dir | file | content_sha256 | executable | binary_path | binary_sha256 | binary_inode | binary_mode | writable | write_path | write_identity
 	Target   string `json:"target"`
 	Expected string `json:"expected"`
 	OK       bool   `json:"ok"`
@@ -544,10 +587,11 @@ type Precondition struct {
 | `new_file` | `file_write` в отсутствующий файл |
 | `target_script` | действие `script` (явный скрипт на target) |
 | `executable_write` | пишущая `command` создаёт/помечает исполняемый файл (`install` с exec-битом, `chmod +x`/числовой режим с exec-битом) |
+| `secret_read` | `command` читает или `file_write` перезаписывает чувствительный путь по правилу `sensitive_reads` в режиме `plan`; `Preview.SensitiveReads` содержит пути, старое содержимое не читается в предпросмотр и не показывается |
 | `data_write` | действие `sql_exec` (фаза 2); в первой поставке не встречается |
 
-  Уровень: `high` — есть `service_restart`, `target_script`, `executable_write` или
-  `data_write`; `medium` — есть любая запись (`config_write`, `file_overwrite`, `new_file`,
+  Уровень: `high` — есть `service_restart`, `target_script`, `executable_write`, `secret_read`
+  или `data_write`; `medium` — есть любая запись (`config_write`, `file_overwrite`, `new_file`,
   `package_install`); иначе `low`. Пишущие `command` получают `new_file`/`file_overwrite` по
   существованию цели, `config_write` для корней конфигурации и `executable_write` по exec-биту;
   для `chmod`/`chown`/`chgrp` теги `new_file`/`file_overwrite` не ставятся. Теги риска и
@@ -560,9 +604,23 @@ type Precondition struct {
   `<state volume>/backups/<task>/<plan_seq>/<action_index>/original` (всё 1-based; путь лежит в
   `Preview.backup`); в журнал пишется запись `command`, `actor: ops`, `content: "backup <path>"`,
   `exit_code` `0`/`1`, `output: "size=<n> sha256=<hex>"`; предпросмотр проверяет, что бэкап читается.
+  Каталоги бэкапа создаются с правами `0700` (существующий каталог действия также приводится к
+  `0700`), файл `original` — `0600`. `state_dir` при старте проверяется без изменения прав:
+  отсутствующий каталог создаётся с `0700`, существующий должен уже иметь ровно `0700` (иначе
+  запуск завершается ошибкой с просьбой выполнить `chmod 700`); владелец существующего каталога
+  должен совпадать с UID процесса (иначе ошибка с подсказкой `chown`). Проверяется вся цепочка
+  предков от корня: каждый существующий предок обязан принадлежать root или UID процесса и не быть
+  доступен на запись группе/остальным, кроме sticky-каталога (`/tmp`), где чужой не может
+  переименовать наш дочерний каталог; общие/системные корни вроде `/`, `/var`, `/var/lib`, `/tmp`,
+  `/etc`, `/usr`, `/run` и конечный симлинк отклоняются. Промежуточные симлинки резолвятся:
+  `PrepareStateDirCanonical` возвращает канонический путь, сервис переписывает на него `state_dir`
+  (и derived `control_socket`) до создания файлов, поэтому замена симлинка после проверки не меняет
+  цель записей. По каноническому пути заново проверяются тип, владелец и режим `0700` конечного
+  каталога. Бэкап создаётся при подготовке плана, до одобрения, и содержит только оригинал для
+  отката; в `Preview.Diff`/журнал старое содержимое не попадает.
 - Предусловия: `unit` — `Expected: "exists"` (проверка `systemctl cat <unit>`, при отсутствии —
   `missing`); `dir`/`file` — фактический тип из `stat -c %F` (`directory`, `regular file`) либо
-  `missing`; `content_sha256` — hex sha256 содержимого файла либо `missing`; `executable` —
+  `missing`; `content_sha256` — hex sha256 содержимого файла либо `missing` (`sha256sum -- <path>`); `executable` —
   `Target: <interpreter>`, `Expected: "exists"`, проверка `command -v <interpreter>` (`exists`
   при непустом выводе, иначе `missing`); `binary_path` — `Target` разрешённый путь,
   `Expected` канонический путь из `readlink -f`; `binary_sha256` — hex sha256 (`sha256sum`),
@@ -570,13 +628,26 @@ type Precondition struct {
   `writable` — `Expected: "writable"`, фактическое `writable`/`not-writable` проверкой `sh -c`
   (для нового файла — право записи и проход родителя, для существующего — право записи файла и
   проход родителя, симлинк раскрывается). `User` в предусловии оборачивает проверку в
-  `sudo -n -u <user>`; пустое значение — текущий SSH-пользователь. Для `file_write`
+  `sudo -n -u <user>`; пустое значение — текущий SSH-пользователь. `write_path` — `Target`
+  исходный путь цели записи, `Expected` canonical-путь из `readlink -f -- <path>`;
+  ненулевой код/неразобранный вывод `readlink -f` — ошибка предусловия (fail-closed), а не
+  подмена cleaned путём; `write_identity` — `Target` исходный путь, `Expected`
+  `missing` или `present:<type>:<dev>:<ino>:<nlink>` по `stat -L` (встроенный `sh -c` скрипт
+  `internal/target/scripts/write_identity.sh`, `type` нормализован как `regular file`).
+  Для пишущей `command` оба вида и canonical-резолв пути выполняются от эффективного
+  `sudo`-пользователя (`User` в предусловии, например `root`), поэтому запись в root-only
+  каталоги и симлинки внутри них проверяются одинаково при планировании и исполнении.
+  Цель с `nlink > 1` (не каталог) отклоняется до одобрения: `command` —
+  `script_action_required:`, `file_write` — `precondition_failed:`. Для `file_write`
   планировщик ставит `dir` родительского каталога (`directory`), `file` (`missing`) для нового
-  файла или `content_sha256` для существующего, и `writable`; для `script` — `executable`
-  выбранного интерпретатора; для `command` — по четыре `binary_*` на каждый исполняемый слот
-  цепочки, `unit` (если применимо) и `writable` на цели записи с эффективным `User` обёртки
-  (кроме `chmod`/`chown`/`chgrp`). Ошибка чтения или таймаут проверки — ошибка планировщика, а
-  не «ok»/`missing`.
+  файла или `content_sha256` для существующего, `writable`, а также `write_path` и
+  `write_identity`; для `script` — `executable` выбранного интерпретатора; для `command` — по
+  четыре `binary_*` на каждый исполняемый слот цепочки, `unit` (если применимо), `writable` на
+  цели записи с эффективным `User` обёртки (кроме `chmod`/`chown`/`chgrp`), а также
+  `write_path` для каждого сырого пути/кандидата цели и `write_identity` для всех операций,
+  кроме `move-src`/`remove`. Исполнитель перепроверяет все предусловия под замком до действия;
+  расхождение `write_path`/`write_identity` даёт `plan_stale:` без записи. Ошибка чтения или
+  таймаут проверки — ошибка планировщика/исполнителя, а не «ok»/`missing`.
 - Запись решения: `{"plan_id", "plan_hash", "decision", "note"}`, `decision` — `approve` или `reject`
   строчными; `actor` и `ts` живут в журнале, а не в записи решения. Решение возвращается модели
   результатом `finish_plan`.
@@ -588,6 +659,13 @@ type Precondition struct {
   propose a new plan`; для `script` — `no automatic rollback: script actions are not reversed;
   propose a new plan`; для симметричных `systemctl start`/`stop` — `reverse command: <argv>`.
   Откат — отдельный план с новым одобрением.
+- Чувствительные чтения: `command` с `SensitiveReads` (все статические операнды эффективной
+  команды, включая источники `cp`/`mv`/`install` и не-read команды) в режиме `plan` принимается
+  с тегом `secret_read` и риском `high`; содержимое файла планировщик не читает и в предпросмотр
+  не помещает — только пути. В режиме `forbid` такое действие отклоняется `forbidden_action:` в
+  `add_actions` и `finish_plan`. Динамический чувствительный операнд в плане отклоняется
+  `script_action_required:` (`sensitive-read-dynamic`). Обычное чтение нечувствительных путей
+  остаётся `read`.
 - `Task.WrittenPaths` (`written_paths`, omitempty) хранит разрешённые пути исполненных
   `file_write` и все `Preview.WritePaths` транспортно завершённых `command` (включая кандидаты
   назначения, источник `mv`, ссылки `ln`, цели `rm`/`chmod`/`sed -i`/`dd of=`/`sort -o`);
@@ -636,7 +714,7 @@ type Event struct {
 | `question` | `ops` | текст вопроса одной строкой |
 | `reply` | `human` | текст ответа или заметки одной строкой |
 | `command` | `ops` или `verify` | команда одной строкой; `file_write <path>`; `script <interpreter> sha256=<hex>`; `backup <path>` (в `output` — `size=<n> sha256=<hex>`); `exit_code` — код возврата |
-| `verify` | `verify` | компактный JSON `{"round":1,"ok":false,"failed_checks":1,"remarks":"..."}` |
+| `verify` | `verify` | компактный JSON `{"round":1,"ok":false,"failed_checks":1,"remarks":"...","outcome":"failed"}`; `outcome` — `passed`/`failed`/`unachievable`/`refused` (старые записи без поля читаются по `ok`) |
 | `result` | `system` | компактный JSON `{"state":"done"}` или `{"state":"failed","reason":"<код>"}` |
 
 - `exit_code` присутствует тогда и только тогда, когда `type == command`: обычный код возврата,
@@ -683,7 +761,10 @@ type Event struct {
 
 Коды `<reason>` в `failed` — закрытый список: `timeout`, `plans_limit`, `replies_limit`,
 `verify_rounds`, `budget_tool_calls`, `budget_duration`, `budget_cost`, `budget_turns`,
-`host_key_mismatch`, `session_lost`, `ssh_error`, `llm_error`, `interrupted`.
+`host_key_mismatch`, `session_lost`, `ssh_error`, `llm_error`, `interrupted`, `unachievable`,
+`refused`. Терминальные исходы verify `unachievable`/`refused` завершают задачу в `failed` с
+этими причинами (`Failed: unachievable`/`Failed: refused`), не возвращая работу ops, и
+обрабатываются раньше лимита `verify_rounds`.
 
 ## SSE-поток
 
@@ -759,8 +840,14 @@ GET  /static/tokens.css, app.css, i18n.js, theme.js, list.js, app.js, trace.js, 
 технических деталях. Записанное решение показывается отдельной карточкой с заметкой. Вердикты
 рендерятся из `verdict_history` (или последнего `verdict` для старых файлов) карточками раундов:
 локализованный итог и номер раунда видны сразу, проверки (`name`, `expected`, `actual`, `pass`) при
-ошибке раскрыты сразу, а при успехе и длинные замечания раскрываются по запросу. После
-решения формы скрываются. Боковая панель показывает заголовок-ссылку и кнопку перехода в
+ошибке раскрыты сразу, а при успехе и длинные замечания раскрываются по запросу. Вердикты
+показывают четыре различимых бейджа/маркера (`passed`, `failed`, `unachievable`, `refused`) с
+`data-outcome`; старые вердикты без `outcome` отображаются как `passed`/`failed` по `ok`.
+Терминальный `failed` с причиной `unachievable`/`refused` показывает отдельный бейдж и причину в
+карточке, списке, live- и trace-ленте; подписи локализованы на RU и EN. Для действия с тегом
+`secret_read` карточка плана до кнопки одобрения показывает тег риска, предупреждение о чтении
+чувствительного файла и пути из `Preview.SensitiveReads` (без содержимого), RU/EN-подписи —
+в `i18n.js`. После решения формы скрываются. Боковая панель показывает заголовок-ссылку и кнопку перехода в
 подробный журнал `/ui/tasks/{id}/live`, скрывает блок расхода, пока `usage` пуст, затем показывает
 токены, стоимость в валюте `usage.currency`, ходы и вызовы тулов, предупреждения `limits`/`budget`,
 фрагменты пользовательского текста модели (`model`) и человекочитаемую ленту событий `tool`/`command` с
@@ -831,7 +918,21 @@ error     {"id": int, "error": string}
    заметкой, файлом `gate_rules` или промптом.
 5. Инварианты AST и данные: пишущий редирект, присваивания, конструкции с эффектом на состояние
    оболочки (объявления, арифметика, `let`, функции, `coproc`, фон, `select`), правила
-   `default_rules.jsonc`/`gate_rules` и таблицы `default_policy.jsonc`/`gate_policy`. Неизвестная
+   `default_rules.jsonc`/`gate_rules` и таблицы `default_policy.jsonc`/`gate_policy`. Для
+   read-правил с метаданными `path_args` и входных редиректов (`<`, `<>`) статические операнды
+   проверяются по `sensitive_reads` после снятия обёрток: совпадение в режиме `plan` даёт
+   `mutate` с именем правила и очищенным путём-причиной, в режиме `forbid` — `forbidden` с тем
+   же именем и причиной; динамический путь чтения, а также операнд с shell-метасимволами
+   раскрытия пути (glob `*`, `?`, `[...]`, brace `{...}`, tilde `~`, подстановка `$`/backtick)
+   дают `mutate` с правилом `sensitive-read-dynamic` (fail-closed: статические диагностические
+   команды без путей и обычные абсолютные пути вроде `/etc/hosts` не блокируются). Значения
+   флагов разбираются и в приклеенной форме (`grep -if.env`, `--file=.env`, `file -m.env`):
+   известный `path_flag` извлекает путь, а неразобранное значение-путь/секрет даёт fail-closed
+   `sensitive-read-dynamic` или совпадение правила. Обёртки `sudo -D/--chdir` и `env -C/--chdir`
+   передают эффективный cwd в проверку: относительный операнд резолвится от абсолютного cwd;
+   если chdir относительный/неизвестный, относительное чтение даёт `sensitive-read-dynamic`.
+   `gate.SensitiveReadPath(raw)` возвращает `read`/`mutate`/`forbidden` для
+   произвольного пути. Неизвестная
    команда получает `mutate` с правилом `unknown-command` (абсолютный путь к обычной команде,
   например `/usr/sbin/nginx -t`, тоже даёт `mutate`, чтобы нельзя было подменить бинарник по пути); чтение со stdin без файла или пайпа
    даёт `forbidden` с правилом `forbidden-stdin`. Группирующие и управляющие конструкции
@@ -856,6 +957,12 @@ error     {"id": int, "error": string}
 `-f`/`--follow` с `--no-pager` остаётся `forbidden-journal-follow`). `read-curl-local` запрещает
 `-w`/`--write-out`: начиная с curl 8.3 `%output{...}` в формате пишет файлы; статус без тела
 читается через `curl -I`/`-sI`. Каждое встроенное правило имеет фикстуру в `internal/gate/gate_test.go`.
+Read-правила, читающие файлы (`ls`, `cat`, `head`, `tail`, `stat`, `wc`, `du`, `readlink`,
+`realpath`, `file`, `grep`, `systemd-analyze`, `nginx -t/-T`, `openssl x509`/`s_client`), несут
+метаданные `path_args` (`pattern`, `pattern_flags`, `path_flags`); по ним операнды проверяются
+правилами `sensitive_reads`, включая значения `path_flags` (например, `grep -f FILE`,
+`openssl x509 -in`, `openssl s_client -key/-cert/-CAfile/-CApath`, `systemd-analyze cat-config`,
+`nginx` позиционные/`-p`). Обычные нечувствительные пути и формы без путей сохраняют класс `read`.
 
 Снятие обёрток (`wrapper-*`):
 
@@ -989,12 +1096,14 @@ target; пустое значение даёт fail-closed причину и `Ne
 `PreserveEnv`, `Cwd`/`CwdRelative`, `PathMode` `ops|sudo|default`, `PathAmbiguous`, `EnvCleared`,
 `Chroot`, `DefaultPath`), `Executables` (`ArgvIndex`, `Argv0`, `Role` `wrapper|command`, `Context`
 каждого слота), `Targets []WriteTarget`, `Reasons []string` (короткие машинные причины
-fail-closed), `StdinFed`, `Lookup`, `NeedsCwd`.
+fail-closed), `StdinFed`, `Lookup`, `NeedsCwd`, `SensitiveReads []string` (пути чтения,
+совпавшие с правилами `sensitive_reads`, для тега `secret_read` плана).
 
 `WriteTarget`: `Command`, `Raw` (операнд как в argv), `Path` (абсолютный cleaned путь), `Op`
 (`write|modify|remove|chmod|chown|chgrp|mkdir|link|move|move-src|install|truncate|shred|touch|patch`),
 `FromStdin`, `Executable`, `Remove`, `Recursive`, `Candidates` (альтернативные абсолютные пути
-назначения), `Relative`, `Device`, `Stream`.
+назначения), `Relative`, `Device`, `Stream`, `LinkKind` (`symlink`/`hardlink` для `ln` и
+link-форм `cp`), `Sources` (абсолютные разрешённые исходные операнды ссылки).
 
 Разбор снимает обёртки (`sudo`, `env`, `nice`, `timeout`, `command`, `exec`, `builtin`, `busybox`,
 `nohup`, `setsid`, `stdbuf`, `ionice`, `time`) рекурсивно до `wrappers.max_depth` с контекстом:
@@ -1007,7 +1116,9 @@ fail-closed причину. `command -v/-V` и lookup-действия поме�
 Цели записи извлекаются по таблицам `writes` JSONC-политики:
 - `tee` (`tee_flags`);
 - `copy_like` (`cp`/`mv`/`install`/`ln`: `-t/--target-directory`, `-T`, `-d/--directory`,
-  `--parents`, кандидаты `dest/base(src)`, источник `mv`, ссылка `ln`, exec-бит `install`);
+  `--parents`, кандидаты `dest/base(src)`, источник `mv`, ссылка `ln`, exec-бит `install`;
+  `ln` и `cp -s/--symbolic-link`, `cp -l/--link` заполняют `LinkKind`/`Sources`, неизвестный
+  флаг — fail-closed причина);
 - `simple_writers` (`truncate`, `shred`, `touch`, `mkdir`, `unlink`, `patch` только с `-o`,
   `patch -b/--backup` — bool, `patch -r`, `patch -d`; без `-o` — fail-closed);
 - `sed` (`-i` файлы; `e`, `s///e`, `w`/`W`, `-f` дают fail-closed причину и цель `w`);
@@ -1035,6 +1146,15 @@ fail-closed причину. `command -v/-V` и lookup-действия поме�
 - `paths`: `safe_devices`, `safe_device_prefixes`, `device_prefixes`, `network_device_prefixes`,
   `system_roots`, `system_root_exceptions`, `protected_files` (правило и списки `exact`,
   `prefixes`, `suffixes`).
+- `sensitive_reads`: `rules` — список правил `{"rule", "exact"?, "prefixes"?, "suffixes"?,
+  "basenames"?, "mode": "plan"|"forbid"}`. `basenames` — glob по базовому имени (`path.Match`),
+  путь нормализуется `path.Clean`; `forbid` сильнее `plan`. Встроенная политика содержит
+  правила для `.env`/`.env.*`/`*.env`, `/etc/shadow` и `/etc/shadow-`, `/etc/gshadow` и
+  `/etc/gshadow-`, `/etc/passwd` и `/etc/passwd-`, `/etc/group` и `/etc/group-`, `/etc/sudoers*`,
+  `/root` и `/root/**`, `/var/backups/**`, приватных SSH-ключей и типовых секретных файлов
+  с режимом `plan`. Правило валидируется: непустое имя и шаблоны, известный режим, корректный
+  glob, уникальное имя; ошибка останавливает загрузку (битый внешний файл не заменяет прошлый
+  движок). Внешний `gate_policy` — полная замена: без раздела `sensitive_reads` правил нет.
 - `env`: `unsafe_vars`, `safe_vars`, `safe_prefixes`.
 - `stdin`: `stdin_paths`, `readers` (`command`, `pattern`, `pattern_flags`, `files0_flag`).
 - `unprovable`: `commands`, команды особых проверок, `shells`, `interpreters`,
@@ -1050,7 +1170,8 @@ fail-closed причину. `command -v/-V` и lookup-действия поме�
   `copy_like`, `simple_writers`, `sed`, `permissions`, `output_writers`, `dd_command`,
   `dd_keywords`, `exec_dirs` (см. `internal/gate/default_policy.jsonc`; все пути и флаги —
   данные политики). Флаги команд задаются ролями `value_flags`, `optional_value_flags`,
-  `bool_flags`.
+  `bool_flags`; у `copy_like` link-семантика задаётся `symlink_flags`/`hardlink_flags`
+  (`cp -s/--symbolic-link`, `cp -l/--link`, `ln -s/--symbolic`).
 - `paths`: также `stream_devices`/`stream_prefixes` (потоки не являются файловой записью).
 - `resolve`: `default_path` (PATH по умолчанию для `env -i`/`command -p`) и `max_symlinks`.
 - Политика валидируется при загрузке: `exec_dirs`/`default_path` обязаны быть абсолютными,

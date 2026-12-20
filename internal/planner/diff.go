@@ -35,6 +35,24 @@ func unifiedDiff(filePath string, oldContent, newContent []byte) string {
 	return out.String()
 }
 
+// redactedDiff показывает только новое содержимое чувствительного файла: старые строки
+// не попадают в предпросмотр, потому что их чтение является секретом.
+func redactedDiff(filePath string, newContent []byte) string {
+	clean := strings.TrimPrefix(filepath.ToSlash(filePath), "/")
+	var out strings.Builder
+	fmt.Fprintf(&out, "--- a/%s\n+++ b/%s\n", clean, clean)
+	lines := splitDiffLines(newContent)
+	if len(lines) == 0 {
+		out.WriteString("@@ -1 +0,0 @@\n-old content hidden\n")
+		return out.String()
+	}
+	fmt.Fprintf(&out, "@@ -0,0 +1,%d @@\n", len(lines))
+	for _, line := range lines {
+		writeDiffLine(&out, diffOp{kind: '+', text: line})
+	}
+	return out.String()
+}
+
 // Делит содержимое на строки с сохранением переводов строк; последняя строка может быть без \n.
 func splitDiffLines(content []byte) []string {
 	if len(content) == 0 {

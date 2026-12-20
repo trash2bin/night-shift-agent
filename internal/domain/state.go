@@ -125,6 +125,8 @@ const (
 	FailureSSHError        FailureReason = "ssh_error"         // ошибка SSH-транспорта до сервера
 	FailureLLMError        FailureReason = "llm_error"         // ошибка провайдера модели
 	FailureInterrupted     FailureReason = "interrupted"       // исполнение прервано рестартом процесса
+	FailureUnachievable    FailureReason = "unachievable"      // verify: задача невыполнима на сервере
+	FailureRefused         FailureReason = "refused"           // verify: ops отказался выполнять задачу
 )
 
 // Сообщает, входит ли причина в закрытый список контракта.
@@ -133,7 +135,7 @@ func (r FailureReason) Valid() bool {
 	case FailureTimeout, FailurePlansLimit, FailureRepliesLimit, FailureVerifyRounds,
 		FailureBudgetToolCalls, FailureBudgetDuration, FailureBudgetCost, FailureBudgetTurns,
 		FailureHostKeyMismatch, FailureSessionLost, FailureSSHError, FailureLLMError,
-		FailureInterrupted:
+		FailureInterrupted, FailureUnachievable, FailureRefused:
 		return true
 	}
 	return false

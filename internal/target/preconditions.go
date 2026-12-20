@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/trash2bin/night-shift-agent/internal/domain"
@@ -50,7 +51,7 @@ func preconditionArgv(p domain.Precondition) []string {
 	case "executable":
 		return []string{"command", "-v", p.Target}
 	case "content_sha256":
-		return []string{"cat", "--", p.Target}
+		return []string{"sha256sum", "--", p.Target}
 	case "binary_path":
 		return []string{"readlink", "-f", "--", p.Target}
 	case "binary_sha256":
@@ -61,6 +62,10 @@ func preconditionArgv(p domain.Precondition) []string {
 		return []string{"stat", "-c", "%a", "--", p.Target}
 	case "writable":
 		return []string{shellInterpreter, "-c", writableScript, "_", p.Target}
+	case "write_path":
+		return []string{"readlink", "-f", "--", p.Target}
+	case "write_identity":
+		return []string{shellInterpreter, "-c", writeIdentityScript, "_", p.Target}
 	default:
 		return nil
 	}
@@ -88,6 +93,11 @@ func EvaluatePreconditions(ctx context.Context, reader Reader, pre []domain.Prec
 		result[i] = p
 	}
 	return result, nil
+}
+
+// ReadPreconditionValue читает фактическое значение предусловия без сравнения с Expected.
+func ReadPreconditionValue(ctx context.Context, reader Reader, p domain.Precondition) (string, error) {
+	return actualPreconditionValue(ctx, reader, p)
 }
 
 func actualPreconditionValue(ctx context.Context, reader Reader, p domain.Precondition) (string, error) {
@@ -133,8 +143,11 @@ func actualPreconditionValue(ctx context.Context, reader Reader, p domain.Precon
 		if res.Truncated {
 			return "", fmt.Errorf("precondition content_sha256 %s: output truncated", p.Target)
 		}
-		sum := sha256.Sum256(res.Stdout)
-		return hex.EncodeToString(sum[:]), nil
+		sum, ok := parseSHA256Sum(string(res.Stdout))
+		if !ok {
+			return "", fmt.Errorf("precondition content_sha256 %s: unexpected sha256sum output", p.Target)
+		}
+		return sum, nil
 	case "binary_path":
 		if res.ExitCode != 0 {
 			return ExpectedMissing, nil
@@ -181,6 +194,33 @@ func actualPreconditionValue(ctx context.Context, reader Reader, p domain.Precon
 			return "", fmt.Errorf("precondition writable %s: unexpected output %q", p.Target, value)
 		}
 		return value, nil
+	case "write_path":
+		if res.Truncated {
+			return "", fmt.Errorf("precondition write_path %s: output truncated", p.Target)
+		}
+		if res.ExitCode != 0 {
+			return "", fmt.Errorf("precondition write_path %s: exit %d: %s",
+				p.Target, res.ExitCode, strings.TrimSpace(string(res.Stderr)))
+		}
+		resolved := strings.TrimRight(string(res.Stdout), "\r\n")
+		if resolved == "" || !strings.HasPrefix(resolved, "/") {
+			return "", fmt.Errorf("precondition write_path %s: unexpected output %q", p.Target, resolved)
+		}
+		return path.Clean(resolved), nil
+	case "write_identity":
+		if res.Truncated {
+			return "", fmt.Errorf("precondition write_identity %s: output truncated", p.Target)
+		}
+		if res.ExitCode != 0 {
+			return "", fmt.Errorf("precondition write_identity %s: exit %d: %s",
+				p.Target, res.ExitCode, strings.TrimSpace(string(res.Stderr)))
+		}
+		value := strings.TrimSpace(string(res.Stdout))
+		identity, ok := ParseWriteIdentity(value)
+		if !ok {
+			return "", fmt.Errorf("precondition write_identity %s: unexpected output %q", p.Target, value)
+		}
+		return identity.String(), nil
 	default:
 		return "", fmt.Errorf("precondition kind %q: unknown", p.Kind)
 	}
@@ -191,14 +231,9 @@ func parseSHA256Sum(out string) (string, bool) {
 	if len(fields) == 0 {
 		return "", false
 	}
-	sum := strings.ToLower(fields[0])
-	if len(sum) != 64 {
+	decoded, err := hex.DecodeString(fields[0])
+	if err != nil || len(decoded) != sha256.Size {
 		return "", false
 	}
-	for _, r := range sum {
-		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
-			return "", false
-		}
-	}
-	return sum, true
+	return hex.EncodeToString(decoded), true
 }

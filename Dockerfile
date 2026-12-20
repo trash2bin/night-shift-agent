@@ -20,6 +20,7 @@ RUN apt-get update \
 
 RUN useradd --system --uid 10001 --home-dir /var/lib/agent --shell /usr/sbin/nologin agent \
     && mkdir -p /etc/agent /var/lib/agent /var/log/agent \
+    && chmod 0700 /var/lib/agent \
     && chown -R 10001:10001 /var/lib/agent /var/log/agent
 
 COPY --from=build /out/agent /usr/local/bin/agent

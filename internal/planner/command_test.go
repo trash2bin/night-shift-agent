@@ -940,7 +940,8 @@ func TestPrepareCommandWriteRiskTagsCanonicalAndChmodConfig(t *testing.T) {
 	const real = "/etc/nginx/site.conf"
 	const chmodPath = "/etc/nginx/other.conf"
 	tp := newTestPlanner(t, []target.ScriptedEntry{
-		{Argv: []string{"readlink", "-f", "--", link}, Result: target.Result{Stdout: []byte(real + "\n")}},
+		{Argv: target.PreconditionCommand(domain.Precondition{Kind: "write_path", Target: link, User: "postgres"}).Argv,
+			Result: target.Result{Stdout: []byte(real + "\n")}},
 		{Argv: []string{"stat", "-c", "%F", "--", real}, Result: target.Result{Stdout: []byte("regular file\n")}},
 	}, defaultLimits())
 	run := tp.planner.newRun("7")
@@ -974,7 +975,7 @@ func TestCommandWriteSymlinkTargetsCheckedCanonical(t *testing.T) {
 		const link = "/tmp/link-tool"
 		const real = "/usr/local/bin/tool"
 		tp := newTestPlanner(t, []target.ScriptedEntry{{
-			Argv:   []string{"readlink", "-f", "--", link},
+			Argv:   target.PreconditionCommand(domain.Precondition{Kind: "write_path", Target: link, User: "root"}).Argv,
 			Result: target.Result{Stdout: []byte(real + "\n")},
 		}}, defaultLimits())
 		draft := tp.planner.StartDraft("symlink exec")
@@ -992,7 +993,7 @@ func TestCommandWriteSymlinkTargetsCheckedCanonical(t *testing.T) {
 		const link = "/tmp/link-shadow"
 		const real = "/etc/sudoers"
 		tp := newTestPlanner(t, []target.ScriptedEntry{{
-			Argv:   []string{"readlink", "-f", "--", link},
+			Argv:   target.PreconditionCommand(domain.Precondition{Kind: "write_path", Target: link, User: "root"}).Argv,
 			Result: target.Result{Stdout: []byte(real + "\n")},
 		}}, defaultLimits())
 		draft := tp.planner.StartDraft("symlink protected")

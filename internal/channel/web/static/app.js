@@ -209,7 +209,7 @@
       return body;
     }
 
-    function activityRow(kind, title, detail, ok, raw, ts) {
+    function activityRow(kind, title, detail, ok, raw, ts, outcome) {
       var body = clearEmpty();
       if (!body) return;
       var item = document.createElement("article");
@@ -217,6 +217,7 @@
       item.setAttribute("data-kind", kind);
       item.setAttribute("data-category", eventCategory(kind));
       if (ok !== null && ok !== undefined) item.setAttribute("data-ok", ok ? "true" : "false");
+      if (outcome) item.setAttribute("data-outcome", outcome);
 
       var dot = document.createElement("span");
       dot.className = "activity-dot";
@@ -302,14 +303,18 @@
         break;
       case "verdict":
         var verdict = data.verdict || {};
+        var outcome = verdict.outcome || (verdict.ok ? "passed" : "failed");
+        var outcomeLabel = tr("verify." + outcome);
+        if (outcomeLabel === "verify." + outcome) outcomeLabel = outcome;
         activityRow("verdict",
           tr("event.verdict", {
             round: verdict.round || "?",
-            status: verdict.ok ? tr("event.verdictPassed") : tr("event.verdictFailed")
+            status: outcomeLabel
           }),
-          (verdict.checks ? tr("event.checks", { n: verdict.checks.length }) : "") +
-            (verdict.remarks ? " · " + verdict.remarks : ""),
-          !!verdict.ok, data, data.ts);
+          [ "outcome=" + outcome,
+            verdict.checks ? tr("event.checks", { n: verdict.checks.length }) : "",
+            verdict.remarks || "" ].filter(Boolean).join(" · "),
+          !!verdict.ok, data, data.ts, outcome);
         break;
       default:
         activityRow("event", data.event || "event", data.detail || "", null, data, data.ts);

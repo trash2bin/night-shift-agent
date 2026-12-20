@@ -4,6 +4,7 @@ package target
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/trash2bin/night-shift-agent/internal/domain"
@@ -56,9 +57,10 @@ func TestScriptedRespectsContext(t *testing.T) {
 
 func TestEvaluatePreconditionsEmptyFileAndTruncatedHash(t *testing.T) {
 	path := "/etc/app/empty.conf"
+	sum := strings.Repeat("a", 64)
 	s := NewScripted([]ScriptedEntry{
 		{Argv: []string{"stat", "-c", "%F", "--", path}, Result: Result{ExitCode: 0, Stdout: []byte("regular empty file\n")}},
-		{Argv: []string{"cat", "--", path}, Result: Result{ExitCode: 0, Stdout: []byte("x"), Truncated: true}},
+		{Argv: []string{"sha256sum", "--", path}, Result: Result{ExitCode: 0, Stdout: []byte(sum + "  " + path + "\n")}},
 	})
 	pre := []domain.Precondition{{Kind: "file", Target: path, Expected: ExpectedRegularFile}}
 	got, err := EvaluatePreconditions(context.Background(), s, pre)
@@ -68,10 +70,14 @@ func TestEvaluatePreconditionsEmptyFileAndTruncatedHash(t *testing.T) {
 	if !got[0].OK {
 		t.Fatalf("regular empty file must match %q: %+v", ExpectedRegularFile, got[0])
 	}
-	_, err = EvaluatePreconditions(context.Background(), s, []domain.Precondition{
-		{Kind: "content_sha256", Target: path, Expected: "deadbeef"},
+	hashPre := domain.Precondition{Kind: "content_sha256", Target: path, Expected: sum}
+	if got, err := EvaluatePreconditions(context.Background(), s, []domain.Precondition{hashPre}); err != nil || !got[0].OK {
+		t.Fatalf("content hash precondition = %+v err=%v", got, err)
+	}
+	truncated := NewScripted([]ScriptedEntry{
+		{Argv: []string{"sha256sum", "--", path}, Result: Result{ExitCode: 0, Stdout: []byte(sum), Truncated: true}},
 	})
-	if err == nil {
+	if _, err := EvaluatePreconditions(context.Background(), truncated, []domain.Precondition{hashPre}); err == nil {
 		t.Fatal("truncated content must not be hashed silently")
 	}
 }
@@ -147,5 +153,38 @@ func TestEvaluatePreconditionsTimeoutIsNotMissing(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("timed out stat must fail the precondition, not report missing")
+	}
+}
+
+func TestFallbackModelsExistingRegularFileAndSudoPreconditions(t *testing.T) {
+	fallback := DefaultResolutionFallbackWithFiles("/tmp/real")
+	s := NewScripted(nil).SetFallback(fallback)
+	pre := domain.Precondition{Kind: "write_identity", Target: "/tmp/real"}
+	value, err := ReadPreconditionValue(context.Background(), s, pre)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, ok := ParseWriteIdentity(value)
+	if !ok || identity.Missing || identity.Type != ExpectedRegularFile || identity.Nlink != 1 {
+		t.Fatalf("identity = %+v ok=%v", identity, ok)
+	}
+	sudoIdentity := domain.Precondition{Kind: "write_identity", Target: "/tmp/real", User: "root"}
+	sudoValue, err := ReadPreconditionValue(context.Background(), s, sudoIdentity)
+	if err != nil || sudoValue != value {
+		t.Fatalf("sudo identity = %q, err=%v, want %q", sudoValue, err, value)
+	}
+	writable := domain.Precondition{Kind: "writable", Target: "/etc/ssl/private/site.key", Expected: ExpectedWritable}
+	if _, err := EvaluatePreconditions(context.Background(), s, []domain.Precondition{writable}); err != nil {
+		t.Fatal(err)
+	}
+	rootWritable := domain.Precondition{Kind: "writable", Target: "/etc/ssl/private/site.key", Expected: ExpectedWritable, User: "root"}
+	got, err := EvaluatePreconditions(context.Background(), s, []domain.Precondition{rootWritable})
+	if err != nil || !got[0].OK {
+		t.Fatalf("root writable = %+v, err=%v", got, err)
+	}
+	opsWritable := domain.Precondition{Kind: "writable", Target: "/etc/ssl/private/site.key", Expected: ExpectedWritable}
+	got, err = EvaluatePreconditions(context.Background(), s, []domain.Precondition{opsWritable})
+	if err != nil || got[0].OK {
+		t.Fatalf("ops writable must be denied = %+v, err=%v", got, err)
 	}
 }

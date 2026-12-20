@@ -48,3 +48,30 @@ cron-бэкап задан строкой в `/etc/crontab` без читаем�
 `up` собирает образ при отсутствии (принудительно — `STAND_FORCE_BUILD=1`); `check` печатает
 `PASS`/`FAIL` по сервисам, данным, HTTPS, cron-бэкапу, отсутствию helper-скриптов и доступу `ops`.
 Цель не входит в `./scripts/check.sh`.
+
+## wrv-boundaries
+
+`wrv-boundaries` — детерминированный target без LLM для границ change
+`write-read-verify-boundaries`: Ubuntu с systemd, `sshd`, `ops` с `sudo`, порт SSH
+`127.0.0.1:2223` (переопределяется `WRV_SSH_PORT`), compose-проект
+`night-shift-stand-wrv-boundaries`. Go-драйвер под тегом `wrvstand` использует реальные
+`gate.Reloader` (встроенная политика и внешняя политика с `mode: forbid`), `planner`,
+`executor`, ops/verify-тулбоксы и scripted-оркестратор поверх SSH:
+
+```sh
+./test/stands/wrv-boundaries/run.sh up
+./test/stands/wrv-boundaries/run.sh check [sensitive|integrity|outcomes]
+./test/stands/wrv-boundaries/run.sh down
+./test/stands/wrv-boundaries/run.sh run [group]
+```
+
+Группы проверок: `sensitive` — классификация и отказы чтения секретов (`cat`, glob,
+`env -C`, `sudo -D`, `cp`, `base64`, `install`), plan/forbid, ops/verify `bash` и мост
+`target_read` без записи `command` в журнал; `integrity` — запрет источников ссылок,
+symlink/hardlink-цепочек, pre-existing симлинков, `nlink > 1`, `plan_stale` при подмене цели
+`file_write` и обычные записи; `outcomes` — валидация `submit_verdict` и терминальные исходы
+`unachievable`/`refused` в scripted-оркестраторе с реальным SSH, журналом, API и веб-рендером.
+Проверка `ordinary cp/ln to new destination accepted (real-target candidate regression)`
+фиксирует известную регрессию: на реальной ФС кандидат `dest/base(src)` у несуществующего
+назначения даёт `readlink -f` exit 1 и план `cp src newdest`/`ln -s src newlink` отклоняется.
+Цель не входит в `./scripts/check.sh`.

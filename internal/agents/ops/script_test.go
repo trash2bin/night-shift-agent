@@ -170,3 +170,27 @@ func containsNote(notes []memory.Note, text string) bool {
 	}
 	return false
 }
+
+func TestRunScriptTargetReadRefusesSensitiveRead(t *testing.T) {
+	h := newHarness(t)
+	h.sandbox.run = func(ctx context.Context, req sandbox.Request) (sandbox.Result, error) {
+		if _, err := req.TargetRead(ctx, "cat .env"); err == nil ||
+			err.Error() != "command requires a plan: sensitive-read-env: .env" {
+			return sandbox.Result{}, errors.New("sensitive target_read was not rejected: " + fmt.Sprint(err))
+		}
+		if _, err := req.TargetRead(ctx, "sudo -n cat /etc/example/service.env"); err == nil ||
+			err.Error() != "command requires a plan: sensitive-read-env: /etc/example/service.env" {
+			return sandbox.Result{}, errors.New("sudo sensitive target_read was not rejected: " + fmt.Sprint(err))
+		}
+		return sandbox.Result{}, nil
+	}
+	if _, err := h.call(t, "run_script", `{"script":"print(1)"}`); err != nil {
+		t.Fatal(err)
+	}
+	if events := h.journalEvents(t); len(events) != 0 {
+		t.Fatalf("refused target_read logged: %+v", events)
+	}
+	if calls := h.scripted.Calls(); len(calls) != 0 {
+		t.Fatalf("refused target_read reached target: %+v", calls)
+	}
+}

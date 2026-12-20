@@ -32,6 +32,11 @@ type testPlanner struct {
 
 func newTestPlanner(t *testing.T, entries []target.ScriptedEntry, limits Limits) *testPlanner {
 	t.Helper()
+	return newTestPlannerPolicy(t, "", entries, limits)
+}
+
+func newTestPlannerPolicy(t *testing.T, policyJSON string, entries []target.ScriptedEntry, limits Limits) *testPlanner {
+	t.Helper()
 	dir := t.TempDir()
 	journalPath := filepath.Join(dir, "journal.jsonl")
 	writer, err := journal.Open(journalPath)
@@ -43,7 +48,13 @@ func newTestPlanner(t *testing.T, entries []target.ScriptedEntry, limits Limits)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reloader, _, err := gate.NewReloader(filepath.Join(dir, "policy.jsonc"), filepath.Join(dir, "rules.jsonc"))
+	policyPath := filepath.Join(dir, "policy.jsonc")
+	if policyJSON != "" {
+		if err := os.WriteFile(policyPath, []byte(policyJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reloader, _, err := gate.NewReloader(policyPath, filepath.Join(dir, "rules.jsonc"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,6 +456,7 @@ func TestFinishFileWriteExistingPreviewBackupAndJournal(t *testing.T) {
 	oldContent := "server {\n  listen 80;\n}\n"
 	newContent := "server {\n  listen 8080;\n}\n"
 	tp := newTestPlanner(t, []target.ScriptedEntry{
+		{Argv: []string{"readlink", "-f", "--", filePath}, Result: target.Result{ExitCode: 0, Stdout: []byte(filePath + "\n")}},
 		{Argv: []string{"stat", "-c", "%F", "--", filePath}, Result: target.Result{ExitCode: 0, Stdout: []byte("regular file\n")}},
 		{Argv: []string{"cat", "--", filePath}, Result: target.Result{ExitCode: 0, Stdout: []byte(oldContent)}},
 		{
@@ -493,6 +505,7 @@ func TestFinishFileWriteExistingPreviewBackupAndJournal(t *testing.T) {
 	if err != nil || string(data) != oldContent {
 		t.Fatalf("backup content = %q err=%v", data, err)
 	}
+	assertPrivateBackup(t, tp.backups, preview.Backup)
 	if !strings.Contains(preview.Rollback, "restore") || !strings.Contains(preview.Rollback, preview.Backup) {
 		t.Fatalf("rollback = %q", preview.Rollback)
 	}
@@ -502,7 +515,7 @@ func TestFinishFileWriteExistingPreviewBackupAndJournal(t *testing.T) {
 	if plan.Risk != domain.RiskMedium {
 		t.Fatalf("plan risk = %s", plan.Risk)
 	}
-	if len(preview.Preconditions) != 3 {
+	if len(preview.Preconditions) != 5 {
 		t.Fatalf("preconditions = %+v", preview.Preconditions)
 	}
 	pre0 := preview.Preconditions[0]
@@ -517,20 +530,28 @@ func TestFinishFileWriteExistingPreviewBackupAndJournal(t *testing.T) {
 	if pre2.Kind != "writable" || pre2.Target != filePath || pre2.Expected != target.ExpectedWritable || !pre2.OK {
 		t.Fatalf("writable precondition = %+v", preview.Preconditions[2])
 	}
+	if pre3 := preview.Preconditions[3]; pre3.Kind != "write_path" || pre3.Target != filePath ||
+		pre3.Expected != filePath || !pre3.OK {
+		t.Fatalf("write_path precondition = %+v", pre3)
+	}
+	if pre4 := preview.Preconditions[4]; pre4.Kind != "write_identity" || pre4.Target != filePath ||
+		pre4.Expected == "" || !pre4.OK {
+		t.Fatalf("write_identity precondition = %+v", pre4)
+	}
 
 	events, err := journal.Read(tp.journal)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 6 {
+	if len(events) != 10 {
 		t.Fatalf("journal events = %d: %+v", len(events), events)
 	}
-	for _, ev := range events[:5] {
+	for _, ev := range events[:9] {
 		if ev.Type != journal.TypeCommand || ev.Actor != journal.ActorOps || ev.ExitCode == nil || *ev.ExitCode != 0 {
 			t.Fatalf("read event = %+v", ev)
 		}
 	}
-	backupEv := events[5]
+	backupEv := events[9]
 	if backupEv.Content != "backup "+preview.Backup || backupEv.ExitCode == nil || *backupEv.ExitCode != 0 {
 		t.Fatalf("backup event = %+v", backupEv)
 	}
@@ -574,9 +595,11 @@ func TestFinishFileWriteNewFilePreview(t *testing.T) {
 	if strings.Join(preview.RiskTags, ",") != "new_file" {
 		t.Fatalf("risk tags = %v", preview.RiskTags)
 	}
-	if len(preview.Preconditions) != 3 || preview.Preconditions[0].Kind != "file" ||
+	if len(preview.Preconditions) != 5 || preview.Preconditions[0].Kind != "file" ||
 		preview.Preconditions[0].Expected != target.ExpectedMissing || !preview.Preconditions[0].OK ||
-		preview.Preconditions[2].Kind != "writable" || !preview.Preconditions[2].OK {
+		preview.Preconditions[2].Kind != "writable" || !preview.Preconditions[2].OK ||
+		preview.Preconditions[3].Kind != "write_path" || preview.Preconditions[3].Expected != filePath ||
+		preview.Preconditions[4].Kind != "write_identity" || preview.Preconditions[4].Expected != target.ExpectedMissing {
 		t.Fatalf("preconditions = %+v", preview.Preconditions)
 	}
 	if !strings.Contains(preview.Diff, "+mode=dev") {
@@ -910,10 +933,10 @@ func TestFinishBackupFailureRefusesAndJournalsError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 6 {
+	if len(events) != 10 {
 		t.Fatalf("journal events = %+v", events)
 	}
-	backupEv := events[5]
+	backupEv := events[9]
 	if backupEv.Content != "backup "+filepath.Join(blocked, "7", "1", "1", "original") ||
 		backupEv.ExitCode == nil || *backupEv.ExitCode != 1 {
 		t.Fatalf("backup event = %+v", backupEv)

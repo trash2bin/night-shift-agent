@@ -57,7 +57,7 @@ func writeServeTestKey(t *testing.T, dir string) string {
 func TestServeStartsControlSocketAndServesStatus(t *testing.T) {
 	dir := t.TempDir()
 	stateDir := filepath.Join(dir, "state")
-	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	registryPath := filepath.Join(dir, "models.json")
@@ -137,6 +137,11 @@ func TestServeStartsControlSocketAndServesStatus(t *testing.T) {
 	if strings.TrimSpace(output.String()) != "[]" {
 		t.Fatalf("status = %q, want []", output.String())
 	}
+	if info, err := os.Stat(stateDir); err != nil {
+		t.Fatalf("stat state dir: %v", err)
+	} else if perm := info.Mode().Perm(); perm != 0o700 {
+		t.Fatalf("state dir mode = %o, want 700", perm)
+	}
 	httpClient := &http.Client{Timeout: time.Second}
 	var webBody []byte
 	deadline = time.Now().Add(5 * time.Second)
@@ -182,5 +187,48 @@ func TestServeStartsControlSocketAndServesStatus(t *testing.T) {
 	if resp, err := httpClient.Get("http://" + webAddr + "/"); err == nil {
 		_ = resp.Body.Close()
 		t.Fatal("web listener still accepts connections after shutdown")
+	}
+}
+
+func TestServeRejectsLooseStateDirWithoutChmod(t *testing.T) {
+	dir := t.TempDir()
+	stateDir := filepath.Join(dir, "state")
+	if err := os.Mkdir(stateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	registryPath := filepath.Join(dir, "models.json")
+	if err := os.WriteFile(registryPath, []byte(serveRegistryJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := writeServeTestKey(t, dir)
+	cfgPath := filepath.Join(dir, "config.json")
+	cfgJSON := `{
+  "model": "deepseek-chat",
+  "pool": "smart",
+  "model_registry": "` + registryPath + `",
+  "state_dir": "` + stateDir + `",
+  "journal_path": "` + filepath.Join(stateDir, "journal.jsonl") + `",
+  "control_socket": "` + filepath.Join(dir, "control.sock") + `"
+}`
+	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DEEPSEEK_API_KEY", "sk-test-key")
+	t.Setenv("DEEPSEEK_BASE_URL", "https://api.example.invalid/v1")
+	t.Setenv("TARGET_SSH_HOST", "target")
+	t.Setenv("TARGET_SSH_USER", "ops")
+	t.Setenv("TARGET_SSH_KEY", keyPath)
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	err := runServeOn(context.Background(), cfgPath, logger, "127.0.0.1:0")
+	if err == nil || !strings.Contains(err.Error(), "0700") {
+		t.Fatalf("runServeOn error = %v, want state dir permission error", err)
+	}
+	info, statErr := os.Stat(stateDir)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if perm := info.Mode().Perm(); perm != 0o755 {
+		t.Fatalf("state dir mode = %o, want unchanged 755", perm)
 	}
 }

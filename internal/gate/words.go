@@ -286,6 +286,12 @@ func hasGlobMeta(s string) bool {
 	return strings.ContainsAny(s, "*?[{")
 }
 
+// hasPathExpansion сообщает, что путь содержит метасимволы shell-раскрытия:
+// glob, brace, tilde, подстановку переменной или команды.
+func hasPathExpansion(s string) bool {
+	return strings.ContainsAny(s, "*?[]{}~$`")
+}
+
 func hasDotDot(s string) bool {
 	return slices.Contains(strings.Split(s, "/"), "..")
 }

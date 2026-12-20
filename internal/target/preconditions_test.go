@@ -134,6 +134,17 @@ func TestBinaryPreconditions(t *testing.T) {
 	}); err == nil {
 		t.Fatal("malformed sha256sum output must be an error")
 	}
+	content := domain.Precondition{Kind: "content_sha256", Target: path, Expected: hexSum}
+	contentCmd := PreconditionCommand(content)
+	if len(contentCmd.Argv) != 3 || contentCmd.Argv[0] != "sha256sum" || contentCmd.Argv[1] != "--" ||
+		contentCmd.Argv[2] != path {
+		t.Fatalf("content_sha256 command = %v, want sha256sum -- %s", contentCmd.Argv, path)
+	}
+	if got, err := evalOne(t, content, ScriptedEntry{
+		Argv: contentCmd.Argv, Result: Result{ExitCode: 0, Stdout: []byte(hexSum + "  " + path + "\n")},
+	}); err != nil || !got.OK {
+		t.Fatalf("content_sha256 evaluation = %+v err=%v", got, err)
+	}
 }
 
 func TestWritableScriptContract(t *testing.T) {
@@ -152,6 +163,33 @@ func TestWritableScriptContract(t *testing.T) {
 		if !strings.Contains(writableScript, want) {
 			t.Fatalf("writable script missing %q: %s", want, writableScript)
 		}
+	}
+}
+
+func TestParseSHA256Sum(t *testing.T) {
+	sum := sha256.Sum256([]byte("payload"))
+	hexSum := hex.EncodeToString(sum[:])
+	cases := []struct {
+		name string
+		out  string
+		want string
+		ok   bool
+	}{
+		{"lowercase with filename", hexSum + "  /usr/bin/tool\n", hexSum, true},
+		{"uppercase normalized", strings.ToUpper(hexSum) + "  /usr/bin/tool\n", hexSum, true},
+		{"extra whitespace", "  " + hexSum + "\tfile\n", hexSum, true},
+		{"empty", " \n", "", false},
+		{"short", hexSum[:63], "", false},
+		{"long", hexSum + "0", "", false},
+		{"non-hex", strings.Repeat("g", 64), "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := parseSHA256Sum(tc.out)
+			if ok != tc.ok || got != tc.want {
+				t.Fatalf("parseSHA256Sum(%q) = %q, %v; want %q, %v", tc.out, got, ok, tc.want, tc.ok)
+			}
+		})
 	}
 }
 

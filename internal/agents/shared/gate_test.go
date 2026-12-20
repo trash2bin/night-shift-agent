@@ -61,3 +61,28 @@ func TestGateRefusalNote(t *testing.T) {
 		t.Fatalf("mutate note = %q", note)
 	}
 }
+
+func TestGateRefusalSensitiveReadFormat(t *testing.T) {
+	cases := []struct {
+		result gate.Result
+		want   string
+	}{
+		{
+			result: gate.Result{Class: gate.Mutate, Rule: "sensitive-read-env", Cause: ".env"},
+			want:   "command requires a plan: sensitive-read-env: .env",
+		},
+		{
+			result: gate.Result{Class: gate.Forbidden, Rule: "sensitive-read-env-forbid", Cause: ".env"},
+			want:   "command is forbidden by rule sensitive-read-env-forbid: .env",
+		},
+	}
+	for _, tc := range cases {
+		if got := GateRefusal(tc.result).Error(); got != tc.want {
+			t.Errorf("GateRefusal(%+v) = %q, want %q", tc.result, got, tc.want)
+		}
+	}
+	if note := GateRefusalNote("target_read", cases[0].result, "cat .env"); note !=
+		"gate required a plan for target_read (sensitive-read-env: .env): cat .env" {
+		t.Fatalf("note = %q", note)
+	}
+}
