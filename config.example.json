@@ -44,6 +44,7 @@
   "db_query_max_rows": 500,
   "db_preview_examples_max": 5,
   "db_max_rows_per_action": 1000,
+  "db_snapshot_max_rows": 1000,
   "db_statement_timeout": "10s",
   "db_lock_timeout": "2s",
   "db_idle_in_transaction_timeout": "15s",

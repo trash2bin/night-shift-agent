@@ -40,7 +40,8 @@ func TestDBConfigDefaults(t *testing.T) {
 	cfg := DefaultConfig()
 	if cfg.DBDefaultHost != "" || cfg.DBDefaultPort != 0 || cfg.DBDefaultDatabase != "postgres" ||
 		cfg.DBSuperuser != "postgres" || len(cfg.DBAllowedHosts) != 3 ||
-		cfg.DBQueryMaxRows != 500 || cfg.DBPreviewExamplesMax != 5 || cfg.DBMaxRowsPerAction != 1000 {
+		cfg.DBQueryMaxRows != 500 || cfg.DBPreviewExamplesMax != 5 || cfg.DBMaxRowsPerAction != 1000 ||
+		cfg.DBSnapshotMaxRows != 1000 {
 		t.Fatalf("db defaults = %+v", cfg)
 	}
 	for _, d := range []Duration{cfg.DBStatementTimeout, cfg.DBLockTimeout, cfg.DBIdleInTxTimeout,
@@ -54,7 +55,8 @@ func TestDBConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.DBDefaultDatabase != "postgres" || loaded.DBQueryMaxRows != 500 || loaded.DBExecTimeout.Duration().Seconds() != 60 {
+	if loaded.DBDefaultDatabase != "postgres" || loaded.DBQueryMaxRows != 500 ||
+		loaded.DBSnapshotMaxRows != 1000 || loaded.DBExecTimeout.Duration().Seconds() != 60 {
 		t.Fatalf("loaded defaults = %+v", loaded)
 	}
 }
@@ -80,6 +82,7 @@ func TestDBConfigValidationErrors(t *testing.T) {
 		{"negative max rows", func(m map[string]any) { m["db_max_rows_per_action"] = -5 }, "db_max_rows_per_action"},
 		{"zero query rows", func(m map[string]any) { m["db_query_max_rows"] = 0 }, "db_query_max_rows"},
 		{"zero examples", func(m map[string]any) { m["db_preview_examples_max"] = 0 }, "db_preview_examples_max"},
+		{"zero snapshot rows", func(m map[string]any) { m["db_snapshot_max_rows"] = 0 }, "db_snapshot_max_rows"},
 		{"zero timeout", func(m map[string]any) { m["db_query_timeout"] = "0s" }, "db_query_timeout"},
 		{"negative timeout", func(m map[string]any) { m["db_exec_timeout"] = "-1s" }, "db_exec_timeout"},
 		{"bad lock timeout", func(m map[string]any) { m["db_dump_lock_timeout"] = "nope" }, "db_dump_lock_timeout"},

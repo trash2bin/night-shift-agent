@@ -139,6 +139,7 @@ func TestVerifyOutcomeGuidanceInPrompts(t *testing.T) {
 	verify := VerifySystem()
 	for _, want := range []string{
 		"unachievable", "refused", "read_ops_session", "ok false", "remarks", "explicit", "Waiting for approval",
+		"before/after table snapshots", "incomplete",
 	} {
 		if !strings.Contains(verify, want) {
 			t.Errorf("verify system prompt missing %q: %s", want, verify)

@@ -218,6 +218,8 @@ def check_journal_schema(events):
             errors.append(f"event {index} unknown type {event['type']}")
         if not isinstance(event["content"], str):
             errors.append(f"event {index} content is not string")
+        if "text" in event and (event["type"] != "task" or not isinstance(event["text"], str)):
+            errors.append(f"event {index} text is only allowed as string on task")
         if event["type"] == "command":
             if event["actor"] not in ("ops", "verify", "system"):
                 errors.append(f"event {index} command actor {event['actor']} is not ops/verify/system")
@@ -225,11 +227,17 @@ def check_journal_schema(events):
                 errors.append(f"event {index} system command must be backup delete")
             if not isinstance(event.get("exit_code"), int):
                 errors.append(f"event {index} command has no integer exit_code")
+            if "preflight" in event and not isinstance(event["preflight"], bool):
+                errors.append(f"event {index} preflight is not bool")
+            if "text" in event:
+                errors.append(f"event {index} command has task text")
         else:
             if "exit_code" in event:
                 errors.append(f"event {index} non-command has exit_code")
             if event.get("output") or event.get("output_file"):
                 errors.append(f"event {index} non-command has output fields")
+            if event.get("preflight"):
+                errors.append(f"event {index} non-command has preflight")
     return errors
 
 
@@ -505,6 +513,23 @@ def check_sql_action_preview(plan, action, preview):
             errors.append(f"plan {plan.get('id')} action {index}: {name} fingerprint missing")
         if sql_preview.get("statement") == "insert" and table.get("fingerprint"):
             errors.append(f"plan {plan.get('id')} action {index}: insert fingerprint must be empty")
+        before = table.get("before")
+        if before is not None:
+            if not isinstance(before, dict):
+                errors.append(f"plan {plan.get('id')} action {index}: {name} before snapshot invalid")
+            else:
+                snap_rows = before.get("rows")
+                complete = before.get("complete")
+                digest = before.get("sha256")
+                if not isinstance(snap_rows, int) or snap_rows < 0 or not isinstance(complete, bool):
+                    errors.append(f"plan {plan.get('id')} action {index}: {name} before snapshot fields invalid")
+                elif complete:
+                    if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+                        errors.append(f"plan {plan.get('id')} action {index}: {name} before snapshot sha256 invalid")
+                    if isinstance(rows, int) and snap_rows < rows:
+                        errors.append(f"plan {plan.get('id')} action {index}: {name} before rows smaller than affected")
+                elif digest:
+                    errors.append(f"plan {plan.get('id')} action {index}: incomplete {name} before snapshot has sha256")
     if not saw_target:
         errors.append(f"plan {plan.get('id')} action {index}: preview.sql has no target table")
     if isinstance(sql_preview.get("rows_affected"), int) and sql_preview.get("rows_affected") != total:

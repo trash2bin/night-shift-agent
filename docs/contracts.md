@@ -67,6 +67,7 @@
 | `db_query_max_rows` | `500` | серверный лимит строк `db_query` (`LIMIT max+1`) |
 | `db_preview_examples_max` | `5` | сколько примеров строк хранить в `SQLTablePreview.Examples` |
 | `db_max_rows_per_action` | `1000` | предел затронутых строк одного `sql_exec` (по таблицам/суммарно) |
+| `db_snapshot_max_rows` | `1000` | предел строк таблицы для полного снимка «до/после» в preview/verify; больше — `complete: false` без sha256 |
 | `db_statement_timeout` | `10s` | `SET LOCAL statement_timeout` psql-сессий БД |
 | `db_lock_timeout` | `2s` | `SET LOCAL lock_timeout` |
 | `db_idle_in_transaction_timeout` | `15s` | `SET LOCAL idle_in_transaction_session_timeout` |
@@ -395,14 +396,18 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   полные `PKs` в пределах `db_max_rows_per_action`, `Fingerprint = hex(sha256(json([отсортированные
   канонические JSON-объекты PK])))` (для `INSERT` пусто), `Examples` до
   `db_preview_examples_max`, `PrimaryKey`, пути `UndoLog`/`UndoPending`, `Preview.Backup` и
-  `Preview.Rollback`. `DELETE` рекурсивно включает таблицы ссылающихся FK с `confdeltype='c'`
+  `Preview.Rollback`, а также снимок `Before` `{rows, sha256?, complete}`: `count(*)` таблицы и
+  sha256 канонического JSON-массива строк (значения приведены к строкам, строки упорядочены по PK);
+  при `rows > db_snapshot_max_rows` снимок `complete: false` без `sha256`. `DELETE` рекурсивно включает таблицы ссылающихся FK с `confdeltype='c'`
   (`ON DELETE CASCADE`) с видом `cascade`; `SET NULL`/`SET DEFAULT`, `UPDATE`-каскады и
   пользовательские триггеры (`NOT tgisinternal`) отклоняются `schema_error: cascade/trigger is not
   supported`. Ошибка preview — `precondition_failed:`/`schema_error:`. Исполнение — в одной
   интерактивной `psql`-сессии через `target.Streamer`: `BEGIN; SET LOCAL ...;`, блокировка
   before-image/PK целевой и cascade-таблиц `FOR UPDATE`, сверка количества строк и `Fingerprint`
   с одобренными; расхождение → `ROLLBACK` и `plan_stale:` без DML и без инкремента
-  `executions_used`; DML с код-генерируемым `RETURNING` PK/строк, undo-JSONL (`action`, `kind`,
+  `executions_used`; в той же транзакции до и после DML снимаются снимки `Before`/`After` таблиц
+  (те же `{rows, sha256?, complete}` с лимитом `db_snapshot_max_rows`) и попадают в
+  `ExecutionSQLFact.Tables` для verify; DML с код-генерируемым `RETURNING` PK/строк, undo-JSONL (`action`, `kind`,
   `table`, `pk`, `before`/`inserted`, `database`) пишется в `<undo>.pending` (`0600`) до `COMMIT`,
   после успеха атомарно переименовывается в `undo-<index>.jsonl`, при `ROLLBACK`/ошибке удаляется;
   падение между `COMMIT` и rename оставляет `.pending` свидетельством для восстановления. Перед
@@ -429,7 +434,8 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   `command is forbidden by rule <rule>: <cause>` (при пустой причине суффикс опускается). Причина —
   однострочная, не длиннее 120 рун, из `Result.Cause`; команда при отказе не исполняется и
   запись `command` о ней не пишется (служебные preflight-чтения путей записываются как `command` с
-  actor сессии и `exit_code`); те же правило и причина идут в `slog` (`rule`, `cause`) и заметку
+  actor сессии и `exit_code`, с пометкой `preflight: true` у служебных чтений read-guard,
+  предусловий и планировщика); те же правило и причина идут в `slog` (`rule`, `cause`) и заметку
   памяти `source: code`. Verify-тул `bash` и мост `target_read` (ops и verify) возвращают тот же
   формат. Чтение чувствительного файла по `sensitive_reads` даёт тот же отказ: режим `plan` —
   `command requires a plan: <rule>: <path>`, режим `forbid` — `command is forbidden by rule
@@ -508,7 +514,7 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
 - `finish_plan`: закрывает черновик — требует непустой черновик; прогоняет проверку схемы и
   гейта, считает предпросмотр, риск, `plan_id`, `plan_hash`, сохраняет план, очищает черновик и
   паркует сессию через `tools.Park` с видом `approval` и планом в полезной нагрузке. `summary`
-  (или `title` черновика) обрезается до 500 рун по границе слова с `…` (`title` черновика —
+  (или `title` черновика) обрезается до 2000 рун по границе слова с `…` (`title` черновика —
   до 200). Отказ планировщика — ошибка
   `forbidden_action: <subject> denied by rule <rule>: <cause>` (или иная ошибка схемы/лимита),
   черновик остаётся открытым, парковки нет, счётчик планов не двигается; `read`-действия плана не
@@ -536,7 +542,8 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
   только `path`/`size`/`sha256` (контент модель уже передала в `add_actions`). Сохранённое
   legacy-действие `script` не исполняется: вызов возвращает `script_disabled:` без запуска
   интерпретатора, без журнала и без инкремента счётчика. Каждое исполнение пишется в журнал
-  `command` с `exit_code`; `file_write` — `content: "file_write <path>"`, с `output_file`.
+  `command` с `exit_code`; `file_write` — `content: "file_write <path>"`, `output` с `size`,
+  `sha256_before`, `sha256_after`, `diff_sha256`, приватный diff-артефакт в `output_file`.
   Предусловие `content_sha256` проверяется через `sha256sum -- <path>`; вывод старого
   содержимого чувствительного `file_write` в журнал и его артефакты не пишется.
   Для `command` исполняется `Preview.ResolvedArgv` (при отсутствии `ResolvedArgv` у старого
@@ -587,7 +594,7 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
 type Plan struct {
 	ID       string        `json:"id"`        // "<task>-<n>", n — 1-based счётчик принятых планов
 	Task     domain.TaskID `json:"task"`
-	Summary  string        `json:"summary"`   // из модели (finish_plan.summary или title черновика), обрезана кодом до 500 символов
+	Summary  string        `json:"summary"`   // из модели (finish_plan.summary или title черновика), обрезана кодом до 2000 рун
 	Risk     Risk          `json:"risk"`      // считается кодом, модель его не передаёт
 	Actions  []Action      `json:"actions"`
 	PlanHash string        `json:"plan_hash"` // hex(sha256(json.Marshal(actions)))
@@ -674,7 +681,7 @@ type Precondition struct {
 - `plan_hash` = `hex(sha256(json.Marshal(actions)))`: действия маршалятся полями структуры в их
   порядке (`index`, `kind`, `command`, `file`, `script`, `sql`, `reason`, `repeat`), пустые
   необязательные поля (`command`, `file`, `script`, `sql`, `stdin`, `host`, `port`, `reason`)
-  опущены; `summary` и `preview` (включая `preview.sql`, `backup`, `undo_log`, `rollback`) в хэш не
+  опущены; `summary` и `preview` (включая `preview.sql`, `before`/`after`, `backup`, `undo_log`, `rollback`) в хэш не
   входят (`preview` с тегом `omitempty` обнуляется перед маршалингом). `SQLAction` маршалится
   полями `database`, `sql`, `host`, `port`; `repeat` у `sql_exec` всегда `1`. Имя
   ключа — `plan_hash` везде: в плане, решении, `TaskView` и журнале (`hash` не используется).
@@ -840,6 +847,8 @@ type Event struct {
 	Actor      Actor     `json:"actor"`   // human|ops|verify|watcher|system
 	Type       EventType `json:"type"`    // task|plan|approval|rejection|question|reply|command|verify|result
 	Content    string    `json:"content"`
+	Text       string    `json:"text,omitempty"`      // исходный текст только у начального task
+	Preflight  bool      `json:"preflight,omitempty"` // служебное чтение только у command
 	ExitCode   *int      `json:"exit_code,omitempty"`
 	Output     string    `json:"output,omitempty"`      // дайджест вывода, только command
 	OutputFile string    `json:"output_file,omitempty"` // абсолютный путь артефакта
@@ -850,13 +859,13 @@ type Event struct {
 
 | `type` | `actor` | `content` |
 |---|---|---|
-| `task` | `system` | `state=<state>` |
-| `plan` | `ops` | компактный JSON `{"plan_id":"7-1","plan_hash":"<64 hex>","risk":"medium","actions":2}` |
+| `task` | `system` | `state=<state>`; у первого события при создании задачи дополнительно `text` с исходным текстом, последующие без `text` |
+| `plan` | `ops` | JSON `{"plan_id","plan_hash","summary","risk","risk_tags":[],"actions":[{"index","kind","reason"?,"repeat","command"?:{"argv","stdin"?},"file"?:{"path","diff","sha256","size"},"sql"?:{"database","sql","host"?,"port"?},"backup"?,"rollback"?,"risk_tags"?:[]}]}`: полная сводка и действия с причинами, эффективным `argv`/diff/хэшами, бэкапом и откатом |
 | `approval` | `human` | компактный JSON `{"plan_id":"7-1","plan_hash":"<64 hex>","decision":"approve","note":"...","delete_backup_after_verify"?:bool}` (`omitempty`; для не-SQL планов флаг отсутствует; старые журналы с `create_backup:true` остаются валидными) |
 | `rejection` | `human` | тот же JSON с `"decision":"reject"`, причина — в `note` |
 | `question` | `ops` | текст вопроса одной строкой |
 | `reply` | `human` | текст ответа или заметки одной строкой |
-| `command` | `ops`, `verify` или `system` (`system` только `backup delete <path>`) | команда одной строкой; `file_write <path>`; `script <interpreter> sha256=<hex>`; `backup <path>` (в `output` для файла `size=<n> sha256=<hex>`, для БД `database=<db> size=<n> sha256=<hex>`); `backup verify <path>` (`output: ok=true|false`); `backup delete <path>` (`actor: system`, `output` пустой); `db_connect <database>` (`output: connected=true database=<db> user=<user> version=<version>` или `connected=false error=<short>`); `db_query <database>: <sql>` (`output: rows=<n> columns=<n> truncated=<bool>`); `sql_exec <database>: <sql>` (`output: rows=<n> undo=<path>`); `exit_code` — код возврата |
+| `command` | `ops`, `verify` или `system` (`system` только `backup delete <path>`) | команда одной строкой; `file_write <path>` (`output: size=<n> sha256_before=<hex|пусто> sha256_after=<hex> diff_sha256=<hex>`, `output_file` — приватный diff); `script <interpreter> sha256=<hex>`; `backup <path>` (в `output` для файла `size=<n> sha256=<hex>`, для БД `database=<db> size=<n> sha256=<hex>`); `backup verify <path>` (`output: ok=true|false`); `backup delete <path>` (`actor: system`, `output` пустой); `db_connect <database>` (`output: connected=true database=<db> user=<user> version=<version>` или `connected=false error=<short>`); `db_query <database>: <sql>` (`output: rows=<n> columns=<n> truncated=<bool>`; при ненулевом `exit_code` добавляется ` error=<short>`); `sql_exec <database>: <sql>` (`output: rows=<n> undo=<path>`; при ненулевом `exit_code` добавляется ` error=<short>`); `exit_code` — код возврата; служебные preflight-чтения имеют `preflight: true` |
 | `verify` | `verify` | компактный JSON `{"round":1,"ok":false,"failed_checks":1,"remarks":"...","outcome":"failed"}`; `outcome` — `passed`/`failed`/`unachievable`/`refused` (старые записи без поля читаются по `ok`) |
 | `result` | `system` | компактный JSON `{"state":"done"}` или `{"state":"failed","reason":"<код>"}` |
 
@@ -866,7 +875,8 @@ type Event struct {
   идут в `slog`, не в журнал. Запись `command` есть и у команды, не доехавшей до сервера, с файлом
   вывода, как у всех команд.
 - `file_write` при исполнении журналируется как `command`: `actor: ops`, `content: "file_write <path>"`,
-  `exit_code` `0` или `1`, плюс `output_file`. Записи `script <interpreter> sha256=<hex>` в новых
+  `exit_code` `0` или `1`, `output: size=<n> sha256_before=<hex|пусто> sha256_after=<hex>
+  diff_sha256=<hex>`, приватный diff-артефакт в `output_file` (`0600`). Записи `script <interpreter> sha256=<hex>` в новых
   журналах не появляются, потому что script-действия не исполняются (только исторические).
 - Чтения планировщика (текущее содержимое файла, наличие юнита) — `command` с `actor: ops` до одобрения.
 - Полный вывод: файл `/var/lib/agent/outputs/<task>/<seq>.out` (абсолютный путь в `output_file`),
@@ -883,11 +893,11 @@ type Event struct {
 
 ## message и причины failed
 
-`message` — одна строка на английском, не длиннее 200 символов, всегда непустая и стабильная между
+`message` — одна строка на английском, не длиннее 2000 рун, всегда непустая и стабильная между
 вызовами при одном состоянии и одних данных задачи. Свободный текст модели попадает только в слоты
 `<text>` (вопрос в `awaiting_reply`) и `<summary>` (сводка плана в `awaiting_approval`, уже обрезана
-кодом до 500 символов); переводы строк заменяются пробелами, слот режется так, чтобы строка уложилась
-в 200 символов.
+кодом до 2000 рун); переводы строк заменяются пробелами, слот при превышении предела режется по
+границе слова с `…` так, чтобы строка уложилась в 2000 рун.
 
 | Состояние | Шаблон `message` |
 |---|---|

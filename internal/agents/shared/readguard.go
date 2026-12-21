@@ -260,7 +260,7 @@ func (g ReadGuard) preflight(ctx context.Context, argv []string) (target.Result,
 		res.Stderr, res.Truncated = CapBytes(res.Stderr, g.OutputCap, res.Truncated)
 	}
 	exitCode := target.JournalExitCode(res, callErr)
-	if _, err := g.Recorder.Record(
+	if _, err := g.Recorder.RecordPreflight(
 		g.TaskID, g.Actor, target.CommandLine(argv), exitCode, res.Stdout, res.Stderr,
 	); err != nil {
 		return res, fmt.Errorf("record read preflight: %w", err)

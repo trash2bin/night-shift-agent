@@ -99,7 +99,8 @@ func TestVerifyBashCanonicalReadRefusesAliasesAndRedirects(t *testing.T) {
 			}
 			ev := events[0]
 			if ev.Type != journal.TypeCommand || ev.Actor != journal.ActorVerify ||
-				ev.Content != target.CommandLine(tc.preflight) || ev.ExitCode == nil || *ev.ExitCode != 0 {
+				ev.Content != target.CommandLine(tc.preflight) || ev.ExitCode == nil || *ev.ExitCode != 0 ||
+				!ev.Preflight {
 				t.Fatalf("preflight event = %+v", ev)
 			}
 		})

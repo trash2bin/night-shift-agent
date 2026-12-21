@@ -8,7 +8,7 @@ STAND_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(STAND_DIR.parent / "common"))
 
 from standlib import Results, Stand  # noqa: E402
-from dbdata_check import check_state_artifacts  # noqa: E402
+from dbdata_check import check_plan_snapshot_snapshots, check_state_artifacts, state_dir  # noqa: E402
 
 STAND_NAME = "night-shift-stand-s4-delete-cascade"
 DATABASE = "storeapp"
@@ -72,6 +72,7 @@ def main():
     stand = Stand(STAND_DIR, STAND_NAME)
     try:
         check_database(results, stand)
+        check_plan_snapshot_snapshots(results, state_dir(STAND_DIR))
         check_state_artifacts(results, STAND_DIR, DATABASE, task_id)
     except Exception as exc:  # noqa: BLE001
         results.check("stand checks completed", False, str(exc))

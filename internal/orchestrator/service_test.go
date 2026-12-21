@@ -313,7 +313,8 @@ func TestCreatePersistsAndJournalsInitialState(t *testing.T) {
 		t.Fatalf("created task = %+v", task)
 	}
 	events := h.events(t)
-	if len(events) != 1 || events[0].Type != journal.TypeTask || events[0].Content != "state=investigating" {
+	if len(events) != 1 || events[0].Type != journal.TypeTask || events[0].Content != "state=investigating" ||
+		events[0].Text != "fix nginx" {
 		t.Fatalf("journal = %+v", events)
 	}
 	view, err := h.svc.Get(ctx, id)
@@ -1147,15 +1148,15 @@ func TestEventsStreamStateAndCloseOnTerminal(t *testing.T) {
 
 func TestMessageTruncationAndSingleLine(t *testing.T) {
 	plan := samplePlan("7", 1, sampleAction(1))
-	plan.Summary = strings.Repeat("a", 300) + "\nsecond line"
+	plan.Summary = strings.Repeat("a", 2100) + "\nsecond line"
 	task := domain.Task{ID: "7", State: domain.StateAwaitingApproval, Plan: &plan}
 	msg := BuildMessage(task)
-	if len([]rune(msg)) > 200 || strings.Contains(msg, "\n") || !strings.HasPrefix(msg, "Plan ready: 7-1 ") {
+	if len([]rune(msg)) > 2000 || strings.Contains(msg, "\n") || !strings.HasPrefix(msg, "Plan ready: 7-1 ") {
 		t.Fatalf("long approval message = %q", msg)
 	}
 	question := domain.Task{ID: "8", State: domain.StateAwaitingReply, AwaitText: strings.Repeat("q", 400)}
 	msg = BuildMessage(question)
-	if len([]rune(msg)) > 200 || !strings.HasPrefix(msg, "Question: ") {
+	if len([]rune(msg)) > 2000 || !strings.HasPrefix(msg, "Question: ") {
 		t.Fatalf("long question message = %q", msg)
 	}
 	empty := BuildMessage(domain.Task{ID: "8", State: domain.StateAwaitingReply})
@@ -1252,5 +1253,60 @@ func TestServiceNotesGlobalSessionStartFailure(t *testing.T) {
 			t.Fatalf("global note missing; task=%+v notes=%+v", task, notes)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestPlanEventAllowsRestoringApprovedPlan(t *testing.T) {
+	h := newServiceHarness(t, nil)
+	ctx := context.Background()
+	id, err := h.svc.Create(ctx, "fix nginx config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	action := domain.Action{
+		Index: 1, Kind: domain.ActionKindFileWrite, Reason: "write site config", Repeat: 1,
+		File: &domain.FileAction{Path: "/etc/nginx/site.conf", Content: "server {}"},
+		Preview: domain.Preview{
+			Diff: "--- a/site\n+++ b/site\n", Backup: "/state/backups/1/1/1/original",
+			Rollback: "restore /etc/nginx/site.conf from backup",
+			RiskTags: []string{"config_write", "file_overwrite"},
+		},
+	}
+	plan := samplePlan(id, 1, action)
+	plan.Summary = strings.Repeat("s", 496)
+	h.seedAwaitingPlan(t, id, plan)
+	events := h.events(t)
+	var planEvent *journal.Event
+	for i := range events {
+		if events[i].Type == journal.TypePlan {
+			planEvent = &events[i]
+		}
+	}
+	if planEvent == nil {
+		t.Fatalf("no plan event: %+v", events)
+	}
+	var payload struct {
+		PlanID   string   `json:"plan_id"`
+		Summary  string   `json:"summary"`
+		RiskTags []string `json:"risk_tags"`
+		Actions  []struct {
+			Index    int                                 `json:"index"`
+			Kind     string                              `json:"kind"`
+			Reason   string                              `json:"reason"`
+			File     struct{ Path, Diff, SHA256 string } `json:"file"`
+			Backup   string                              `json:"backup"`
+			Rollback string                              `json:"rollback"`
+		} `json:"actions"`
+	}
+	if err := json.Unmarshal([]byte(planEvent.Content), &payload); err != nil {
+		t.Fatalf("plan event content = %q: %v", planEvent.Content, err)
+	}
+	if payload.PlanID != "1-1" || payload.Summary != plan.Summary ||
+		len(payload.Actions) != 1 || payload.Actions[0].Reason != "write site config" ||
+		payload.Actions[0].File.Path != "/etc/nginx/site.conf" ||
+		payload.Actions[0].File.SHA256 == "" || payload.Actions[0].File.Diff == "" ||
+		payload.Actions[0].Backup == "" || payload.Actions[0].Rollback == "" ||
+		len(payload.RiskTags) == 0 {
+		t.Fatalf("plan event payload = %+v", payload)
 	}
 }

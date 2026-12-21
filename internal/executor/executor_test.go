@@ -377,17 +377,20 @@ func TestExecuteFileWriteEchoJournalAndResolvedPath(t *testing.T) {
 		t.Fatalf("events = %+v", events)
 	}
 	for _, ev := range events[:3] {
-		if ev.Type != journal.TypeCommand || ev.Actor != journal.ActorOps {
+		if ev.Type != journal.TypeCommand || ev.Actor != journal.ActorOps || !ev.Preflight {
 			t.Fatalf("read event = %+v", ev)
 		}
 	}
 	fw := events[3]
 	if fw.Content != "file_write "+filePath || fw.Actor != journal.ActorOps ||
-		fw.ExitCode == nil || *fw.ExitCode != 0 || fw.OutputFile == "" {
+		fw.ExitCode == nil || *fw.ExitCode != 0 || fw.OutputFile == "" ||
+		!strings.Contains(fw.Output, "size=") || !strings.Contains(fw.Output, "sha256_after=") ||
+		!strings.Contains(fw.Output, "diff_sha256=") || !strings.Contains(fw.Output, "sha256_before=") {
 		t.Fatalf("file_write event = %+v", fw)
 	}
-	if _, err := os.Stat(fw.OutputFile); err != nil {
-		t.Fatalf("output artifact missing: %v", err)
+	info, err := os.Stat(fw.OutputFile)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("output artifact = %v err=%v", info, err)
 	}
 }
 

@@ -35,6 +35,7 @@ type Config struct {
 	QueryMaxRows             int
 	PreviewExamplesMax       int
 	MaxRowsPerAction         int
+	SnapshotMaxRows          int
 	StatementTimeout         time.Duration
 	LockTimeout              time.Duration
 	IdleInTransactionTimeout time.Duration
@@ -61,6 +62,7 @@ func FromConfig(cfg *config.Config, backupsRoot string) Config {
 		QueryMaxRows:             cfg.DBQueryMaxRows,
 		PreviewExamplesMax:       cfg.DBPreviewExamplesMax,
 		MaxRowsPerAction:         cfg.DBMaxRowsPerAction,
+		SnapshotMaxRows:          cfg.DBSnapshotMaxRows,
 		StatementTimeout:         cfg.DBStatementTimeout.Duration(),
 		LockTimeout:              cfg.DBLockTimeout.Duration(),
 		IdleInTransactionTimeout: cfg.DBIdleInTxTimeout.Duration(),

@@ -47,7 +47,7 @@ func plannerDBConfig() db.Config {
 	return db.Config{
 		DefaultHost: "localhost", DefaultPort: 5432, DefaultDatabase: "postgres", Superuser: "postgres",
 		AllowedHosts: []string{"localhost", "127.0.0.1", "::1"},
-		QueryMaxRows: 10, PreviewExamplesMax: 2, MaxRowsPerAction: 10,
+		QueryMaxRows: 10, PreviewExamplesMax: 2, MaxRowsPerAction: 10, SnapshotMaxRows: 1000,
 		QueryTimeout: 5e9, StatementTimeout: 5e9, LockTimeout: 5e9, IdleInTransactionTimeout: 5e9,
 	}
 }
@@ -102,6 +102,8 @@ func TestAddActionsSQLExecGuardAndFrozenParams(t *testing.T) {
 		{"host pivot", `{"actions":[{"kind":"sql_exec","sql":{"database":"app","host":"8.8.8.8","sql":"DELETE FROM users WHERE id = 1"}}]}`, "schema_error"},
 		{"dsn database", `{"actions":[{"kind":"sql_exec","sql":{"database":"host=evil","sql":"DELETE FROM users WHERE id = 1"}}]}`, "schema_error"},
 		{"dangerous write", `{"actions":[{"kind":"sql_exec","sql":{"database":"app","sql":"UPDATE users SET x = nextval('s') WHERE id = 1"}}]}`, "schema_error"},
+		{"copy to program", `{"actions":[{"kind":"sql_exec","sql":{"database":"app","sql":"COPY (SELECT 1) TO PROGRAM 'id'"}}]}`, "schema_error"},
+		{"copy to file", `{"actions":[{"kind":"sql_exec","sql":{"database":"app","sql":"COPY users TO '/tmp/x'"}}]}`, "schema_error"},
 		{"complex write", `{"actions":[{"kind":"sql_exec","sql":{"database":"app","sql":"WITH d AS (DELETE FROM users RETURNING *) SELECT * FROM d"}}]}`, "schema_error"},
 		{"extra field", `{"actions":[{"kind":"sql_exec","sql":{"database":"app","sql":"DELETE FROM users WHERE id = 1","argv":["x"]}}]}`, "schema_error"},
 		{"command and sql", `{"actions":[{"kind":"sql_exec","command":{"argv":["ls"]},"sql":{"database":"app","sql":"DELETE FROM users WHERE id = 1"}}]}`, "schema_error"},

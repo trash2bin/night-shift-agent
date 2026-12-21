@@ -186,7 +186,7 @@ func (e *Executor) ExecuteAction(ctx context.Context, task *domain.Task, planID 
 	}
 	e.log.Info("change lock acquired", "task", task.ID, "host", e.host)
 	if len(entry.Preview.Preconditions) > 0 {
-		jreader := &JournaledReader{Reader: e.reader, Recorder: e.recorder, Task: task.ID, Actor: journal.ActorOps}
+		jreader := &JournaledReader{Reader: e.reader, Recorder: e.recorder, Task: task.ID, Actor: journal.ActorOps, Preflight: true}
 		checked, err := target.EvaluatePreconditions(ctx, jreader, entry.Preview.Preconditions)
 		if err != nil {
 			return ExecutionResult{}, fmt.Errorf("executor: check preconditions: %w", err)
@@ -326,11 +326,11 @@ func (e *Executor) executeFileWrite(
 	execCtx, cancel := context.WithTimeout(ctx, e.commandTimeout)
 	defer cancel()
 	filePath := action.File.Path
-	jreader := &JournaledReader{Reader: e.reader, Recorder: e.recorder, Task: taskID, Actor: journal.ActorOps}
+	jreader := &JournaledReader{Reader: e.reader, Recorder: e.recorder, Task: taskID, Actor: journal.ActorOps, Preflight: true}
 	resolveRes, resolveErr := jreader.Read(execCtx, target.Command{Argv: []string{"readlink", "-f", "--", filePath}})
 	if resolveErr != nil {
 		res := failureResult(resolveErr)
-		if err := e.recordFileWrite(taskID, filePath, 1, res); err != nil {
+		if err := e.recordFileWrite(taskID, filePath, 1, res, action); err != nil {
 			return target.Result{}, 0, nil, err
 		}
 		return res, 1, nil, nil
@@ -341,7 +341,7 @@ func (e *Executor) executeFileWrite(
 		if len(res.Stderr) == 0 {
 			res.Stderr = fmt.Appendf(nil, "cannot resolve path %s", filePath)
 		}
-		if err := e.recordFileWrite(taskID, filePath, 1, res); err != nil {
+		if err := e.recordFileWrite(taskID, filePath, 1, res, action); err != nil {
 			return target.Result{}, 0, nil, err
 		}
 		return res, 1, nil, nil
@@ -372,7 +372,7 @@ func (e *Executor) executeFileWrite(
 		exitCode = 1
 		res.ExitCode = 1
 	}
-	if recErr := e.recordFileWrite(taskID, filePath, exitCode, res); recErr != nil {
+	if recErr := e.recordFileWrite(taskID, filePath, exitCode, res, action); recErr != nil {
 		return target.Result{}, 0, nil, recErr
 	}
 	if exitCode != 0 {
@@ -381,12 +381,26 @@ func (e *Executor) executeFileWrite(
 	return res, exitCode, []string{resolved}, nil
 }
 
-func (e *Executor) recordFileWrite(taskID domain.TaskID, filePath string, exitCode int, res target.Result) error {
-	saved, err := e.outputs.Save(taskID, res.Stdout, res.Stderr)
+func (e *Executor) recordFileWrite(taskID domain.TaskID, filePath string, exitCode int, res target.Result, action domain.Action) error {
+	diff := ""
+	size := 0
+	before := ""
+	after := ""
+	if action.File != nil {
+		diff = action.Preview.Diff
+		size = len(action.File.Content)
+		before = action.Preview.SHA256Before
+		sum := sha256.Sum256([]byte(action.File.Content))
+		after = hex.EncodeToString(sum[:])
+	}
+	saved, err := e.outputs.SavePrivate(taskID, []byte(diff), res.Stderr)
 	if err != nil {
 		return err
 	}
-	ev := journal.NewFileWriteEvent(taskID, filePath, exitCode, saved.Path)
+	diffSum := sha256.Sum256([]byte(diff))
+	output := fmt.Sprintf("size=%d sha256_before=%s sha256_after=%s diff_sha256=%s",
+		size, before, after, hex.EncodeToString(diffSum[:]))
+	ev := journal.NewFileWriteEvent(taskID, filePath, exitCode, output, saved.Path)
 	if err := e.writer.Append(ev); err != nil {
 		return fmt.Errorf("executor: journal file_write: %w", err)
 	}

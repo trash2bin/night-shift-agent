@@ -40,12 +40,24 @@ func (r *Recorder) RecordCommand(
 	return r.inner.Record(task, actor, command, JournalExitCode(res, callErr), res.Stdout, res.Stderr)
 }
 
+// Пишет служебную preflight-команду с пометкой preflight: true.
+func (r *Recorder) RecordCommandPreflight(
+	task domain.TaskID,
+	actor journal.Actor,
+	command string,
+	res target.Result,
+	callErr error,
+) (journal.Output, error) {
+	return r.inner.RecordPreflight(task, actor, command, JournalExitCode(res, callErr), res.Stdout, res.Stderr)
+}
+
 // Читающий адаптер с журналированием: обёртка вызывающего слоя вокруг target.Reader.
 type JournaledReader struct {
-	Reader   target.Reader
-	Recorder *Recorder
-	Task     domain.TaskID
-	Actor    journal.Actor
+	Reader    target.Reader
+	Recorder  *Recorder
+	Task      domain.TaskID
+	Actor     journal.Actor
+	Preflight bool
 }
 
 // Читает с меткой команды для журнала по умолчанию — CommandLine(argv).
@@ -88,7 +100,12 @@ func (j *JournaledReader) record(label string, res target.Result, err error) err
 	if j.Recorder == nil {
 		return errors.New("executor journaled reader: recorder is required")
 	}
-	_, recErr := j.Recorder.RecordCommand(j.Task, j.Actor, label, res, err)
+	var recErr error
+	if j.Preflight {
+		_, recErr = j.Recorder.RecordCommandPreflight(j.Task, j.Actor, label, res, err)
+	} else {
+		_, recErr = j.Recorder.RecordCommand(j.Task, j.Actor, label, res, err)
+	}
 	return recErr
 }
 

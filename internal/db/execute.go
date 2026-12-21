@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/target"
 )
 
@@ -47,6 +48,8 @@ type ExecutedTable struct {
 	PKs          []map[string]any
 	Fingerprint  string
 	UndoLog      string
+	Before       *domain.TableSnapshot
+	After        *domain.TableSnapshot
 }
 
 // ExecuteResult хранит итог интерактивного исполнения sql_exec.
@@ -251,15 +254,19 @@ type executeSession struct {
 	pump       *protocolPump
 	stepKind   map[int]string
 
-	before       []beforeImage
-	beforeIndex  int
-	dmlRows      []map[string]any
-	stale        string
-	rolledBack   bool
-	commitSent   bool
-	committed    bool
-	err          error
-	insertedRows []map[string]any
+	before          []beforeImage
+	beforeIndex     int
+	snapBefore      []domain.TableSnapshot
+	snapAfter       []domain.TableSnapshot
+	snapBeforeIndex int
+	snapAfterIndex  int
+	dmlRows         []map[string]any
+	stale           string
+	rolledBack      bool
+	commitSent      bool
+	committed       bool
+	err             error
+	insertedRows    []map[string]any
 }
 
 func (s *executeSession) send(kind, chunk string) {
@@ -271,6 +278,8 @@ func (s *executeSession) start(initChunk string) {
 	if s.info.Kind != "insert" {
 		s.before = make([]beforeImage, len(s.tables))
 	}
+	s.snapBefore = make([]domain.TableSnapshot, len(s.tables))
+	s.snapAfter = make([]domain.TableSnapshot, len(s.tables))
 	s.send("init", initChunk)
 }
 
@@ -282,6 +291,10 @@ func (s *executeSession) handleStep(step int, lines []string) {
 	switch kind {
 	case "init":
 		s.handleInit()
+	case "snapshot_before":
+		s.handleSnapshotBefore(lines)
+	case "snapshot_after":
+		s.handleSnapshotAfter(lines)
 	case "before":
 		s.handleBefore(lines)
 	case "dml":
@@ -300,11 +313,68 @@ func (s *executeSession) sendRollback() {
 }
 
 func (s *executeSession) handleInit() {
-	if s.info.Kind == "insert" {
-		s.sendDML()
+	s.sendNextSnapshotBefore()
+}
+
+func (s *executeSession) sendNextSnapshotBefore() {
+	if s.snapBeforeIndex >= len(s.tables) {
+		if s.info.Kind == "insert" {
+			s.sendDML()
+			return
+		}
+		s.beforeIndex = 0
+		s.sendNextBefore()
 		return
 	}
-	s.sendNextBefore()
+	table := s.tables[s.snapBeforeIndex]
+	s.send("snapshot_before", snapshotQuery(table, s.w.cfg.SnapshotMaxRows))
+}
+
+func (s *executeSession) handleSnapshotBefore(lines []string) {
+	payload, err := parseSnapshotLines(lines)
+	if err != nil {
+		s.err = fmt.Errorf("db: invalid before snapshot: %w", err)
+		s.sendRollback()
+		return
+	}
+	table := s.tables[s.snapBeforeIndex]
+	snap, err := snapshotResult(table, payload, s.w.cfg.SnapshotMaxRows)
+	if err != nil {
+		s.err = fmt.Errorf("db: invalid before snapshot: %w", err)
+		s.sendRollback()
+		return
+	}
+	s.snapBefore[s.snapBeforeIndex] = snap
+	s.snapBeforeIndex++
+	s.sendNextSnapshotBefore()
+}
+
+func (s *executeSession) sendNextSnapshotAfter() {
+	if s.snapAfterIndex >= len(s.tables) {
+		s.finishDML()
+		return
+	}
+	table := s.tables[s.snapAfterIndex]
+	s.send("snapshot_after", snapshotQuery(table, s.w.cfg.SnapshotMaxRows))
+}
+
+func (s *executeSession) handleSnapshotAfter(lines []string) {
+	payload, err := parseSnapshotLines(lines)
+	if err != nil {
+		s.err = fmt.Errorf("db: invalid after snapshot: %w", err)
+		s.sendRollback()
+		return
+	}
+	table := s.tables[s.snapAfterIndex]
+	snap, err := snapshotResult(table, payload, s.w.cfg.SnapshotMaxRows)
+	if err != nil {
+		s.err = fmt.Errorf("db: invalid after snapshot: %w", err)
+		s.sendRollback()
+		return
+	}
+	s.snapAfter[s.snapAfterIndex] = snap
+	s.snapAfterIndex++
+	s.sendNextSnapshotAfter()
 }
 
 func (s *executeSession) sendNextBefore() {
@@ -398,6 +468,11 @@ func (s *executeSession) handleDML(lines []string) {
 		}
 		s.dmlRows = rows
 	}
+	s.snapAfterIndex = 0
+	s.sendNextSnapshotAfter()
+}
+
+func (s *executeSession) finishDML() {
 	records := s.undoRecords()
 	if err := writeUndoPending(s.pending, records); err != nil {
 		s.err = fmt.Errorf("db: write undo: %w", err)
@@ -451,18 +526,28 @@ func (s *executeSession) executedTables(undoPath string) []ExecutedTable {
 		out = append(out, ExecutedTable{
 			Table: table.Schema + "." + table.Name, Kind: "target",
 			RowsAffected: int64(len(s.insertedRows)), PKs: pks, Fingerprint: "", UndoLog: undoPath,
+			Before: snapshotAt(s.snapBefore, 0), After: snapshotAt(s.snapAfter, 0),
 		})
 		return out
 	}
-	for _, before := range s.before {
+	for i, before := range s.before {
 		table := before.table
 		out = append(out, ExecutedTable{
 			Table: table.Schema + "." + table.Name, Kind: table.Kind,
 			RowsAffected: int64(len(before.rows)), PKs: before.pks,
 			Fingerprint: FingerprintPKs(before.pks), UndoLog: undoPath,
+			Before: snapshotAt(s.snapBefore, i), After: snapshotAt(s.snapAfter, i),
 		})
 	}
 	return out
+}
+
+func snapshotAt(snapshots []domain.TableSnapshot, index int) *domain.TableSnapshot {
+	if index < 0 || index >= len(snapshots) {
+		return nil
+	}
+	copy := snapshots[index]
+	return &copy
 }
 
 func parseJSONLines(lines []string) ([]map[string]any, error) {

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trash2bin/night-shift-agent/internal/domain"
 	"github.com/trash2bin/night-shift-agent/internal/target"
 )
 
@@ -97,6 +98,7 @@ type TablePreview struct {
 	PKs          []map[string]any
 	Fingerprint  string
 	Examples     []map[string]any
+	Before       *domain.TableSnapshot
 }
 
 type Preview struct {
@@ -116,7 +118,7 @@ func NewReader(cfg Config, reader target.Reader) (*Adapter, error) {
 	if reader == nil {
 		return nil, errors.New("db: target reader is required")
 	}
-	if cfg.QueryMaxRows <= 0 || cfg.MaxRowsPerAction <= 0 || cfg.PreviewExamplesMax <= 0 {
+	if cfg.QueryMaxRows <= 0 || cfg.MaxRowsPerAction <= 0 || cfg.PreviewExamplesMax <= 0 || cfg.SnapshotMaxRows <= 0 {
 		return nil, errors.New("db: row limits must be positive")
 	}
 	if cfg.QueryTimeout <= 0 || cfg.StatementTimeout <= 0 || cfg.LockTimeout <= 0 || cfg.IdleInTransactionTimeout <= 0 {
@@ -414,7 +416,13 @@ func (a *Adapter) Preview(ctx context.Context, req PreviewRequest) (Preview, err
 		return result, nil
 	}
 	if info.Kind == "insert" {
-		return a.previewInsert(target, info), nil
+		result := a.previewInsert(target, info)
+		snap, err := a.tableSnapshot(ctx, ep, target, req.Observe)
+		if err != nil {
+			return Preview{}, err
+		}
+		result.Tables[0].Before = &snap
+		return result, nil
 	}
 	total := int64(0)
 	for _, table := range tables {
@@ -431,6 +439,11 @@ func (a *Adapter) Preview(ctx context.Context, req PreviewRequest) (Preview, err
 		if err != nil {
 			return Preview{}, err
 		}
+		snap, err := a.tableSnapshot(ctx, ep, table, req.Observe)
+		if err != nil {
+			return Preview{}, err
+		}
+		tp.Before = &snap
 		result.Tables = append(result.Tables, tp)
 		total += tp.RowsAffected
 		if total > int64(a.cfg.MaxRowsPerAction) {

@@ -150,6 +150,7 @@ func assertJournalSchemaUnchanged(t *testing.T, path string) {
 	}()
 	allowed := map[string]bool{
 		"ts": true, "task": true, "actor": true, "type": true, "content": true,
+		"text": true, "preflight": true,
 		"exit_code": true, "output": true, "output_file": true,
 	}
 	scanner := bufio.NewScanner(file)

@@ -11,13 +11,13 @@ import (
 )
 
 const (
-	maxMessageRunes = 200
+	maxMessageRunes = 2000
 	noQuestionText  = "(no text)"
 )
 
 var messageNewlines = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
 
-// BuildMessage собирает одну строку message для состояния задачи: не длиннее 200 рун,
+// BuildMessage собирает одну строку message для состояния задачи: не длиннее 2000 рун,
 // без переводов строк, стабильную при одних данных.
 func BuildMessage(task domain.Task) string {
 	switch task.State {
@@ -101,7 +101,21 @@ func fitSlot(prefix, slot, middle, suffix string) string {
 	}
 	runes := []rune(slot)
 	if len(runes) > allowed {
-		slot = strings.TrimSpace(string(runes[:allowed]))
+		if allowed == 1 {
+			slot = "…"
+		} else {
+			cut := strings.TrimSpace(string(runes[:allowed-1]))
+			if idx := strings.LastIndexAny(cut, " \t"); idx > 0 &&
+				utf8.RuneCountInString(cut[:idx]) >= allowed/2 {
+				cut = strings.TrimSpace(cut[:idx])
+			}
+			if cut == "" {
+				cut = strings.TrimSpace(string(runes[:allowed-1]))
+			}
+			slot = cut + "…"
+		}
+	} else {
+		slot = strings.TrimSpace(slot)
 	}
 	return prefix + slot + middle + suffix
 }

@@ -11,7 +11,7 @@ func testConfig() Config {
 	return Config{
 		DefaultDatabase: "postgres", Superuser: "postgres",
 		AllowedHosts: []string{"localhost", "127.0.0.1", "::1"},
-		QueryMaxRows: 10, PreviewExamplesMax: 2, MaxRowsPerAction: 5,
+		QueryMaxRows: 10, PreviewExamplesMax: 2, MaxRowsPerAction: 5, SnapshotMaxRows: 1000,
 		StatementTimeout: 10 * time.Second, LockTimeout: 2 * time.Second,
 		IdleInTransactionTimeout: 15 * time.Second, QueryTimeout: 15 * time.Second,
 		ExecTimeout: 60 * time.Second, DumpTimeout: 600 * time.Second,

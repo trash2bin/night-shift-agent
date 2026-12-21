@@ -62,7 +62,11 @@ func (e *Executor) executeSQL(
 				exitCode = 1
 			}
 		}
-		ev := journal.NewSQLExecEvent(task.ID, action.SQL.Database, action.SQL.SQL, exitCode, rows, undo, outputFile)
+		errText := res.Stderr
+		if errText == "" && execErr != nil {
+			errText = execErr.Error()
+		}
+		ev := journal.NewSQLExecEvent(task.ID, action.SQL.Database, action.SQL.SQL, exitCode, rows, undo, outputFile, errText)
 		if err := e.writer.Append(ev); err != nil && execErr == nil {
 			execErr = fmt.Errorf("executor: journal sql_exec: %w", err)
 		}
@@ -85,6 +89,7 @@ func (e *Executor) executeSQL(
 		fact.Tables = append(fact.Tables, domain.ExecutionSQLTable{
 			Table: table.Table, RowsAffected: table.RowsAffected, PKs: table.PKs,
 			Fingerprint: table.Fingerprint, UndoLog: table.UndoLog,
+			Before: table.Before, After: table.After,
 		})
 	}
 	return execOutcome{
@@ -105,7 +110,7 @@ func (e *Executor) sqlObserver(taskID domain.TaskID, database string) db.Observe
 			outputFile = saved.Path
 		}
 		ev := journal.NewDBQueryEvent(taskID, journal.ActorOps, database, obs.SQL,
-			obs.ExitCode, obs.Rows, len(obs.Columns), obs.Truncated, outputFile)
+			obs.ExitCode, obs.Rows, len(obs.Columns), obs.Truncated, outputFile, string(obs.Stderr))
 		_ = e.writer.Append(ev)
 	}
 }

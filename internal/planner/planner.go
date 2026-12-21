@@ -21,7 +21,7 @@ import (
 const (
 	reasonMaxRunes  = 500
 	titleMaxRunes   = 200
-	summaryMaxRunes = 500
+	summaryMaxRunes = 2000
 )
 
 // Лимиты черновика из конфигурации; -1 значит без лимита.

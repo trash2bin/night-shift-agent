@@ -80,3 +80,48 @@ func TestRejectionMessageCarriesRemarksAndFailedChecksOnly(t *testing.T) {
 		t.Fatalf("rejection message = %s", msg)
 	}
 }
+
+func TestBuildInputIncludesTableSnapshots(t *testing.T) {
+	task := sampleVerifyTask()
+	before := &domain.TableSnapshot{Rows: 15, SHA256: "before-digest", Complete: true}
+	after := &domain.TableSnapshot{Rows: 12, SHA256: "after-digest", Complete: true}
+	sqlPreview := &domain.SQLPreview{
+		Database: "filmoteka", Statement: "delete", RowsAffected: 3,
+		Tables: []domain.SQLTablePreview{{
+			Table: "filmoteka.reviews", Kind: "target", PrimaryKey: []string{"review_id"},
+			RowsAffected: 3, Fingerprint: "fp", Before: before,
+		}},
+	}
+	task.Plan.Actions = append(task.Plan.Actions, domain.Action{
+		Index: 3, Kind: domain.ActionKindSQLExec, Repeat: 1,
+		SQL:     &domain.SQLAction{Database: "filmoteka", SQL: "DELETE FROM filmoteka.reviews WHERE review_id IN (13,14,15)"},
+		Preview: domain.Preview{SQL: sqlPreview, RiskTags: []string{"data_write"}},
+	})
+	task.Pool = append(task.Pool, domain.ApprovedAction{
+		PlanID: "7-1", Index: 3, Action: task.Plan.Actions[2], Preview: task.Plan.Actions[2].Preview,
+		ExecutionsUsed: 1, Repeat: 1,
+	})
+	task.Executions = append(task.Executions, domain.ExecutionFact{
+		PlanID: "7-1", Index: 3, Kind: domain.ActionKindSQLExec, ExitCode: 0,
+		SQL: &domain.ExecutionSQLFact{
+			Database: "filmoteka", SQL: "DELETE FROM filmoteka.reviews WHERE review_id IN (13,14,15)",
+			RowsAffected: 3,
+			Tables: []domain.ExecutionSQLTable{{
+				Table: "filmoteka.reviews", RowsAffected: 3, Before: before, After: after,
+			}},
+		},
+	})
+	text, err := BuildInput(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"before":{"rows":15,"sha256":"before-digest","complete":true}`,
+		`"after":{"rows":12,"sha256":"after-digest","complete":true}`,
+		"filmoteka.reviews",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("verify input missing %q: %s", want, text)
+		}
+	}
+}

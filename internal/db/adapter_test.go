@@ -102,7 +102,8 @@ func TestQueryRefusalsHappenBeforePSQL(t *testing.T) {
 	cfg := testConfig()
 	fake := &fakePSQL{respond: func(cmd target.Command) (target.Result, error) { t.Fatal("psql called"); return target.Result{}, nil }}
 	reader, _ := NewReader(cfg, fake)
-	for _, sql := range []string{`DELETE FROM users WHERE id = 1`, `SELECT pg_read_file('/etc/shadow')`, `SELECT 1; SELECT 2`} {
+	for _, sql := range []string{`DELETE FROM users WHERE id = 1`, `SELECT pg_read_file('/etc/shadow')`, `SELECT 1; SELECT 2`,
+		`COPY (SELECT 1) TO PROGRAM 'id'`, `COPY (SELECT 1) TO '/tmp/x'`, `SELECT dblink('x', 'y')`} {
 		_, err := reader.Query(context.Background(), QueryRequest{Database: "app", SQL: sql})
 		if _, ok := errors.AsType[*GuardError](err); !ok {
 			t.Errorf("Query(%q) error = %v, want GuardError", sql, err)
@@ -261,6 +262,25 @@ func (b backend) respond(sql string) target.Result {
 			return b.csv([]string{"info"}, []string{string(data)})
 		}
 		return b.csv([]string{"info"})
+	case strings.Contains(sql, "json_build_object"):
+		header := []string{"id", "name", "is_test"}
+		rows := b.usersRows
+		if strings.Contains(sql, `SELECT * FROM "public"."ledger_entries"`) {
+			header = []string{"id", "user_id", "amount"}
+			rows = b.ledgerRows
+		}
+		items := make([]map[string]string, 0, len(rows))
+		for _, row := range rows {
+			item := map[string]string{}
+			for i, col := range header {
+				if i < len(row) {
+					item[col] = row[i]
+				}
+			}
+			items = append(items, item)
+		}
+		payload, _ := json.Marshal(map[string]any{"rows": len(items), "items": items})
+		return b.csv([]string{"snapshot"}, []string{string(payload)})
 	case strings.Contains(sql, `SELECT * FROM "public"."users"`):
 		header := []string{"id", "name", "is_test"}
 		rows := b.usersRows
@@ -320,6 +340,14 @@ func TestPreviewDeleteCascade(t *testing.T) {
 	if len(targetTable.Examples) != 2 || targetTable.Examples[0]["name"] != "alice" {
 		t.Fatalf("examples = %v", targetTable.Examples)
 	}
+	if targetTable.Before == nil || !targetTable.Before.Complete || targetTable.Before.Rows != 2 ||
+		targetTable.Before.SHA256 == "" {
+		t.Fatalf("target before snapshot = %+v", targetTable.Before)
+	}
+	if cascadeTable.Before == nil || !cascadeTable.Before.Complete || cascadeTable.Before.Rows != 3 ||
+		cascadeTable.Before.SHA256 == "" {
+		t.Fatalf("cascade before snapshot = %+v", cascadeTable.Before)
+	}
 	if len(cascadeTable.PKs) != 3 || cascadeTable.PKs[0]["id"] != "10" {
 		t.Fatalf("cascade pks = %v", cascadeTable.PKs)
 	}
@@ -330,7 +358,7 @@ func TestPreviewDeleteCascade(t *testing.T) {
 	foundCascadeSelect := false
 	for _, call := range fake.calls {
 		sql := scriptOf(call)
-		if strings.Contains(sql, `FROM "public"."ledger_entries"`) {
+		if strings.Contains(sql, `FROM "public"."ledger_entries"`) && !strings.Contains(sql, "json_build_object") {
 			foundCascadeSelect = true
 			if !strings.Contains(sql, `("user_id") IN (SELECT "id" FROM "public"."users" WHERE is_test = true)`) {
 				t.Errorf("cascade condition SQL = %s", sql)
@@ -409,5 +437,23 @@ func TestPreviewInsertAndExamples(t *testing.T) {
 	table := preview.Tables[0]
 	if table.Fingerprint != "" || len(table.PKs) != 0 || len(table.Examples) != 1 || table.Examples[0]["name"] != "'a'" {
 		t.Fatalf("insert table preview = %+v", table)
+	}
+}
+
+func TestPreviewSnapshotIncompleteWhenTableExceedsLimit(t *testing.T) {
+	cfg := testConfig()
+	cfg.MaxRowsPerAction = 10
+	cfg.SnapshotMaxRows = 1
+	b := backend{updType: "a", usersRows: [][]string{{"1", "alice", "true"}, {"2", "bob", "true"}}}
+	reader, _ := newPreviewReader(t, cfg, &b)
+	preview, err := reader.Preview(context.Background(), PreviewRequest{
+		Database: "app", SQL: `UPDATE users SET name = 'x' WHERE id = 1`, Full: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := preview.Tables[0].Before
+	if snap == nil || snap.Complete || snap.Rows != 2 || snap.SHA256 != "" {
+		t.Fatalf("limit snapshot = %+v", snap)
 	}
 }

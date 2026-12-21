@@ -81,6 +81,9 @@ func NewWriter(cfg Config, executor target.Executor, streamer target.Streamer) (
 	if cfg.ExecTimeout <= 0 || cfg.DumpTimeout <= 0 || cfg.RestoreTimeout <= 0 || cfg.DumpLockTimeout <= 0 {
 		return nil, errors.New("db: exec/dump/restore timeouts must be positive")
 	}
+	if cfg.SnapshotMaxRows <= 0 {
+		return nil, errors.New("db: snapshot max rows must be positive")
+	}
 	if cfg.DefaultDatabase == "" {
 		cfg.DefaultDatabase = "postgres"
 	}

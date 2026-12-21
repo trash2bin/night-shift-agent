@@ -360,7 +360,7 @@ func TestFinishReverseCommandRollbackAndLowRisk(t *testing.T) {
 	]}`)); err != nil {
 		t.Fatal(err)
 	}
-	summary := `{"summary":"` + strings.Repeat("x", 600) + `"}`
+	summary := `{"summary":"` + strings.Repeat("x", 2100) + `"}`
 	plan2, err := low.planner.Finish(context.Background(), &draft2, "8", 1, []byte(summary), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -373,6 +373,25 @@ func TestFinishReverseCommandRollbackAndLowRisk(t *testing.T) {
 	}
 	if !strings.HasSuffix(plan2.Summary, "…") {
 		t.Fatalf("summary is not marked truncated: %q", plan2.Summary)
+	}
+
+	keep := newTestPlanner(t, nil, defaultLimits())
+	draft3 := keep.planner.StartDraft("")
+	if _, err := keep.planner.AddActions(context.Background(), "7", &draft3, nil, []byte(`{"actions":[
+		{"kind":"command","command":{"argv":["chown","root:root","/tmp/x"]}}
+	]}`)); err != nil {
+		t.Fatal(err)
+	}
+	s496 := strings.Repeat("s", 496)
+	plan496, err := keep.planner.Finish(context.Background(), &draft3, "9", 1, []byte(`{"summary":"`+s496+`"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan496.Summary != s496 {
+		t.Fatalf("496-rune summary changed: len=%d", len([]rune(plan496.Summary)))
+	}
+	if plan496.PlanHash != domain.HashActions(plan496.Actions) {
+		t.Fatalf("summary changed plan_hash: %s", plan496.PlanHash)
 	}
 }
 
@@ -547,7 +566,8 @@ func TestFinishFileWriteExistingPreviewBackupAndJournal(t *testing.T) {
 		t.Fatalf("journal events = %d: %+v", len(events), events)
 	}
 	for _, ev := range events[:9] {
-		if ev.Type != journal.TypeCommand || ev.Actor != journal.ActorOps || ev.ExitCode == nil || *ev.ExitCode != 0 {
+		if ev.Type != journal.TypeCommand || ev.Actor != journal.ActorOps || ev.ExitCode == nil || *ev.ExitCode != 0 ||
+			!ev.Preflight {
 			t.Fatalf("read event = %+v", ev)
 		}
 	}

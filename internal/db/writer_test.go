@@ -39,6 +39,8 @@ type writeFake struct {
 
 	beforeRows        map[string][]map[string]any
 	dmlRows           []map[string]any
+	afterRows         map[string][]map[string]any
+	dmlDone           bool
 	dmlError          bool
 	commitFail        bool
 	commitUnconfirmed bool
@@ -181,11 +183,36 @@ func (f *writeFake) execStatement(stmt string, stdout, stderr io.Writer) (target
 		}
 		return target.Result{ExitCode: 0}, false
 	}
+	if strings.Contains(stmt, "json_build_object") {
+		f.mu.Lock()
+		after := f.dmlDone
+		beforeRows := f.beforeRows
+		afterRows := f.afterRows
+		f.mu.Unlock()
+		rows := beforeRows
+		if after && afterRows != nil {
+			rows = afterRows
+		}
+		table := ""
+		for _, name := range []string{"users", "ledger_entries"} {
+			if strings.Contains(stmt, `"public"."`+name+`"`) {
+				table = name
+				break
+			}
+		}
+		items := rows[table]
+		payload, _ := json.Marshal(map[string]any{"rows": len(items), "items": items})
+		_, _ = stdout.Write(append(payload, '\n'))
+		return target.Result{ExitCode: 0}, false
+	}
 	if strings.Contains(stmt, "WITH agent_dml AS") {
 		if f.dmlError {
 			_, _ = stderr.Write([]byte("ERROR: constraint violation"))
 			return target.Result{ExitCode: 3}, true
 		}
+		f.mu.Lock()
+		f.dmlDone = true
+		f.mu.Unlock()
 		writeJSONRows(stdout, f.dmlRows)
 		return target.Result{ExitCode: 0}, false
 	}
@@ -591,4 +618,62 @@ func TestExecuteFailureAndCommitProtocols(t *testing.T) {
 	fake = &writeFake{catalog: &backend{updType: "a"}}
 	fake.dumpErr = nil
 	_ = fmt.Sprint(fake)
+}
+
+func TestExecuteCapturesBeforeAfterSnapshots(t *testing.T) {
+	cfg := testConfig()
+	cfg.MaxRowsPerAction = 10
+	cfg.SnapshotMaxRows = 10
+	dir := t.TempDir()
+	before := []map[string]any{{"id": 1, "bonus": 10}}
+	after := []map[string]any{{"id": 1, "bonus": 100}}
+	fake := &writeFake{
+		catalog:    &backend{updType: "a"},
+		beforeRows: map[string][]map[string]any{"users": before},
+		afterRows:  map[string][]map[string]any{"users": after},
+		dmlRows:    []map[string]any{{"id": 1}},
+	}
+	w := newTestWriter(t, cfg, fake)
+	res, err := w.Execute(context.Background(), ExecuteRequest{
+		Database: "app", SQL: `UPDATE users SET bonus = 100 WHERE id = 1`,
+		Expected: []ExpectedTable{expectedTable("public.users", "target", []string{"id"}, before)},
+		UndoPath: filepath.Join(dir, "undo.jsonl"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tables) != 1 || res.Tables[0].Before == nil || res.Tables[0].After == nil {
+		t.Fatalf("execute tables = %+v", res.Tables)
+	}
+	b, a := res.Tables[0].Before, res.Tables[0].After
+	if !b.Complete || !a.Complete || b.Rows != 1 || a.Rows != 1 || b.SHA256 == "" || a.SHA256 == "" ||
+		b.SHA256 == a.SHA256 {
+		t.Fatalf("snapshots before=%+v after=%+v", b, a)
+	}
+	// limit: before table is larger than configured snapshot limit -> incomplete without hash
+	cfgLimit := cfg
+	cfgLimit.SnapshotMaxRows = 1
+	rows := []map[string]any{{"id": 1}, {"id": 2}}
+	fakeLimit := &writeFake{
+		catalog:    &backend{updType: "a"},
+		beforeRows: map[string][]map[string]any{"users": rows},
+		afterRows:  map[string][]map[string]any{"users": {{"id": 1}}},
+		dmlRows:    []map[string]any{{"id": 1}, {"id": 2}},
+	}
+	wLimit := newTestWriter(t, cfgLimit, fakeLimit)
+	resLimit, err := wLimit.Execute(context.Background(), ExecuteRequest{
+		Database: "app", SQL: `DELETE FROM users WHERE id IN (1, 2)`,
+		Expected: []ExpectedTable{expectedTable("public.users", "target", []string{"id"}, rows)},
+		UndoPath: filepath.Join(dir, "undo-limit.jsonl"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snaps := resLimit.Tables[0]
+	if snaps.Before == nil || snaps.Before.Complete || snaps.Before.Rows != 2 || snaps.Before.SHA256 != "" {
+		t.Fatalf("incomplete before snapshot = %+v", snaps.Before)
+	}
+	if snaps.After == nil || !snaps.After.Complete || snaps.After.Rows != 1 || snaps.After.SHA256 == "" {
+		t.Fatalf("after snapshot = %+v", snaps.After)
+	}
 }

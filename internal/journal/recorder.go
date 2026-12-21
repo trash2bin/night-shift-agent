@@ -41,11 +41,34 @@ func (r *Recorder) Record(
 	exitCode int,
 	stdout, stderr []byte,
 ) (Output, error) {
+	return r.record(task, actor, command, exitCode, stdout, stderr, false)
+}
+
+// Записывает служебное preflight-чтение с пометкой preflight: true.
+func (r *Recorder) RecordPreflight(
+	task domain.TaskID,
+	actor Actor,
+	command string,
+	exitCode int,
+	stdout, stderr []byte,
+) (Output, error) {
+	return r.record(task, actor, command, exitCode, stdout, stderr, true)
+}
+
+func (r *Recorder) record(
+	task domain.TaskID,
+	actor Actor,
+	command string,
+	exitCode int,
+	stdout, stderr []byte,
+	preflight bool,
+) (Output, error) {
 	saved, err := r.outputs.Save(task, stdout, stderr)
 	if err != nil {
 		return Output{}, err
 	}
 	ev := NewCommandEvent(task, actor, command, exitCode, saved.Digest, saved.Path)
+	ev.Preflight = preflight
 	if err := r.writer.Append(ev); err != nil {
 		return saved, fmt.Errorf("journal recorder: %w", err)
 	}

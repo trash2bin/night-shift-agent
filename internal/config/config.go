@@ -106,6 +106,7 @@ type Config struct {
 	DBQueryMaxRows         int           `json:"db_query_max_rows"`
 	DBPreviewExamplesMax   int           `json:"db_preview_examples_max"`
 	DBMaxRowsPerAction     int           `json:"db_max_rows_per_action"`
+	DBSnapshotMaxRows      int           `json:"db_snapshot_max_rows"`
 	DBStatementTimeout     Duration      `json:"db_statement_timeout"`
 	DBLockTimeout          Duration      `json:"db_lock_timeout"`
 	DBIdleInTxTimeout      Duration      `json:"db_idle_in_transaction_timeout"`
@@ -154,6 +155,7 @@ func DefaultConfig() Config {
 		DBQueryMaxRows:       500,
 		DBPreviewExamplesMax: 5,
 		DBMaxRowsPerAction:   1000,
+		DBSnapshotMaxRows:    1000,
 		DBStatementTimeout:   Duration(10 * time.Second),
 		DBLockTimeout:        Duration(2 * time.Second),
 		DBIdleInTxTimeout:    Duration(15 * time.Second),
@@ -358,6 +360,7 @@ func (c *Config) validateDB() error {
 		{"db_query_max_rows", c.DBQueryMaxRows},
 		{"db_preview_examples_max", c.DBPreviewExamplesMax},
 		{"db_max_rows_per_action", c.DBMaxRowsPerAction},
+		{"db_snapshot_max_rows", c.DBSnapshotMaxRows},
 	} {
 		if f.value <= 0 {
 			return fmt.Errorf(`field %q: must be positive`, f.name)

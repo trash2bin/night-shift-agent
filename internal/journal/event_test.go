@@ -21,6 +21,8 @@ func TestEventValidateSchema(t *testing.T) {
 		{Ts: fixedTs(), Task: "7", Actor: ActorOps, Type: TypeCommand, Content: "ls", ExitCode: new(0)},
 		{Ts: fixedTs(), Task: "7", Actor: ActorVerify, Type: TypeCommand, Content: "ls", ExitCode: new(1)},
 		{Ts: fixedTs(), Task: "7", Actor: ActorSystem, Type: TypeCommand, Content: "backup delete /x", ExitCode: new(0)},
+		{Ts: fixedTs(), Task: "7", Actor: ActorOps, Type: TypeCommand, Content: "stat -c %F /x", ExitCode: new(0), Preflight: true},
+		{Ts: fixedTs(), Task: "7", Actor: ActorSystem, Type: TypeTask, Content: "state=investigating", Text: "Удали тестовых пользователей"},
 		{Ts: fixedTs(), Task: "7", Actor: ActorVerify, Type: TypeVerify, Content: "{}"},
 		{Ts: fixedTs(), Task: "7", Actor: ActorSystem, Type: TypeResult, Content: "{}"},
 	}
@@ -50,6 +52,10 @@ func TestEventValidateSchema(t *testing.T) {
 		{"exit_code on task", Event{Ts: fixedTs(), Task: "7", Actor: ActorSystem, Type: TypeTask, Content: "x", ExitCode: new(0)}},
 		{"output on plan", Event{Ts: fixedTs(), Task: "7", Actor: ActorOps, Type: TypePlan, Content: "{}", Output: "digest"}},
 		{"output_file on verify", Event{Ts: fixedTs(), Task: "7", Actor: ActorVerify, Type: TypeVerify, Content: "{}", OutputFile: "/tmp/x"}},
+		{"text on plan", Event{Ts: fixedTs(), Task: "7", Actor: ActorOps, Type: TypePlan, Content: "{}", Text: "x"}},
+		{"text on command", Event{Ts: fixedTs(), Task: "7", Actor: ActorOps, Type: TypeCommand, Content: "ls", ExitCode: new(0), Text: "x"}},
+		{"preflight on task", Event{Ts: fixedTs(), Task: "7", Actor: ActorSystem, Type: TypeTask, Content: "state=done", Preflight: true}},
+		{"preflight on plan", Event{Ts: fixedTs(), Task: "7", Actor: ActorOps, Type: TypePlan, Content: "{}", Preflight: true}},
 	}
 	for _, tc := range invalid {
 		if err := tc.ev.Validate(); err == nil {

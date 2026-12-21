@@ -22,6 +22,8 @@ type ExecutionSQLTable struct {
 	PKs          []map[string]any `json:"pks,omitempty"`
 	Fingerprint  string           `json:"fingerprint,omitempty"`
 	UndoLog      string           `json:"undo_log,omitempty"`
+	Before       *TableSnapshot   `json:"before,omitempty"`
+	After        *TableSnapshot   `json:"after,omitempty"`
 }
 
 // SQL-факт исполнения для verify.

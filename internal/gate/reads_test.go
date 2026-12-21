@@ -148,3 +148,32 @@ func TestAnalyzeShellReadsSkipsURLsAndFindPatterns(t *testing.T) {
 		})
 	}
 }
+
+func TestStatFormatValueFlagsAreNotPaths(t *testing.T) {
+	format := "%n %U:%G %a %y"
+	analysis := AnalyzeShellReads("stat -c '"+format+"' /home/ops", "/home/ops")
+	if len(analysis.Reasons) != 0 {
+		t.Fatalf("reasons = %v, want none", analysis.Reasons)
+	}
+	if len(analysis.Reads) != 1 || analysis.Reads[0].Path != "/home/ops" {
+		t.Fatalf("reads = %+v, want only /home/ops", analysis.Reads)
+	}
+
+	for _, command := range []string{
+		"stat --format=%s /etc/nginx/nginx.conf",
+		"stat --printf '%n\\n' /etc/nginx/nginx.conf",
+	} {
+		analysis := AnalyzeShellReads(command, "/home/ops")
+		if len(analysis.Reasons) != 0 {
+			t.Fatalf("%s: reasons = %v", command, analysis.Reasons)
+		}
+		if len(analysis.Reads) != 1 || analysis.Reads[0].Path != "/etc/nginx/nginx.conf" {
+			t.Fatalf("%s: reads = %+v", command, analysis.Reads)
+		}
+	}
+
+	secret := AnalyzeShellReads("stat -c /etc/shadow /etc/hosts", "/home/ops")
+	if len(secret.Reads) != 1 || secret.Reads[0].Path != "/etc/hosts" {
+		t.Fatalf("secret-like format reads = %+v, want only /etc/hosts", secret.Reads)
+	}
+}

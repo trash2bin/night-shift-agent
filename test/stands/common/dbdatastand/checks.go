@@ -153,6 +153,10 @@ func checkPlanSnapshot(data []byte, sc Scenario) (domain.Plan, error) {
 		if found.RowsAffected > 0 && len(found.Examples) == 0 {
 			return domain.Plan{}, fmt.Errorf("table %s examples are empty", want.Table)
 		}
+		if found.Before == nil || !found.Before.Complete || found.Before.Rows < found.RowsAffected ||
+			len(found.Before.SHA256) != 64 {
+			return domain.Plan{}, fmt.Errorf("table %s before snapshot = %+v", want.Table, found.Before)
+		}
 		total += found.RowsAffected
 	}
 	if sp.RowsAffected != total {
@@ -218,14 +222,16 @@ func checkJournal(path string, taskID domain.TaskID, sc Scenario, plan domain.Pl
 		switch {
 		case ev.Type == journal.TypePlan && ev.Actor == journal.ActorOps:
 			var payload struct {
-				PlanID   string `json:"plan_id"`
-				PlanHash string `json:"plan_hash"`
-				Actions  int    `json:"actions"`
+				PlanID   string            `json:"plan_id"`
+				PlanHash string            `json:"plan_hash"`
+				Summary  string            `json:"summary"`
+				Actions  []json.RawMessage `json:"actions"`
 			}
 			if err := json.Unmarshal([]byte(ev.Content), &payload); err != nil {
 				return fmt.Errorf("plan event content: %w", err)
 			}
-			if payload.PlanID == plan.ID && payload.PlanHash == plan.PlanHash && payload.Actions == len(plan.Actions) {
+			if payload.PlanID == plan.ID && payload.PlanHash == plan.PlanHash &&
+				payload.Summary == plan.Summary && len(payload.Actions) == len(plan.Actions) {
 				planIdx = i
 			}
 		case ev.Type == journal.TypeApproval && ev.Actor == journal.ActorHuman:

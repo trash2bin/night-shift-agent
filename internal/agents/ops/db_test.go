@@ -161,9 +161,15 @@ func TestDBQueryToolLogsSummaryNotRows(t *testing.T) {
 	// guard refusal: sql_refused and no journal
 	before := len(events)
 	reader.queryE = &db.GuardError{Kind: "node", Detail: "insert_stmt"}
-	if _, err := h.call(t, "db_query", `{"database":"app","sql":"DELETE FROM users WHERE id = 1"}`); err == nil ||
-		!strings.HasPrefix(err.Error(), "sql_refused:") {
-		t.Fatalf("guard error = %v", err)
+	for _, sql := range []string{
+		"DELETE FROM users WHERE id = 1",
+		"COPY (SELECT 1) TO PROGRAM 'id'",
+		"COPY users TO '/tmp/x'",
+	} {
+		if _, err := h.call(t, "db_query", `{"database":"app","sql":`+jsonQuote(sql)+`}`); err == nil ||
+			!strings.HasPrefix(err.Error(), "sql_refused:") {
+			t.Fatalf("guard error for %q = %v", sql, err)
+		}
 	}
 	if len(h.journalEvents(t)) != before {
 		t.Fatal("guard refusal logged a command")
@@ -177,7 +183,8 @@ func TestDBQueryToolLogsSummaryNotRows(t *testing.T) {
 	}
 	events = h.journalEvents(t)
 	ev = events[len(events)-1]
-	if ev.ExitCode == nil || *ev.ExitCode != 255 || !strings.Contains(ev.Output, "truncated=false") {
+	if ev.ExitCode == nil || *ev.ExitCode != 255 || !strings.Contains(ev.Output, "truncated=false") ||
+		!strings.Contains(ev.Output, "error=ssh error") {
 		t.Fatalf("transport journal = %+v", ev)
 	}
 }

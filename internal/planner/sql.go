@@ -127,6 +127,7 @@ func (p *Planner) previewSQLAction(
 		sqlPreview.Tables = append(sqlPreview.Tables, domain.SQLTablePreview{
 			Table: table.Table, Kind: table.Kind, PrimaryKey: primaryKey,
 			RowsAffected: table.RowsAffected, PKs: pks, Fingerprint: table.Fingerprint, Examples: examples,
+			Before: table.Before,
 		})
 	}
 	rollback := buildSQLRollback(ep.Database, backupPath, undoLog, preview)
@@ -173,7 +174,7 @@ func (p *Planner) dbObserver(taskID domain.TaskID, database string) db.ObserveFu
 			outputFile = saved.Path
 		}
 		ev := journal.NewDBQueryEvent(taskID, journal.ActorOps, database, obs.SQL,
-			obs.ExitCode, obs.Rows, len(obs.Columns), obs.Truncated, outputFile)
+			obs.ExitCode, obs.Rows, len(obs.Columns), obs.Truncated, outputFile, string(obs.Stderr))
 		_ = p.journal.Append(ev)
 	}
 }

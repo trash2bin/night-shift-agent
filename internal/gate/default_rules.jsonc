@@ -58,6 +58,11 @@
         "stat"
       ],
       "min_args": 1,
+      "value_flags": [
+        "-c",
+        "--format",
+        "--printf"
+      ],
       "path_args": {}
     },
     {

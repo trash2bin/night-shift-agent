@@ -72,6 +72,9 @@ func (t *Toolbox) dbConnect(ctx context.Context, _ string, in DBConnectInput) (o
 	output := ""
 	if res.Connected {
 		output = "connected=true database=" + res.Database + " user=" + res.User + " version=" + res.Version
+		if res.ExitCode != 0 {
+			output += " error=" + journal.ShortError(res.Error)
+		}
 	} else {
 		output = "connected=false error=" + shortDBError(res.Error)
 	}
@@ -118,7 +121,7 @@ func (t *Toolbox) dbQuery(ctx context.Context, _ string, in DBQueryInput) (out D
 		outputFile = saved
 	}
 	ev := journal.NewDBQueryEvent(t.taskID, journal.ActorOps, database, query,
-		res.ExitCode, res.RowCount, len(res.Columns), res.Truncated, outputFile)
+		res.ExitCode, res.RowCount, len(res.Columns), res.Truncated, outputFile, res.Stderr)
 	if appendErr := t.journal.Append(ev); appendErr != nil {
 		return DBQueryOutput{}, fmt.Errorf("db_query failed: %w", appendErr)
 	}

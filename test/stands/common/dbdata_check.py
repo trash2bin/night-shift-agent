@@ -305,3 +305,60 @@ def check_state_artifacts(results, stand_dir, database, task_id):
     if not check_task(results, state, database, task_id):
         return
     check_journal(results, state, database, task_id)
+
+
+def check_plan_snapshot_snapshots(results, state):
+    path = Path(state) / "plan-snapshot.json"
+    if not path.is_file() or path.stat().st_size == 0:
+        results.check("plan snapshot with table snapshots exists", False, f"path={path}")
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        results.check("plan snapshot with table snapshots is valid json", False, str(exc))
+        return
+    ok = True
+    details = []
+    for action in (data.get("plan") or {}).get("actions") or []:
+        if action.get("kind") != "sql_exec":
+            continue
+        sql_preview = (action.get("preview") or {}).get("sql") or {}
+        for table in sql_preview.get("tables") or []:
+            before = table.get("before")
+            affected = table.get("rows_affected")
+            digest = (before or {}).get("sha256")
+            valid = (
+                isinstance(before, dict)
+                and before.get("complete") is True
+                and isinstance(before.get("rows"), int)
+                and isinstance(affected, int)
+                and before.get("rows") >= affected
+                and isinstance(digest, str)
+                and len(digest) == 64
+            )
+            ok = ok and valid
+            details.append(f"{table.get('table')}:{before}")
+    results.check("plan preview has complete before table snapshots", ok and bool(details), f"{details}")
+
+
+def check_execution_snapshots(results, state, task_id):
+    path = Path(state) / "tasks" / f"{task_id}.json"
+    if not path.is_file():
+        return
+    task = json.loads(path.read_text(encoding="utf-8"))
+    executions = task.get("executions") or []
+    if not executions:
+        # done task clears execution facts; snapshots are checked in the plan preview and DB state
+        return
+    ok = True
+    details = []
+    for fact in executions:
+        sql_fact = fact.get("sql") or {}
+        for table in sql_fact.get("tables") or []:
+            before = table.get("before")
+            after = table.get("after")
+            ok = ok and isinstance(before, dict) and isinstance(after, dict)
+            ok = ok and isinstance(before.get("rows"), int) and isinstance(after.get("rows"), int)
+            ok = ok and isinstance(before.get("complete"), bool) and isinstance(after.get("complete"), bool)
+            details.append(f"{table.get('table')}:{before}->{after}")
+    results.check("execution facts have before/after snapshots", ok, f"{details}")

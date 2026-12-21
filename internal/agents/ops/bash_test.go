@@ -60,7 +60,8 @@ func TestBashReadExecutesAndJournals(t *testing.T) {
 	}
 	events := h.journalEvents(t)
 	if len(events) != 1 || events[0].Type != "command" || events[0].Content != "systemctl status nginx" ||
-		events[0].ExitCode == nil || *events[0].ExitCode != 0 || events[0].Actor != "ops" {
+		events[0].ExitCode == nil || *events[0].ExitCode != 0 || events[0].Actor != "ops" ||
+		events[0].Preflight {
 		t.Fatalf("journal = %+v", events)
 	}
 }

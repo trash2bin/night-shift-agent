@@ -44,7 +44,7 @@ func (p *Planner) readMode(
 		recorded.Stdout = nil
 		recorded.Stderr = nil
 	}
-	_, recErr := p.recorder.Record(task, journal.ActorOps, target.CommandLine(argv),
+	_, recErr := p.recorder.RecordPreflight(task, journal.ActorOps, target.CommandLine(argv),
 		target.JournalExitCode(res, err), recorded.Stdout, recorded.Stderr)
 	if recErr != nil {
 		return res, fmt.Errorf("planner: record read %s: %w", target.CommandLine(argv), recErr)

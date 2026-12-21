@@ -315,10 +315,18 @@ func TestExecutingWaitMessageSurvivesActorCommit(t *testing.T) {
 }
 
 func TestFitSlotTrimsCutAndDoesNotExceedFixedTemplate(t *testing.T) {
-	got := fitSlot("Plan ready: ", "7-1 "+strings.Repeat("x", 300), "", "")
+	got := fitSlot("Plan ready: ", "7-1 "+strings.Repeat("x", 2100), "", "")
 	if utf8.RuneCountInString(got) != maxMessageRunes ||
-		!strings.HasPrefix(got, "Plan ready: 7-1 ") || strings.HasSuffix(got, " ") {
+		!strings.HasPrefix(got, "Plan ready: 7-1 ") || strings.HasSuffix(got, " ") ||
+		!strings.HasSuffix(got, "…") {
 		t.Fatalf("cut slot message = %q (%d runes)", got, utf8.RuneCountInString(got))
+	}
+	summary := strings.Repeat("s", 496)
+	plan := samplePlan("7", 1, sampleAction(1))
+	plan.Summary = summary
+	full := BuildMessage(domain.Task{ID: "7", State: domain.StateAwaitingApproval, Plan: &plan})
+	if !strings.Contains(full, summary) {
+		t.Fatalf("496-rune summary was truncated: %q", full)
 	}
 	fixed := "prefix " + strings.Repeat("f", maxMessageRunes) + " suffix"
 	if got := fitSlot(fixed, "slot", "", ""); got != fixed {

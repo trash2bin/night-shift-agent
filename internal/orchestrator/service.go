@@ -204,7 +204,7 @@ func (s *Service) Create(ctx context.Context, text string) (domain.TaskID, error
 	s.mu.Unlock()
 	s.createMu.Unlock()
 	go actor.run()
-	if err := s.appendJournal(journal.NewTaskEvent(id, task.State)); err != nil {
+	if err := s.appendJournal(journal.NewTaskCreatedEvent(id, task.State, task.Text)); err != nil {
 		s.logger.Warn("journal initial task state failed", "task", string(id), "error", err)
 	}
 	s.publish(id, domain.TaskEvent{

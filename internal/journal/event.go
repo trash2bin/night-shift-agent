@@ -34,13 +34,15 @@ const (
 	TypeResult    EventType = "result"
 )
 
-// Одна строка журнала. Поля ExitCode, Output и OutputFile присутствуют только у command.
+// Одна строка журнала. Текст задачи допустим только у task, preflight — только у command.
 type Event struct {
 	Ts         time.Time `json:"ts"`
 	Task       string    `json:"task"`
 	Actor      Actor     `json:"actor"`
 	Type       EventType `json:"type"`
 	Content    string    `json:"content"`
+	Text       string    `json:"text,omitempty"`
+	Preflight  bool      `json:"preflight,omitempty"`
 	ExitCode   *int      `json:"exit_code,omitempty"`
 	Output     string    `json:"output,omitempty"`
 	OutputFile string    `json:"output_file,omitempty"`
@@ -83,11 +85,23 @@ func (e Event) Validate() error {
 	if !actorAllowed(e.Type, e.Actor) {
 		return fmt.Errorf("journal type %q cannot have actor %q", e.Type, e.Actor)
 	}
+	if e.Text != "" && e.Type != TypeTask {
+		return fmt.Errorf("journal %s event must not have task text", e.Type)
+	}
+	if e.Preflight && e.Type != TypeCommand {
+		return fmt.Errorf("journal %s event must not be preflight", e.Type)
+	}
 	if e.Type == TypeCommand {
+		if e.Text != "" {
+			return errors.New("journal command event must not have task text")
+		}
 		if e.ExitCode == nil {
 			return errors.New("journal command event requires exit_code")
 		}
 		return nil
+	}
+	if e.Preflight {
+		return fmt.Errorf("journal %s event must not be preflight", e.Type)
 	}
 	if e.ExitCode != nil {
 		return fmt.Errorf("journal %s event must not have exit_code", e.Type)

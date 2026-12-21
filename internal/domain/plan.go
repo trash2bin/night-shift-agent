@@ -27,7 +27,7 @@ func (r Risk) Valid() bool {
 type Plan struct {
 	ID       string   `json:"id"`        // "<task>-<n>", n: 1-based счётчик принятых планов задачи
 	Task     TaskID   `json:"task"`      // задача-владелец
-	Summary  string   `json:"summary"`   // из модели, обрезана кодом до 500 символов
+	Summary  string   `json:"summary"`   // из модели, обрезана кодом до 2000 рун
 	Risk     Risk     `json:"risk"`      // считается кодом по тегам риска действий
 	Actions  []Action `json:"actions"`   // порядок и index назначает код
 	PlanHash string   `json:"plan_hash"` // hex(sha256(json.Marshal(actions)))
@@ -72,6 +72,13 @@ type SQLAction struct {
 	Port     int    `json:"port,omitempty"`
 }
 
+// Снимок таблицы для проверки неизменности строк: count, sha256 канонических строк и полнота.
+type TableSnapshot struct {
+	Rows     int64  `json:"rows"`
+	SHA256   string `json:"sha256,omitempty"`
+	Complete bool   `json:"complete"`
+}
+
 // предпросмотр одной таблицы, затронутой sql_exec.
 type SQLTablePreview struct {
 	Table        string           `json:"table"`
@@ -81,6 +88,7 @@ type SQLTablePreview struct {
 	PKs          []map[string]any `json:"pks"`
 	Fingerprint  string           `json:"fingerprint"`
 	Examples     []map[string]any `json:"examples"`
+	Before       *TableSnapshot   `json:"before,omitempty"`
 }
 
 // посчитанный кодом предпросмотр sql_exec.

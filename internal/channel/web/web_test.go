@@ -1209,3 +1209,15 @@ func fetch(t *testing.T, url string) string {
 	}
 	return string(data)
 }
+
+func TestCardShowsFullLongPlanSummary(t *testing.T) {
+	view := samplePlanView()
+	summary := strings.Repeat("s", 496)
+	view.Plan.Summary = summary
+	view.Message = "Plan ready: 7-1 " + summary
+	handler := NewHandler(newFakeService(view), nil)
+	_, body := getBody(t, handler, "/ui/tasks/7")
+	if !strings.Contains(body, summary) {
+		t.Fatal("card truncated a 496-rune plan summary")
+	}
+}
