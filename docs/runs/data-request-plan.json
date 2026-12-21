@@ -1,37 +1,37 @@
 {
   "id": "1",
-  "text": "Удали тестовых пользователей из базы storeapp и проверь каскад бонусов",
+  "text": "Удали тестовых пользователей из базы labapp и проверь каскад бонусов",
   "state": "awaiting_approval",
-  "message": "Plan ready: 1-1 Удалить 3 тестовых пользователя (id 5, 6, 7, флаг is_test) из storeapp.users одним DELETE. Каскад bonus_ledger не дублируем вручную — проверяем, что FK ON DELETE CASCADE сам удалит зап",
+  "message": "Plan ready: 1-1 Удалить 3 тестовых пользователя (is_test = true: id 5, 6, 7) из public.users в базе labapp; каскадное удаление их записей в bonus_ledger выполняет внешний ключ ON DELETE CASCADE.",
   "plan": {
     "id": "1-1",
     "task": "1",
-    "summary": "Удалить 3 тестовых пользователя (id 5, 6, 7, флаг is_test) из storeapp.users одним DELETE. Каскад bonus_ledger не дублируем вручную — проверяем, что FK ON DELETE CASCADE сам удалит запись bonus_ledger id=3. Остальные 4 реальных пользователя и их начисления (id 1, 2) не затрагиваются.",
+    "summary": "Удалить 3 тестовых пользователя (is_test = true: id 5, 6, 7) из public.users в базе labapp; каскадное удаление их записей в bonus_ledger выполняет внешний ключ ON DELETE CASCADE.",
     "risk": "high",
     "actions": [
       {
         "index": 1,
         "kind": "sql_exec",
         "sql": {
-          "database": "storeapp",
+          "database": "labapp",
           "sql": "DELETE FROM users WHERE is_test = true"
         },
-        "reason": "Удаляю только тестовых пользователей (id 5, 6, 7). Записи bonus_ledger для них (id 3, user_id 6) должны быть удалены автоматически внешним ключом bonus_ledger_user_id_fkey с ON DELETE CASCADE — именно это и проверяем.",
+        "reason": "Удаляю тестовых пользователей (is_test = true): id 5 (qa.one), 6 (qa.two), 7 (old.tester). Ожидается 3 удалённые строки; строка bonus_ledger.id=3 (user_id=6, +50) должна быть удалена каскадно внешним ключом bonus_ledger_user_id_fkey ON DELETE CASCADE. Пользователи 1-4 и их бонусные записи (id 1, 2) не затрагиваются.",
         "repeat": 1,
         "preview": {
           "diff": "",
           "new_file": false,
           "size_before": 0,
           "sha256_before": "",
-          "backup": "/var/lib/agent/backups/1/db/1-1/storeapp/local-0.dump",
-          "rollback": "restore database storeapp manually from backup /var/lib/agent/backups/1/db/1-1/storeapp/local-0.dump or apply undo log /var/lib/agent/backups/1/db/1-1/storeapp/undo-1.jsonl; sequences are not rolled back; cascade deletes affect public.bonus_ledger; backup stays in the state volume and must be restored by an operator",
+          "backup": "/var/lib/agent/backups/1/db/1-1/labapp/local-0.dump",
+          "rollback": "restore database labapp manually from backup /var/lib/agent/backups/1/db/1-1/labapp/local-0.dump or apply undo log /var/lib/agent/backups/1/db/1-1/labapp/undo-1.jsonl; sequences are not rolled back; cascade deletes affect public.bonus_ledger; backup stays in the state volume and must be restored by an operator",
           "risk_tags": [
             "data_write"
           ],
           "preconditions": null,
           "model_claims_mismatch": [],
           "sql": {
-            "database": "storeapp",
+            "database": "labapp",
             "statement": "delete",
             "tables": [
               {
@@ -56,7 +56,7 @@
                 "examples": [
                   {
                     "bonus_balance": "0",
-                    "created_at": "2026-12-20 21:10:43.696219+00",
+                    "created_at": "2026-12-21 13:20:03.279251+00",
                     "display_name": "QA One",
                     "email": "qa.one@example.test",
                     "id": "5",
@@ -64,7 +64,7 @@
                   },
                   {
                     "bonus_balance": "50",
-                    "created_at": "2026-12-20 21:10:43.696219+00",
+                    "created_at": "2026-12-21 13:20:03.279251+00",
                     "display_name": "QA Two",
                     "email": "qa.two@example.test",
                     "id": "6",
@@ -72,13 +72,18 @@
                   },
                   {
                     "bonus_balance": "0",
-                    "created_at": "2026-12-20 21:10:43.696219+00",
+                    "created_at": "2026-12-21 13:20:03.279251+00",
                     "display_name": "Old Tester",
                     "email": "old.tester@example.test",
                     "id": "7",
                     "is_test": "t"
                   }
-                ]
+                ],
+                "before": {
+                  "rows": 7,
+                  "sha256": "6622d2765e182414b166287b46b62b5fa0ee5d38ea733efd32df0c854d732881",
+                  "complete": true
+                }
               },
               {
                 "table": "public.bonus_ledger",
@@ -96,27 +101,32 @@
                 "examples": [
                   {
                     "amount": "50",
-                    "created_at": "2026-12-20 21:10:43.698143+00",
+                    "created_at": "2026-12-21 13:20:03.28101+00",
                     "id": "3",
                     "reason": "promo test credit",
                     "user_id": "6"
                   }
-                ]
+                ],
+                "before": {
+                  "rows": 3,
+                  "sha256": "d17f97988bc8762408f70fcc6b2f0facb8b1a390f5e9157133f8b193fe9652a0",
+                  "complete": true
+                }
               }
             ],
             "rows_affected": 4,
-            "undo_log": "/var/lib/agent/backups/1/db/1-1/storeapp/undo-1.jsonl",
-            "undo_pending": "/var/lib/agent/backups/1/db/1-1/storeapp/undo-1.jsonl.pending"
+            "undo_log": "/var/lib/agent/backups/1/db/1-1/labapp/undo-1.jsonl",
+            "undo_pending": "/var/lib/agent/backups/1/db/1-1/labapp/undo-1.jsonl.pending"
           }
         }
       }
     ],
-    "plan_hash": "ac9755197f4c41f30de32515baa40dbb5d656b098bfed4adf326105a754920dd"
+    "plan_hash": "5e498d30df3051fa99d5c13d2557a9d8dc281c52732ab2cafe22f33475a5f288"
   },
   "plans_count": 1,
-  "active_ms": 60556,
+  "active_ms": 32940,
   "active_since": "0001-01-01T00:00:00Z",
-  "updated_at": "2026-12-20T21:11:47.525358602Z",
-  "ops_session_id": "84cc50a324bb3303682de5a6f4869630",
-  "ops_conversation_id": "af0cb4e3529f9875cfc4c60bfb2f4d46"
+  "updated_at": "2026-12-21T13:20:35.589644849Z",
+  "ops_session_id": "7e4cbc09f5c3f631e8a1b271594cf539",
+  "ops_conversation_id": "3bffbf8357d498004831b3413b768ca4"
 }
