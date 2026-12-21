@@ -831,6 +831,39 @@ func TestCardStylesDoNotInheritPreWrap(t *testing.T) {
 	}
 }
 
+func TestSQLAffectedRowsMetaLineFitsLongLocalizedLabel(t *testing.T) {
+	handler := NewHandler(newFakeService(sqlPlanView("7")), nil)
+	_, card := getBody(t, handler, "/ui/tasks/7")
+	want := `<div class="meta-line"><span class="field-label" data-i18n="action.affectedRows">rows_affected</span> <span class="num" data-rows-affected="5">5</span></div>`
+	if !strings.Contains(card, want) {
+		t.Fatalf("sql preview meta-line changed, want %q", want)
+	}
+	_, i18nJS := getBody(t, handler, "/static/i18n.js")
+	if !strings.Contains(i18nJS, `"action.affectedRows": "затрагивается строк"`) {
+		t.Fatal("i18n.js missing ru label for action.affectedRows")
+	}
+
+	status, css := getBody(t, handler, "/static/app.css")
+	if status != http.StatusOK {
+		t.Fatalf("app.css status = %d", status)
+	}
+	// A fixed narrow label column lets long localized labels (ru) overflow onto the value,
+	// while a content-sized column with the 4.75rem floor keeps values aligned.
+	const track = "grid-template-columns: minmax(4.75rem, max-content) minmax(0, 1fr)"
+	var selectors string
+	for block := range strings.SplitSeq(css, "}") {
+		selector, body, ok := strings.Cut(block, "{")
+		if ok && strings.Contains(body, track) {
+			selectors += selector
+		}
+	}
+	for _, want := range []string{".meta-line", ".meta-row", ".kv-row"} {
+		if !strings.Contains(selectors, want) {
+			t.Errorf("app.css %q rule does not cover %s label column", track, want)
+		}
+	}
+}
+
 func TestCardEscapesModelText(t *testing.T) {
 	view := samplePlanView()
 	view.Plan.Summary = `<script>alert(1)</script>`

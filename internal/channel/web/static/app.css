@@ -716,9 +716,15 @@ input[type="text"]:focus {
 .action-details summary:hover { color: var(--text-display); }
 
 .meta-list { display: grid; gap: var(--space-xs); margin: var(--space-sm) 0 0; }
+/* Label column keeps the 4.75rem floor so values line up, but grows to max-content:
+   long localized labels (ru) are wider than the floor and would spill over the value. */
+.meta-row,
+.meta-line,
+.kv-row {
+  grid-template-columns: minmax(4.75rem, max-content) minmax(0, 1fr);
+}
 .meta-row {
   display: grid;
-  grid-template-columns: 4.75rem minmax(0, 1fr);
   gap: var(--space-sm);
   padding: var(--space-xs) 0;
 }
@@ -836,7 +842,6 @@ input[type="text"]:focus {
 
 .meta-line {
   display: grid;
-  grid-template-columns: 4.75rem minmax(0, 1fr);
   gap: var(--space-sm);
   align-items: baseline;
   margin-top: var(--space-xs);
@@ -989,7 +994,6 @@ input[type="text"]:focus {
 .kv { display: grid; margin: 0; }
 .kv-row {
   display: grid;
-  grid-template-columns: 4.75rem minmax(0, 1fr);
   gap: var(--space-sm);
   padding: var(--space-sm) 0;
   border-bottom: 1px solid var(--border);
