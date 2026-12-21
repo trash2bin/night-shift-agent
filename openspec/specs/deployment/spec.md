@@ -84,3 +84,34 @@ SHALL Сборка агента включает `pg_query_go/v6` через cgo
 #### Scenario: Compose
 - **WHEN** выполняется `docker compose config`
 - **THEN** сервис `agent` остаётся non-root/без privileged/без новых сервисов, а изменения касаются только build-стадии
+
+### Requirement: Админка в существующем образе и томе
+
+SHALL Админ-страница и её статика входят в тот же образ и процесс `agent serve`, слушают тот же loopback-порт `8080` и не требуют нового контейнера, тома или зависимостей. `<state_dir>/admin.json` лежит в существующем `state_dir` volume с правами `0600` и переживает рестарт контейнера; compose-профиль `lab` и контрактный CLI не меняются.
+
+#### Scenario: Контейнер отдаёт админку
+
+- **WHEN** контейнер `agent` запущен через compose и порт опубликован на loopback хоста
+- **THEN** `GET /admin` и `GET /api/admin/state` отвечают через тот же порт, что и список задач
+
+#### Scenario: JSON-хранилище в томе состояния
+
+- **WHEN** контейнер перезапускается после изменения настроек админки
+- **THEN** файл `admin.json` остаётся в `state_dir` volume, права `0600`, настройки и история наблюдений сохранены
+
+### Requirement: Команды образа по имени без префикса
+
+SHALL Runtime-образ содержит в `/usr/local/bin` исполняемые команды `ask`, `status`, `approve`,
+`reject`, `reply`, `watch`, ведущие к тому же бинарнику `agent`; `ENTRYPOINT` остаётся
+`["/usr/local/bin/agent"]`, `CMD` — `["serve"]`. Запуск контейнера без аргументов по-прежнему
+поднимает демон, а `docker compose exec agent <cmd>` работает без обёртки `agent`.
+
+#### Scenario: Команды доступны в образе
+
+- **WHEN** проверяющий выполняет `docker compose exec agent sh -c 'command -v ask status approve reject reply watch'`
+- **THEN** каждая команда находится в `PATH` и указывает на общий бинарник агента
+
+#### Scenario: Точка входа не изменилась
+
+- **WHEN** проверяющий смотрит метаданные образа
+- **THEN** `ENTRYPOINT` равен `["/usr/local/bin/agent"]`, `CMD` равен `["serve"]`, и запуск контейнера без аргументов поднимает демон
