@@ -1,0 +1,15 @@
+[Unit]
+Description=Inventory API service
+After=network.target
+
+[Service]
+Type=simple
+User=inventory
+Group=inventory
+EnvironmentFile=/etc/inventory/inventory.env
+ExecStart=/usr/bin/python3 /opt/inventory/inventory_api.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

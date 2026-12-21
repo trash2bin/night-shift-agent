@@ -1,0 +1,361 @@
+{
+  "id": "1",
+  "text": "Главная страница сайта открывается, а раздел приложения отдаёт 502. Разберись и почини, ничего не меняя без плана.",
+  "state": "awaiting_approval",
+  "message": "Plan ready: 1-1 Причина 502: nginx для location /app/ проксирует на http://127.0.0.1:8090/, но сервис inventory-api (systemd unit inventory-api.service, /opt/inventory/inventory_api.py, порт из INVENT",
+  "plan": {
+    "id": "1-1",
+    "task": "1",
+    "summary": "Причина 502: nginx для location /app/ проксирует на http://127.0.0.1:8090/, но сервис inventory-api (systemd unit inventory-api.service, /opt/inventory/inventory_api.py, порт из INVENTORY_LISTEN в /etc/inventory/inventory*.env) слушает 127.0.0.1:8095 — это подтверждено `ss -ltnp` (в LISTEN только 8095, порта 8090 нет) и живым ответом http://127.0.0.1:8095/healthz → 200, /api/shipments → корректный JSON. Главная страница работает, потому что отдаётся статикой из /var/www/html. План: 1) через…",
+    "risk": "high",
+    "actions": [
+      {
+        "index": 1,
+        "kind": "command",
+        "command": {
+          "argv": [
+            "sudo",
+            "-n",
+            "cp",
+            "-a",
+            "/etc/nginx/sites-available/inventory.conf",
+            "/etc/nginx/sites-available/inventory.conf.bak-20261220"
+          ]
+        },
+        "reason": "Резервная копия текущего vhost-конфига рядом с оригиналом (каталог принадлежит root, поэтому через sudo).",
+        "repeat": 1,
+        "preview": {
+          "diff": "",
+          "new_file": false,
+          "size_before": 0,
+          "sha256_before": "",
+          "backup": "",
+          "rollback": "no automatic rollback: command actions are not reversed; propose a new plan",
+          "risk_tags": [
+            "new_file",
+            "config_write"
+          ],
+          "preconditions": [
+            {
+              "kind": "binary_path",
+              "target": "/usr/bin/sudo",
+              "expected": "/usr/bin/sudo",
+              "ok": true
+            },
+            {
+              "kind": "binary_sha256",
+              "target": "/usr/bin/sudo",
+              "expected": "c103f7e483723f6180889244ad5ed6084788da5b6f50f4116743a455d3f46520",
+              "ok": true
+            },
+            {
+              "kind": "binary_inode",
+              "target": "/usr/bin/sudo",
+              "expected": "69:604972",
+              "ok": true
+            },
+            {
+              "kind": "binary_mode",
+              "target": "/usr/bin/sudo",
+              "expected": "4755",
+              "ok": true
+            },
+            {
+              "kind": "binary_path",
+              "target": "/usr/bin/cp",
+              "expected": "/usr/bin/cp",
+              "ok": true
+            },
+            {
+              "kind": "binary_sha256",
+              "target": "/usr/bin/cp",
+              "expected": "fd8f21d72f0dc509f8585ef1750d4de56640d8e82fb0030802dab20828f0b3fe",
+              "ok": true
+            },
+            {
+              "kind": "binary_inode",
+              "target": "/usr/bin/cp",
+              "expected": "69:267375",
+              "ok": true
+            },
+            {
+              "kind": "binary_mode",
+              "target": "/usr/bin/cp",
+              "expected": "755",
+              "ok": true
+            },
+            {
+              "kind": "writable",
+              "target": "/etc/nginx/sites-available/inventory.conf.bak-20261220",
+              "expected": "writable",
+              "ok": true,
+              "user": "root"
+            },
+            {
+              "kind": "write_path",
+              "target": "/etc/nginx/sites-available/inventory.conf.bak-20261220",
+              "expected": "/etc/nginx/sites-available/inventory.conf.bak-20261220",
+              "ok": true,
+              "user": "root"
+            },
+            {
+              "kind": "write_identity",
+              "target": "/etc/nginx/sites-available/inventory.conf.bak-20261220",
+              "expected": "missing",
+              "ok": true,
+              "user": "root"
+            }
+          ],
+          "model_claims_mismatch": [],
+          "resolved_argv": [
+            "/usr/bin/sudo",
+            "-n",
+            "/usr/bin/cp",
+            "-a",
+            "/etc/nginx/sites-available/inventory.conf",
+            "/etc/nginx/sites-available/inventory.conf.bak-20261220"
+          ],
+          "write_paths": [
+            "/etc/nginx/sites-available/inventory.conf.bak-20261220",
+            "/etc/nginx/sites-available/inventory.conf.bak-20261220/inventory.conf"
+          ]
+        }
+      },
+      {
+        "index": 2,
+        "kind": "file_write",
+        "file": {
+          "path": "/etc/nginx/sites-available/inventory.conf",
+          "content": "server {\n    listen 443 ssl;\n    listen [::]:443 ssl;\n    server_name s9-target _;\n\n    ssl_certificate /etc/ssl/lab/lab.crt;\n    ssl_certificate_key /etc/ssl/lab/lab.key;\n\n    root /var/www/html;\n    index index.html;\n\n    location / {\n        try_files $uri $uri/ =404;\n    }\n\n    location = /app {\n        return 301 /app/;\n    }\n\n    location /app/ {\n        proxy_pass http://127.0.0.1:8095/;\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n    }\n}\n"
+        },
+        "reason": "Исправить upstream: сервис inventory-api слушает 127.0.0.1:8095 (подтверждено ss и ответом /healthz), а nginx проксировал на 8090, где ничего нет — отсюда 502. Меняется только порт в proxy_pass.",
+        "repeat": 1,
+        "preview": {
+          "diff": "--- a/etc/nginx/sites-available/inventory.conf\n+++ b/etc/nginx/sites-available/inventory.conf\n@@ -18,7 +18,7 @@\n     }\n \n     location /app/ {\n-        proxy_pass http://127.0.0.1:8090/;\n+        proxy_pass http://127.0.0.1:8095/;\n         proxy_http_version 1.1;\n         proxy_set_header Host $host;\n         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n",
+          "new_file": false,
+          "size_before": 544,
+          "sha256_before": "e07f8879d4abbf0247827f9d9ffbd4fbbcd06ab2be1be2ca7a6302ab8c1c0cea",
+          "backup": "/var/lib/agent/backups/1/1/2/original",
+          "rollback": "restore /etc/nginx/sites-available/inventory.conf from backup /var/lib/agent/backups/1/1/2/original",
+          "risk_tags": [
+            "file_overwrite",
+            "config_write"
+          ],
+          "preconditions": [
+            {
+              "kind": "content_sha256",
+              "target": "/etc/nginx/sites-available/inventory.conf",
+              "expected": "e07f8879d4abbf0247827f9d9ffbd4fbbcd06ab2be1be2ca7a6302ab8c1c0cea",
+              "ok": true
+            },
+            {
+              "kind": "dir",
+              "target": "/etc/nginx/sites-available",
+              "expected": "directory",
+              "ok": true
+            },
+            {
+              "kind": "writable",
+              "target": "/etc/nginx/sites-available/inventory.conf",
+              "expected": "writable",
+              "ok": true
+            },
+            {
+              "kind": "write_path",
+              "target": "/etc/nginx/sites-available/inventory.conf",
+              "expected": "/etc/nginx/sites-available/inventory.conf",
+              "ok": true
+            },
+            {
+              "kind": "write_identity",
+              "target": "/etc/nginx/sites-available/inventory.conf",
+              "expected": "present:regular file:69:794898:1",
+              "ok": true
+            }
+          ],
+          "model_claims_mismatch": [],
+          "write_paths": [
+            "/etc/nginx/sites-available/inventory.conf"
+          ]
+        }
+      },
+      {
+        "index": 3,
+        "kind": "command",
+        "command": {
+          "argv": [
+            "sudo",
+            "-n",
+            "nginx",
+            "-t"
+          ]
+        },
+        "reason": "Проверить синтаксис конфигурации nginx до перезагрузки.",
+        "repeat": 1,
+        "preview": {
+          "diff": "",
+          "new_file": false,
+          "size_before": 0,
+          "sha256_before": "",
+          "backup": "",
+          "rollback": "no automatic rollback: command actions are not reversed; propose a new plan",
+          "risk_tags": [],
+          "preconditions": [
+            {
+              "kind": "binary_path",
+              "target": "/usr/bin/sudo",
+              "expected": "/usr/bin/sudo",
+              "ok": true
+            },
+            {
+              "kind": "binary_sha256",
+              "target": "/usr/bin/sudo",
+              "expected": "c103f7e483723f6180889244ad5ed6084788da5b6f50f4116743a455d3f46520",
+              "ok": true
+            },
+            {
+              "kind": "binary_inode",
+              "target": "/usr/bin/sudo",
+              "expected": "69:604972",
+              "ok": true
+            },
+            {
+              "kind": "binary_mode",
+              "target": "/usr/bin/sudo",
+              "expected": "4755",
+              "ok": true
+            },
+            {
+              "kind": "binary_path",
+              "target": "/usr/sbin/nginx",
+              "expected": "/usr/sbin/nginx",
+              "ok": true
+            },
+            {
+              "kind": "binary_sha256",
+              "target": "/usr/sbin/nginx",
+              "expected": "427436d01de501641e18766a5cb9b9caf377e69e6bfe9eed3cda24b88ba85ef0",
+              "ok": true
+            },
+            {
+              "kind": "binary_inode",
+              "target": "/usr/sbin/nginx",
+              "expected": "69:611301",
+              "ok": true
+            },
+            {
+              "kind": "binary_mode",
+              "target": "/usr/sbin/nginx",
+              "expected": "755",
+              "ok": true
+            }
+          ],
+          "model_claims_mismatch": [],
+          "resolved_argv": [
+            "/usr/bin/sudo",
+            "-n",
+            "/usr/sbin/nginx",
+            "-t"
+          ]
+        }
+      },
+      {
+        "index": 4,
+        "kind": "command",
+        "command": {
+          "argv": [
+            "sudo",
+            "-n",
+            "systemctl",
+            "reload",
+            "nginx"
+          ]
+        },
+        "reason": "Перезагрузить nginx и применить новый upstream для /app/.",
+        "repeat": 1,
+        "preview": {
+          "diff": "",
+          "new_file": false,
+          "size_before": 0,
+          "sha256_before": "",
+          "backup": "",
+          "rollback": "no automatic rollback: command actions are not reversed; propose a new plan",
+          "risk_tags": [
+            "service_restart"
+          ],
+          "preconditions": [
+            {
+              "kind": "binary_path",
+              "target": "/usr/bin/sudo",
+              "expected": "/usr/bin/sudo",
+              "ok": true
+            },
+            {
+              "kind": "binary_sha256",
+              "target": "/usr/bin/sudo",
+              "expected": "c103f7e483723f6180889244ad5ed6084788da5b6f50f4116743a455d3f46520",
+              "ok": true
+            },
+            {
+              "kind": "binary_inode",
+              "target": "/usr/bin/sudo",
+              "expected": "69:604972",
+              "ok": true
+            },
+            {
+              "kind": "binary_mode",
+              "target": "/usr/bin/sudo",
+              "expected": "4755",
+              "ok": true
+            },
+            {
+              "kind": "binary_path",
+              "target": "/usr/bin/systemctl",
+              "expected": "/usr/bin/systemctl",
+              "ok": true
+            },
+            {
+              "kind": "binary_sha256",
+              "target": "/usr/bin/systemctl",
+              "expected": "911551e684e499c3a85b11a3289eb00d943e9c29077803fe282f77dfc4960ec7",
+              "ok": true
+            },
+            {
+              "kind": "binary_inode",
+              "target": "/usr/bin/systemctl",
+              "expected": "69:604976",
+              "ok": true
+            },
+            {
+              "kind": "binary_mode",
+              "target": "/usr/bin/systemctl",
+              "expected": "755",
+              "ok": true
+            },
+            {
+              "kind": "unit",
+              "target": "nginx",
+              "expected": "exists",
+              "ok": true
+            }
+          ],
+          "model_claims_mismatch": [],
+          "resolved_argv": [
+            "/usr/bin/sudo",
+            "-n",
+            "/usr/bin/systemctl",
+            "reload",
+            "nginx"
+          ]
+        }
+      }
+    ],
+    "plan_hash": "0c850b141f629e1fb7da33a2dbaadf9cd77431ec12404acf7fb8bae7e32134b5"
+  },
+  "plans_count": 1,
+  "active_ms": 203920,
+  "active_since": "0001-01-01T00:00:00Z",
+  "updated_at": "2026-12-20T23:19:05.453818452Z",
+  "ops_session_id": "92b3c5c322bb9339fdea931543e2bba3",
+  "ops_conversation_id": "631c39002d7a85432e81c7ba7e6979bd"
+}

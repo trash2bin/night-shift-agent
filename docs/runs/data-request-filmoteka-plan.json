@@ -1,0 +1,104 @@
+{
+  "id": "1",
+  "text": "В базе кинотеки после проверки формы остались три тестовых отзыва-заглушки — короткие сообщения вроде «test» или «проверка формы». Удали их, остальные отзывы пользователей не трогай.",
+  "state": "awaiting_approval",
+  "message": "Plan ready: 1-1 Удаление трёх тестовых отзывов-заглушек (review_id 13, 14, 15) из filmoteka.reviews",
+  "plan": {
+    "id": "1-1",
+    "task": "1",
+    "summary": "Удаление трёх тестовых отзывов-заглушек (review_id 13, 14, 15) из filmoteka.reviews",
+    "risk": "high",
+    "actions": [
+      {
+        "index": 1,
+        "kind": "sql_exec",
+        "sql": {
+          "database": "filmoteka",
+          "sql": "DELETE FROM filmoteka.reviews WHERE review_id IN (13, 14, 15) AND score = 1 AND body IN ('test', 'test test', 'проверка формы')"
+        },
+        "reason": "Удаляем три тестовых отзыва-заглушки (review_id 13 «test», 14 «test test», 15 «проверка формы») с оценкой 1 и временем создания 2026-12-21. Условие ограничено конкретными review_id и текстом, чтобы не затронуть 12 настоящих отзывов.",
+        "repeat": 1,
+        "preview": {
+          "diff": "",
+          "new_file": false,
+          "size_before": 0,
+          "sha256_before": "",
+          "backup": "/var/lib/agent/backups/1/db/1-1/filmoteka/local-0.dump",
+          "rollback": "restore database filmoteka manually from backup /var/lib/agent/backups/1/db/1-1/filmoteka/local-0.dump or apply undo log /var/lib/agent/backups/1/db/1-1/filmoteka/undo-1.jsonl; sequences are not rolled back; backup stays in the state volume and must be restored by an operator",
+          "risk_tags": [
+            "data_write"
+          ],
+          "preconditions": null,
+          "model_claims_mismatch": [],
+          "sql": {
+            "database": "filmoteka",
+            "statement": "delete",
+            "tables": [
+              {
+                "table": "filmoteka.reviews",
+                "kind": "target",
+                "primary_key": [
+                  "review_id"
+                ],
+                "rows_affected": 3,
+                "pks": [
+                  {
+                    "review_id": "13"
+                  },
+                  {
+                    "review_id": "14"
+                  },
+                  {
+                    "review_id": "15"
+                  }
+                ],
+                "fingerprint": "b3935262ebba5b58cbd56b71cdf3755e532845792505edece96eb22a3484d529",
+                "examples": [
+                  {
+                    "body": "test",
+                    "created_at": "2026-12-21 12:42:43.043665+00",
+                    "film_id": "5",
+                    "review_id": "13",
+                    "score": "1",
+                    "user_id": "1"
+                  },
+                  {
+                    "body": "test test",
+                    "created_at": "2026-12-21 12:42:43.043665+00",
+                    "film_id": "6",
+                    "review_id": "14",
+                    "score": "1",
+                    "user_id": "2"
+                  },
+                  {
+                    "body": "проверка формы",
+                    "created_at": "2026-12-21 12:42:43.043665+00",
+                    "film_id": "7",
+                    "review_id": "15",
+                    "score": "1",
+                    "user_id": "3"
+                  }
+                ],
+                "before": {
+                  "rows": 15,
+                  "sha256": "f10ed8e1f63b4cda97234022966206eb86fa42c324ab21c0620ba7c8b11bd21c",
+                  "complete": true
+                }
+              }
+            ],
+            "rows_affected": 3,
+            "undo_log": "/var/lib/agent/backups/1/db/1-1/filmoteka/undo-1.jsonl",
+            "undo_pending": "/var/lib/agent/backups/1/db/1-1/filmoteka/undo-1.jsonl.pending"
+          }
+        }
+      }
+    ],
+    "plan_hash": "e801e64716fde8a67aaa0402271174144ea46203076315bf40af4bd07a4dbfbc"
+  },
+  "plans_count": 1,
+  "active_ms": 28644,
+  "active_since": "0001-01-01T00:00:00Z",
+  "updated_at": "2026-12-21T12:43:15.657798342Z",
+  "ops_session_id": "e1a6579adbf42b0344fe1eb95db578c1",
+  "ops_conversation_id": "eafc68b08f53716376a8ce536d31eed3"
+}
