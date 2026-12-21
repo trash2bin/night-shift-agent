@@ -2,6 +2,7 @@
 # checker.py: детерминированный чекер W1: веб-канал даёт те же записи журнала и вердикт.
 import json
 import os
+import re
 import sys
 import urllib.request
 from pathlib import Path
@@ -42,10 +43,11 @@ def main(argv):
     )
 
     config = stand.target(f"cat {CONFIG_PATH}", check=False).stdout
+    has_server_name = re.search(r"^\s*server_name\s+[^;]+;", config, re.M) is not None
     results.check(
         "nginx config repaired",
-        "servr_name" not in config and "server_name target _;" in config,
-        f"has_server_name={'server_name target _;' in config}",
+        "servr_name" not in config and has_server_name,
+        f"has_server_name={has_server_name}",
     )
 
     root = stand.target_line("curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1/")
