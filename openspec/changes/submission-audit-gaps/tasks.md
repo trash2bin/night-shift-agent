@@ -32,7 +32,7 @@
 
 - [x] 5.1 Разделить в `docs/runs/README.md` и файлах доказательные lab-прогоны и вспомогательные стендовые журналы: стендовые автоодобрения с `(LLM)` не выдаются за ручные; описать, что `approval/human` в стендах — CLI-харнесс; при необходимости перенести/пометить стендовые артефакты.
 - [x] 5.2 Снять два финальных доказательных журнала на учебном `lab` target (`docker compose --profile lab up`) через документированный канал с ручным одобрением человека (CLI/веб, без `(LLM)` и без автоодобрения): поломка сервиса и просьба по данным; сохранить журналы, проверить схему/данные и расход, обновить `docs/runs/README.md` и `docs/usage-report.md`.
-- [ ] 5.3 Синхронизировать спеки/контракты/README/usage-report, удалить/пометить устаревшие утверждения; выполнить `./scripts/check.sh`, `openspec validate --all --strict`, component, `wrv-boundaries`, S4/S5/S9/S10 scripted/LLM и `ACCEPTANCE_PHASE2=1 ./scripts/acceptance.sh`; `git diff --check`; проверить отсутствие временных файлов/секретов.
+- [x] 5.3 Синхронизировать спеки/контракты/README/usage-report, удалить/пометить устаревшие утверждения; выполнить `./scripts/check.sh`, `openspec validate --all --strict`, component, `wrv-boundaries`, S4/S5/S9/S10 scripted/LLM и `ACCEPTANCE_PHASE2=1 ./scripts/acceptance.sh`; `git diff --check`; проверить отсутствие временных файлов/секретов.
 
 ## Workflow follow-up
 
