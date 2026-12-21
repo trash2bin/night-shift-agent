@@ -20,6 +20,7 @@ func TestEventValidateSchema(t *testing.T) {
 		{Ts: fixedTs(), Task: "7", Actor: ActorHuman, Type: TypeReply, Content: "answer"},
 		{Ts: fixedTs(), Task: "7", Actor: ActorOps, Type: TypeCommand, Content: "ls", ExitCode: new(0)},
 		{Ts: fixedTs(), Task: "7", Actor: ActorVerify, Type: TypeCommand, Content: "ls", ExitCode: new(1)},
+		{Ts: fixedTs(), Task: "0", Actor: ActorWatcher, Type: TypeCommand, Content: "ss -ltnH", ExitCode: new(0)},
 		{Ts: fixedTs(), Task: "7", Actor: ActorSystem, Type: TypeCommand, Content: "backup delete /x", ExitCode: new(0)},
 		{Ts: fixedTs(), Task: "7", Actor: ActorOps, Type: TypeCommand, Content: "stat -c %F /x", ExitCode: new(0), Preflight: true},
 		{Ts: fixedTs(), Task: "7", Actor: ActorSystem, Type: TypeTask, Content: "state=investigating", Text: "Удали тестовых пользователей"},

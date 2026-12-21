@@ -159,7 +159,7 @@
 - [x] 15.3 Действие `sql_exec` (guard, PK/каскады/триггеры, preview/fingerprint, бэкап/undo, интерактивная транзакция, `plan_stale`) реализовано в change `database-access-boundary`; `psql` в bash остаётся `forbidden-psql`.
 - [x] 15.4 Бэкап до первого изменения данных (`pg_dump -Fc`, sha256/размер/meta, проверка восстановлением, два чекбокса `create_backup`/`delete_backup_after_verify`, очистка после `passed`) реализован в change `database-access-boundary`.
 - [x] 15.5 Тулы `db_connect` (только ops) и `db_query` (только чтение, ops и verify) — наборы 10/5 тулов (9 без `ask_user`), сценарии S4/S5 и журнал `docs/runs/data-request.jsonl` — в change `database-access-boundary` (задачи 9.1/9.2/9.3); проверить после стендов: чекеры S4/S5 зелёные, каждая команда и запрос в журнале с кодом возврата.
-- [ ] 15.6 `internal/agents/watcher`: тот же конвейер другим промптом, детерминированная проба в коде, актор `watcher`, задача через `TaskService.Create`; проверить: проба без модели не создаёт задачу при отсутствии проблемы, создаёт при проблеме, расход ограничен.
+- [x] 15.6 `internal/agents/watcher`: тот же конвейер другим промптом, детерминированная проба в коде, актор `watcher`, задача через `TaskService.Create`; проверить: проба без модели не создаёт задачу при отсутствии проблемы, создаёт при проблеме, расход ограничен.
 
 ## Workflow follow-up
 

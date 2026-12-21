@@ -59,6 +59,15 @@
 | `tool_rate_per_second` | `50` | `core.LoopConfig.ToolRatePerSecond` (дефолт ядра — 5) |
 | `tool_rate_burst` | `10` | `core.LoopConfig.ToolRateBurst` (дефолт ядра — 1) |
 | `extra_turns` | `2` | `core.LoopConfig.ExtraTurns` |
+| `watcher_enabled` | `false` | включить watcher: детерминированную read-only пробу и LLM-сессию с вердиктом `internal/agents/watcher` |
+| `watcher_interval` | `60s` | интервал тиков watcher; только положительная Go duration |
+| `watcher_cooldown` | `15m` | окно дедупликации симптома по fingerprint; только положительная Go duration |
+| `watcher_disk_percent` | `90` | порог заполнения ФС для симптома `disk-usage` (`1..100`) |
+| `watcher_cert_min_days` | `14` | минимальный остаток дней TLS-сертификата; меньше — симптом `https-cert-expiring` |
+| `watcher_backup_max_age` | `48h` | максимальный возраст самого свежего файла бэкапа; только положительная Go duration |
+| `watcher_backup_dirs` | `["/var/backups"]` | каталоги для проверки свежести бэкапов; clean абсолютные пути |
+| `watcher_expected_ports` | `[]` | TCP-порты, отсутствие LISTEN на которых — симптом `port-missing` |
+| `watcher_https_port` | `443` | порт HTTPS-пробы (`1..65535`); проверяется только если порт слушается |
 | `db_default_host` | `""` | host PostgreSQL по умолчанию (`""` — локальный сокет psql); непустой обязан входить в `db_allowed_hosts` |
 | `db_default_port` | `0` | порт по умолчанию; `0` — не передавать `-p`; `0..65535` |
 | `db_default_database` | `postgres` | база по умолчанию для `db_connect`/`db_query`; простое имя `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$` без `..` |
@@ -104,7 +113,19 @@
 - `plans_per_task`, `verify_rounds`, `plan_max_actions`, `plan_add_batch_max`,
   `plan_add_calls_max`, `plan_action_repeat_max`, `script_max_lines`, `replies` — целочисленные
   лимиты приложения, `-1` значит «без лимита». `task_timeout` — активное время задачи, только
-  положительная Go duration.
+  положительная Go duration. `watcher_*`: интервал, cooldown и возраст бэкапа — положительные
+  длительности, проценты/дни/порты и пути валидируются при старте; состояние watcher лежит в
+  `<state_dir>/watcher-state.json` (`0600`).
+
+Watcher (`internal/agents/watcher`): тикер раз в `watcher_interval` выполняет детерминированную
+read-only пробу через гейт и `target.Reader` без модели. При новых симптомах вне `watcher_cooldown`
+запускается эфемерная сессия ядра agentygo (`FrontID: agent`, `UserID: duty`, `Ephemeral: true`,
+`DisableAskUser: true`, системный промпт из `watcher_system.tmpl`, сообщение из `watcher_task.tmpl`,
+бюджет `session_max_*`) с тулами `bash` (read-only, `actor: watcher`, `task: "0"`) и
+тулом вердикта `submit_verdict` (`ok`, `summary`, `task`). `ok: false` требует непустой `task` и
+создаёт ровно одну задачу через `TaskService.Create`; `ok: true` задачу не создаёт. Любой вердикт
+обновляет fingerprint в `<state_dir>/watcher-state.json`; ошибка запуска/сессии, ошибка создания
+задачи или отсутствие вердикта состояние не обновляют. На нормальном сервере модель не вызывается.
 - Пути по умолчанию: журнал, состояние, сокет и файл правил вычисляются от `state_dir`.
 - Пример конфига в репозитории — `config.example.json` в корне; в образ он кладётся как
   `/etc/agent/config.json`.
@@ -128,14 +149,16 @@
   `service.RegisterFront("agent")`.
 - `WrapUpPrompt` — текст шаблона `wrap_up.tmpl` из `internal/prompts`.
 - `timeout_millis` провайдерных тулов: константа объявления тула `> 0` у `bash`, `run_script`,
-  `remember`, `read_ops_session`, `submit_verdict`. `TimeoutMillis == 0` валит старт сессии ядра, `< 0` значит «без ограничения», поэтому
+  `remember`, `read_ops_session`, `submit_verdict` (ops/verify/watcher). `TimeoutMillis == 0` валит старт сессии ядра, `< 0` значит «без ограничения», поэтому
   правило `> 0`. У control-тулов (`start_plan`, `add_actions`, `finish_plan`, `execute_plan_action`,
   `ask_user`) таймаут не объявляется: свой таймаут исполнения действия проверяет код.
 - `agent.Dependencies.Guard` — `agent.NilGuard{}`.
-- Опции сессии: `DisableAskUser` для ops равен `disable_ask_user` (дефолт `false`), для verify —
-  всегда `true`; снимок — в `SessionState.Options`.
+- Опции сессии: `DisableAskUser` для ops равен `disable_ask_user` (дефолт `false`), для verify и
+  watcher — всегда `true`; сессия watcher эфемерная (`Ephemeral: true`, без диалога и истории);
+  снимок — в `SessionState.Options`.
 - `internal/prompts` (`*.tmpl`, `embed`) — обязательное место для текстов, которые задают
-  поведение модели и правятся при обкатке до релиза: системные промпты `ops` и `verify`, текст
+  поведение модели и правятся при обкатке до релиза: системные промпты `ops`, `verify` и
+  `watcher`, сообщение пробы watcher, текст
   `WrapUpPrompt`, текст перезапуска verify, описания всех тулов, маркер недоверенного содержимого
   `<untrusted-data>`. Литерал такого текста в коде — ошибка (проверяется тестом).
   Короткие утилитарные тексты — однострочные отказы и ошибки тула, возвращаемые модели, и строки
@@ -251,7 +274,12 @@ type Check struct {
 
 Команды CLI (режимы бинарника `agent`): `serve` (демон, команда по умолчанию в образе),
 `--sandbox-child` (служебный launcher песочницы), `ask <text>`, `status [<id>]`, `approve <id> [--delete-db-backup-after-verify] ["<note>"]`,
-`reject <id> "<reason>"`, `reply <id> "<text>"`, `watch <id>`.
+`reject <id> "<reason>"`, `reply <id> "<text>"`, `watch <id>`. В контейнере основной формат —
+буквальный вызов из `ТЗ.md`: `docker compose exec agent ask "..."` (а также `status`, `approve`,
+`reject`, `reply`, `watch`); в образе для этих имён есть симлинки на `/usr/local/bin/agent`.
+Форма `agent <mode>` (и `docker compose exec agent agent <mode>`) остаётся совместимой; глобальный
+`--config` указывается до режима в форме `agent --config <path> <mode>`, прямой вызов использует
+`AGENT_CONFIG`.
 
 | Ситуация | Что делает CLI |
 |---|---|
@@ -285,7 +313,8 @@ GET    /                                          -> веб-интерфейс (
 Наборы закрыты: у ops — ровно десять имён: `bash`, `start_plan`, `add_actions`, `finish_plan`,
 `ask_user`, `execute_plan_action`, `run_script`, `remember`, `db_connect`, `db_query` (при
 `disable_ask_user: true` — девять, без `ask_user`); у verify — ровно пять: `bash` (только
-чтение), `read_ops_session`, `run_script`, `submit_verdict`, `db_query` (только чтение).
+чтение), `read_ops_session`, `run_script`, `submit_verdict`, `db_query` (только чтение); у
+watcher — ровно два: `bash` (только чтение) и `submit_verdict` (вердикт watcher, не control-тул).
 `db_connect` доступен только ops. Схема аргументов строгая (`jsonschema/v6`): лишнее поле —
 ошибка валидации до исполнения.
 
@@ -352,6 +381,11 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
                               "outcome"?: "passed"|"failed"|"unachievable"|"refused"}
                       result {"accepted": bool}
 ```
+
+`submit_verdict` в watcher-сессии имеет другую схему (это не verify-вердикт):
+`args {"ok": bool, "summary": string, "task"?: string}` → `result {"accepted": bool, "created": bool, "task_id"?: string}`.
+При `ok: false` непустой `task` обязателен и передаётся в `TaskService.Create` (ровно один раз);
+при `ok: true` `task` должен отсутствовать и задача не создаётся; `summary` непустой и короткий.
 
 Правила значений:
 
@@ -865,7 +899,7 @@ type Event struct {
 | `rejection` | `human` | тот же JSON с `"decision":"reject"`, причина — в `note` |
 | `question` | `ops` | текст вопроса одной строкой |
 | `reply` | `human` | текст ответа или заметки одной строкой |
-| `command` | `ops`, `verify` или `system` (`system` только `backup delete <path>`) | команда одной строкой; `file_write <path>` (`output: size=<n> sha256_before=<hex|пусто> sha256_after=<hex> diff_sha256=<hex>`, `output_file` — приватный diff); `script <interpreter> sha256=<hex>`; `backup <path>` (в `output` для файла `size=<n> sha256=<hex>`, для БД `database=<db> size=<n> sha256=<hex>`); `backup verify <path>` (`output: ok=true|false`); `backup delete <path>` (`actor: system`, `output` пустой); `db_connect <database>` (`output: connected=true database=<db> user=<user> version=<version>` или `connected=false error=<short>`); `db_query <database>: <sql>` (`output: rows=<n> columns=<n> truncated=<bool>`; при ненулевом `exit_code` добавляется ` error=<short>`); `sql_exec <database>: <sql>` (`output: rows=<n> undo=<path>`; при ненулевом `exit_code` добавляется ` error=<short>`); `exit_code` — код возврата; служебные preflight-чтения имеют `preflight: true` |
+| `command` | `ops`, `verify`, `watcher` или `system` (`system` только `backup delete <path>`) | команда одной строкой; `file_write <path>` (`output: size=<n> sha256_before=<hex|пусто> sha256_after=<hex> diff_sha256=<hex>`, `output_file` — приватный diff); `script <interpreter> sha256=<hex>`; `backup <path>` (в `output` для файла `size=<n> sha256=<hex>`, для БД `database=<db> size=<n> sha256=<hex>`); `backup verify <path>` (`output: ok=true|false`); `backup delete <path>` (`actor: system`, `output` пустой); `db_connect <database>` (`output: connected=true database=<db> user=<user> version=<version>` или `connected=false error=<short>`); `db_query <database>: <sql>` (`output: rows=<n> columns=<n> truncated=<bool>`; при ненулевом `exit_code` добавляется ` error=<short>`); `sql_exec <database>: <sql>` (`output: rows=<n> undo=<path>`; при ненулевом `exit_code` добавляется ` error=<short>`); `exit_code` — код возврата; служебные preflight-чтения имеют `preflight: true` |
 | `verify` | `verify` | компактный JSON `{"round":1,"ok":false,"failed_checks":1,"remarks":"...","outcome":"failed"}`; `outcome` — `passed`/`failed`/`unachievable`/`refused` (старые записи без поля читаются по `ok`) |
 | `result` | `system` | компактный JSON `{"state":"done"}` или `{"state":"failed","reason":"<код>"}` |
 
@@ -879,6 +913,9 @@ type Event struct {
   diff_sha256=<hex>`, приватный diff-артефакт в `output_file` (`0600`). Записи `script <interpreter> sha256=<hex>` в новых
   журналах не появляются, потому что script-действия не исполняются (только исторические).
 - Чтения планировщика (текущее содержимое файла, наличие юнита) — `command` с `actor: ops` до одобрения.
+- Пробы и read-only команды watcher-сессии — `command` с `actor: watcher` и техническим
+  `task: "0"` (до создания задачи); каждая команда классифицируется тем же гейтом (`read`) и
+  журналируется с `exit_code`.
 - Полный вывод: файл `/var/lib/agent/outputs/<task>/<seq>.out` (абсолютный путь в `output_file`),
   содержимое — stdout + `\n--stderr--\n` + stderr. `<seq>` — 1-based монотонный счётчик задачи,
   выводится из уже существующих файлов и переживает рестарт.

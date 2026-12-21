@@ -15,6 +15,7 @@ import (
 	"github.com/trash2bin/agentygo/meter"
 
 	"github.com/trash2bin/night-shift-agent/internal/agents/ops"
+	"github.com/trash2bin/night-shift-agent/internal/agents/watcher"
 	"github.com/trash2bin/night-shift-agent/internal/channel/control"
 	"github.com/trash2bin/night-shift-agent/internal/channel/web"
 	"github.com/trash2bin/night-shift-agent/internal/config"
@@ -223,6 +224,54 @@ func runServeOn(ctx context.Context, cfgPath string, logger *slog.Logger, listen
 	})
 	if err != nil {
 		return noteSetupFailure(err)
+	}
+	if cfg.WatcherEnabled {
+		recorder, err := journal.NewRecorder(writer, outputs)
+		if err != nil {
+			return noteSetupFailure(err)
+		}
+		probe, err := watcher.NewProbe(watcher.ProbeOptions{
+			Reader:          sshTarget,
+			Classifier:      reloader,
+			Recorder:        recorder,
+			Logger:          logger,
+			Timeout:         cfg.CommandTimeout.Duration(),
+			OutputCap:       cfg.ReadOutputCap,
+			HTTPSPort:       cfg.WatcherHTTPSPort,
+			ExpectedPorts:   cfg.WatcherExpectedPorts,
+			DiskUsedPercent: cfg.WatcherDiskPercent,
+			CertMinDays:     cfg.WatcherCertMinDays,
+			BackupMaxAge:    cfg.WatcherBackupMaxAge.Duration(),
+			BackupDirs:      cfg.WatcherBackupDirs,
+		})
+		if err != nil {
+			return noteSetupFailure(err)
+		}
+		observer, err := watcher.New(watcher.Options{
+			Probe:     probe,
+			Creator:   service,
+			Agent:     coreService,
+			Providers: providers,
+			Budget:    budget,
+			Language:  cfg.Language,
+			Limits: watcher.Limits{
+				ReadOutputCap:     cfg.ReadOutputCap,
+				CommandTimeout:    cfg.CommandTimeout.Duration(),
+				CommandTimeoutMax: cfg.CommandTimeoutMax.Duration(),
+			},
+			StatePath: filepath.Join(cfg.StateDir, "watcher-state.json"),
+			Cooldown:  cfg.WatcherCooldown.Duration(),
+			Interval:  cfg.WatcherInterval.Duration(),
+			Logger:    logger,
+		})
+		if err != nil {
+			return noteSetupFailure(err)
+		}
+		go func() {
+			if err := observer.Run(ctx); err != nil {
+				logger.Error("watcher stopped with error", "error", err)
+			}
+		}()
 	}
 	return serveListeners(ctx, cfg.ControlSocket, listenWeb, service, logger)
 }

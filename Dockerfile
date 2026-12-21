@@ -28,6 +28,9 @@ RUN useradd --system --uid 10001 --home-dir /var/lib/agent --shell /usr/sbin/nol
     && chown -R 10001:10001 /var/lib/agent /var/log/agent
 
 COPY --from=build /out/agent /usr/local/bin/agent
+RUN for command in ask status approve reject reply watch; do \
+        ln -s /usr/local/bin/agent "/usr/local/bin/$command"; \
+    done
 COPY config.example.json /etc/agent/config.json
 COPY models.json /etc/agent/models.json
 RUN chmod 0644 /etc/agent/config.json /etc/agent/models.json

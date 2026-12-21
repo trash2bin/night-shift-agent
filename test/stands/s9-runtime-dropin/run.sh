@@ -123,7 +123,7 @@ run_scenario() {
     plan_id="${snapshot#*|}"
     if [ "$status" = "0" ]; then
       echo "stand: plan $plan_id ready, approving task $task_id"
-      stand_compose exec -T agent agent approve "$task_id" "$APPROVE_NOTE" || status=1
+      stand_compose exec -T agent approve "$task_id" "$APPROVE_NOTE" || status=1
     fi
   fi
 

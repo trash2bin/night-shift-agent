@@ -50,8 +50,14 @@ func TestDefaults(t *testing.T) {
 	if cfg.SessionMaxTurns != 60 || cfg.SessionMaxToolCalls != 300 || cfg.SessionMaxCostUSD != -1 {
 		t.Fatalf("session defaults = %+v", cfg)
 	}
-	if cfg.PlanPoolResetOnNewPlan || cfg.DisableAskUser {
+	if cfg.PlanPoolResetOnNewPlan || cfg.DisableAskUser || cfg.WatcherEnabled {
 		t.Fatalf("bool defaults = %+v", cfg)
+	}
+	if cfg.WatcherInterval.Duration() != 60*time.Second || cfg.WatcherCooldown.Duration() != 15*time.Minute ||
+		cfg.WatcherDiskPercent != 90 || cfg.WatcherCertMinDays != 14 ||
+		cfg.WatcherBackupMaxAge.Duration() != 48*time.Hour || cfg.WatcherHTTPSPort != 443 ||
+		len(cfg.WatcherBackupDirs) != 1 || cfg.WatcherBackupDirs[0] != "/var/backups" {
+		t.Fatalf("watcher defaults = %+v", cfg)
 	}
 	if cfg.Sandbox.Python != "python3" || len(cfg.Sandbox.ReadDirs) == 0 ||
 		len(cfg.Sandbox.ReadFiles) == 0 || len(cfg.Sandbox.ReadWriteFiles) == 0 ||
@@ -409,5 +415,27 @@ func TestLoadRejectsUnsafeStateDir(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "state_dir") {
 			t.Errorf("state_dir=%q error = %v, want state_dir rejection", path, err)
 		}
+	}
+}
+
+func TestLoadRejectsInvalidWatcherConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		body  string
+		field string
+	}{
+		{"disk percent zero", `{"model":"m","pool":"p","watcher_disk_percent":0}`, "watcher_disk_percent"},
+		{"cert min days negative", `{"model":"m","pool":"p","watcher_cert_min_days":-1}`, "watcher_cert_min_days"},
+		{"https port", `{"model":"m","pool":"p","watcher_https_port":70000}`, "watcher_https_port"},
+		{"expected port", `{"model":"m","pool":"p","watcher_expected_ports":[70000]}`, "watcher_expected_ports"},
+		{"relative backup dir", `{"model":"m","pool":"p","watcher_backup_dirs":["backups"]}`, "watcher_backup_dirs"},
+		{"zero backup age", `{"model":"m","pool":"p","watcher_backup_max_age":"0s"}`, "watcher_backup_max_age"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, tc.body))
+			if err == nil || !strings.Contains(err.Error(), tc.field) {
+				t.Fatalf("Load error = %v, want field %q", err, tc.field)
+			}
+		})
 	}
 }

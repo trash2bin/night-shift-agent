@@ -189,3 +189,36 @@ SHALL Тексты промптов и правила гейта недосту�
 - **WHEN** модель сформировала действие плана, пытающееся записать файл правил гейта
 - **THEN** действие относится к целевому серверу, а не к контейнеру агента, и правил агента не меняет
 
+### Requirement: Watcher: проба и LLM-сессия с вердиктом
+
+SHALL При `watcher_enabled: true` watcher раз в `watcher_interval` выполняет детерминированную read-only пробу без модели; новые симптомы вне `watcher_cooldown` запускают эфемерную сессию ядра agentygo с отдельным промптом watcher, read-only `bash` и тулом `submit_verdict`. `ok: false` создаёт одну задачу через `TaskService.Create`, `ok: true` — нет; команды пишутся с `actor: watcher` и `task: "0"`, fingerprint хранится в `<state_dir>/watcher-state.json`.
+
+#### Scenario: Нормальный сервер
+
+- **WHEN** детерминированная проба не нашла аномалий
+- **THEN** задача не создаётся, watcher-сессия и модель не запускаются, состояние не меняется, токены не расходуются
+
+#### Scenario: Ложная тревога
+
+- **WHEN** проба нашла симптом, а watcher-сессия вернула `submit_verdict` с `ok: true`
+- **THEN** задача не создаётся, fingerprint помечается на `watcher_cooldown`, а read-only команды сессии попадают в журнал с `actor: watcher` и `task: "0"`
+
+#### Scenario: Подтверждённая проблема
+
+- **WHEN** watcher-сессия вернула `submit_verdict` с `ok: false` и непустым текстом `task`
+- **THEN** создаётся ровно одна задача через `TaskService.Create` с этим текстом, а бюджет сессии ограничен `session_max_turns`, `session_max_tool_calls`, `session_max_duration` и `session_max_cost_usd`
+
+#### Scenario: Отдельный промпт и только чтение
+
+- **WHEN** watcher-сессия запускает тулы
+- **THEN** системный промпт отличается от ops и verify, доступны только read-only `bash` через общий гейт и `ReadGuard` и control-тул `submit_verdict`, `ask_user` выключен, а мутирующая или запрещённая команда отклоняется
+
+#### Scenario: Повтор и рестарт
+
+- **WHEN** тот же симптом обнаружен повторно в пределах cooldown или после рестарта сервиса
+- **THEN** новая watcher-сессия и задача не создаются, потому что fingerprint и время последнего вердикта восстановлены с диска
+
+#### Scenario: Ошибка или отсутствие вердикта
+
+- **WHEN** watcher-сессия не запустилась, не вернула вердикт или `TaskService.Create` вернул ошибку
+- **THEN** задача не создаётся, fingerprint не обновляется, а ошибка пишется в лог

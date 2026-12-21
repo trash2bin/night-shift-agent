@@ -23,7 +23,7 @@ stand_up() {
 stand_wait_agent() {
   local deadline=$(( $(date +%s) + ${STAND_WAIT_TIMEOUT:-90} ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
-    if stand_compose exec -T agent agent status >/dev/null 2>&1; then
+    if stand_compose exec -T agent status >/dev/null 2>&1; then
       return 0
     fi
     sleep 1
@@ -50,7 +50,7 @@ stand_wait_target_services() {
 
 stand_task_state() {
   local task_id="$1"
-  stand_compose exec -T agent agent status "$task_id" | python3 -c '
+  stand_compose exec -T agent status "$task_id" | python3 -c '
 import json
 import sys
 
@@ -61,7 +61,7 @@ print(data[0].get("state", "") if data else "")
 
 stand_task_snapshot() {
   local task_id="$1"
-  stand_compose exec -T agent agent status "$task_id" | python3 -c '
+  stand_compose exec -T agent status "$task_id" | python3 -c '
 import json
 import sys
 
@@ -84,7 +84,7 @@ stand_bring_up() {
 stand_create_task() {
   local task_text="$1"
   local task_id
-  task_id="$(stand_compose exec -T agent agent ask "$task_text" | tr -d '\r\n')"
+  task_id="$(stand_compose exec -T agent ask "$task_text" | tr -d '\r\n')"
   if [ -z "$task_id" ]; then
     echo "stand: agent ask returned an empty task id" >&2
     return 1
@@ -172,7 +172,7 @@ stand_run_cli_scenario() {
       awaiting_approval)
         if [ "$plan_id" != "$approved_plan" ]; then
           echo "stand: plan $plan_id ready, approving task $task_id"
-          stand_compose exec -T agent agent approve "$task_id" "$approve_note"
+          stand_compose exec -T agent approve "$task_id" "$approve_note"
           approved_plan="$plan_id"
           deadline=$(( $(date +%s) + ${STAND_RESULT_TIMEOUT:-600} ))
         fi

@@ -58,7 +58,7 @@ case "${1:-run}" in
     fi
 
     echo "stand: plan $plan_id ready, approving task $task_id"
-    stand_compose exec -T agent agent approve "$task_id" "$APPROVE_NOTE"
+    stand_compose exec -T agent approve "$task_id" "$APPROVE_NOTE"
     printf '\n# stand s8: state changed after approval\n' >> "$STAND_DIR/.state/lab-app.env"
 
     next_state="$(stand_wait_next_step "$task_id" "${STAND_RESULT_TIMEOUT:-300}" "$plan_id")"

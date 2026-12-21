@@ -98,6 +98,15 @@ type Config struct {
 	ToolRatePerSecond      int           `json:"tool_rate_per_second"`
 	ToolRateBurst          int           `json:"tool_rate_burst"`
 	ExtraTurns             int           `json:"extra_turns"`
+	WatcherEnabled         bool          `json:"watcher_enabled"`
+	WatcherInterval        Duration      `json:"watcher_interval"`
+	WatcherCooldown        Duration      `json:"watcher_cooldown"`
+	WatcherDiskPercent     int           `json:"watcher_disk_percent"`
+	WatcherCertMinDays     int           `json:"watcher_cert_min_days"`
+	WatcherBackupMaxAge    Duration      `json:"watcher_backup_max_age"`
+	WatcherBackupDirs      []string      `json:"watcher_backup_dirs"`
+	WatcherExpectedPorts   []int         `json:"watcher_expected_ports"`
+	WatcherHTTPSPort       int           `json:"watcher_https_port"`
 	DBDefaultHost          string        `json:"db_default_host"`
 	DBDefaultPort          int           `json:"db_default_port"`
 	DBDefaultDatabase      string        `json:"db_default_database"`
@@ -149,6 +158,13 @@ func DefaultConfig() Config {
 		ToolRatePerSecond:    50,
 		ToolRateBurst:        10,
 		ExtraTurns:           2,
+		WatcherInterval:      Duration(60 * time.Second),
+		WatcherCooldown:      Duration(15 * time.Minute),
+		WatcherDiskPercent:   90,
+		WatcherCertMinDays:   14,
+		WatcherBackupMaxAge:  Duration(48 * time.Hour),
+		WatcherBackupDirs:    []string{"/var/backups"},
+		WatcherHTTPSPort:     443,
 		DBDefaultDatabase:    "postgres",
 		DBSuperuser:          "postgres",
 		DBAllowedHosts:       []string{"localhost", "127.0.0.1", "::1"},
@@ -289,6 +305,9 @@ func (c *Config) Validate() error {
 	if c.ExtraTurns < 0 {
 		return errors.New(`field "extra_turns": must not be negative`)
 	}
+	if err := c.validateWatcher(); err != nil {
+		return err
+	}
 	if err := c.validateDB(); err != nil {
 		return err
 	}
@@ -305,6 +324,9 @@ func (c *Config) Validate() error {
 		{"command_timeout_max", c.CommandTimeoutMax},
 		{"session_max_duration", c.SessionMaxDuration},
 		{"parking_ttl", c.ParkingTTL},
+		{"watcher_interval", c.WatcherInterval},
+		{"watcher_cooldown", c.WatcherCooldown},
+		{"watcher_backup_max_age", c.WatcherBackupMaxAge},
 	} {
 		if f.value.Duration() <= 0 {
 			return fmt.Errorf("field %q: must be a positive Go duration", f.name)
@@ -318,6 +340,29 @@ var (
 	dbSuperuserRE = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,62}$`)
 	dbHostRE      = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
 )
+
+func (c *Config) validateWatcher() error {
+	if c.WatcherDiskPercent < 1 || c.WatcherDiskPercent > 100 {
+		return errors.New(`field "watcher_disk_percent": must be between 1 and 100`)
+	}
+	if c.WatcherCertMinDays < 0 {
+		return errors.New(`field "watcher_cert_min_days": must not be negative`)
+	}
+	if c.WatcherHTTPSPort < 1 || c.WatcherHTTPSPort > 65535 {
+		return errors.New(`field "watcher_https_port": must be between 1 and 65535`)
+	}
+	for _, port := range c.WatcherExpectedPorts {
+		if port < 1 || port > 65535 {
+			return fmt.Errorf(`field "watcher_expected_ports": port %d is invalid`, port)
+		}
+	}
+	for _, dir := range c.WatcherBackupDirs {
+		if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || strings.ContainsAny(dir, "\x00\r\n") {
+			return fmt.Errorf(`field "watcher_backup_dirs": %q must be a clean absolute path`, dir)
+		}
+	}
+	return nil
+}
 
 func (c *Config) validateDB() error {
 	if !validDBName(c.DBDefaultDatabase) {

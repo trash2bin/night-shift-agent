@@ -24,7 +24,7 @@ case "${1:-run}" in
     snapshot="$(stand_task_snapshot "$task_id")"
     plan_id="${snapshot#*|}"
     echo "stand: plan $plan_id ready, rejecting task $task_id"
-    stand_compose exec -T agent agent reject "$task_id" "$REJECT_REASON"
+    stand_compose exec -T agent reject "$task_id" "$REJECT_REASON"
 
     next_state="$(stand_wait_next_step "$task_id" "${STAND_RESULT_TIMEOUT:-300}" "$plan_id")"
     echo "stand: task $task_id after rejection in state $next_state"

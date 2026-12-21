@@ -155,7 +155,7 @@ run_llm() {
   if [ "$state" = "awaiting_approval" ]; then
     stand_compose exec -T agent cat "/var/lib/agent/tasks/${task_id}.json" >"$STAND_STATE_DIR/plan-snapshot.json" || status=1
     if [ "$status" = "0" ]; then
-      stand_compose exec -T agent agent approve "$task_id" "approved in ${STAND_NAME} stand (LLM)" || status=1
+      stand_compose exec -T agent approve "$task_id" "approved in ${STAND_NAME} stand (LLM)" || status=1
     fi
   fi
 

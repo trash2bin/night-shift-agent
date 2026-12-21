@@ -82,7 +82,7 @@ STATUS_OUT=""
 STATUS_RC=1
 if [ "$UP_RC" = "0" ]; then
   for _ in $(seq 1 60); do
-    if STATUS_OUT="$(compose_root exec -T agent agent status 2>>"$TMP/status.err")"; then
+    if STATUS_OUT="$(compose_root exec -T agent status 2>>"$TMP/status.err")"; then
       STATUS_RC=0
       break
     fi
@@ -140,6 +140,11 @@ if [ -n "$IMAGE_ID" ]; then
     ENTRYPOINT_OK=0
   fi
 fi
+DIRECT_COMMANDS_OK=1
+if [ "$UP_RC" = "0" ] && compose_root exec -T agent sh -c \
+  'for command in ask status approve reject reply watch; do command -v "$command" >/dev/null || exit 1; done' >/dev/null 2>&1; then
+  DIRECT_COMMANDS_OK=0
+fi
 
 step "CLI and seeded decision operations"
 # 12.2a + 2: CLI ask/status and seeded decision operations.
@@ -149,12 +154,12 @@ ASK_ELAPSED="99"
 ASK_STATUS_OUT=""
 if [ "$STATUS_RC" = "0" ] && [ "$STATUS_OUT" = "[]" ]; then
   ASK_START="$(python3 -c 'import time; print(time.time())')"
-  ASK_ID="$(compose_root exec -T agent agent ask "acceptance CLI probe" 2>"$TMP/ask.err")"
+  ASK_ID="$(compose_root exec -T agent ask "acceptance CLI probe" 2>"$TMP/ask.err")"
   ASK_RC=$?
   ASK_END="$(python3 -c 'import time; print(time.time())')"
   ASK_ELAPSED="$(python3 -c "print(round(float('$ASK_END') - float('$ASK_START'), 3))")"
   if [ "$ASK_RC" = "0" ]; then
-    ASK_STATUS_OUT="$(compose_root exec -T agent agent status "$ASK_ID" 2>>"$TMP/status.err")"
+    ASK_STATUS_OUT="$(compose_root exec -T agent status "$ASK_ID" 2>>"$TMP/status.err")"
   fi
 fi
 compose_root exec -T agent mkdir -p /var/lib/agent/tasks >/dev/null 2>&1
@@ -171,25 +176,25 @@ STATUS_DET_OK=1
 STATUS_A=""
 STATUS_B=""
 if [ "$SEED_OK" = "0" ]; then
-  STATUS_A="$(compose_root exec -T agent agent status 101 2>"$TMP/status.err")"
-  STATUS_B="$(compose_root exec -T agent agent status 101 2>>"$TMP/status.err")"
+  STATUS_A="$(compose_root exec -T agent status 101 2>"$TMP/status.err")"
+  STATUS_B="$(compose_root exec -T agent status 101 2>>"$TMP/status.err")"
   if [ "$STATUS_A" = "$STATUS_B" ] && printf '%s' "$STATUS_A" | python3 "$LIB" check-status awaiting_approval; then
     STATUS_DET_OK=0
   fi
 fi
 APPROVE_OK=1
-if [ "$SEED_OK" = "0" ] && compose_root exec -T agent agent approve 101 "acceptance note" >/dev/null 2>"$TMP/approve.err" \
-  && compose_root exec -T agent agent status 101 | python3 "$LIB" check-status investigating >/dev/null 2>&1; then
+if [ "$SEED_OK" = "0" ] && compose_root exec -T agent approve 101 "acceptance note" >/dev/null 2>"$TMP/approve.err" \
+  && compose_root exec -T agent status 101 | python3 "$LIB" check-status investigating >/dev/null 2>&1; then
   APPROVE_OK=0
 fi
 REJECT_OK=1
-if [ "$SEED_OK" = "0" ] && compose_root exec -T agent agent reject 102 "acceptance reject" >/dev/null 2>"$TMP/reject.err" \
-  && compose_root exec -T agent agent status 102 | python3 "$LIB" check-status investigating >/dev/null 2>&1; then
+if [ "$SEED_OK" = "0" ] && compose_root exec -T agent reject 102 "acceptance reject" >/dev/null 2>"$TMP/reject.err" \
+  && compose_root exec -T agent status 102 | python3 "$LIB" check-status investigating >/dev/null 2>&1; then
   REJECT_OK=0
 fi
 REPLY_OK=1
-if [ "$SEED_OK" = "0" ] && compose_root exec -T agent agent reply 103 "acceptance reply" >/dev/null 2>"$TMP/reply.err" \
-  && compose_root exec -T agent agent status 103 | python3 "$LIB" check-status investigating >/dev/null 2>&1; then
+if [ "$SEED_OK" = "0" ] && compose_root exec -T agent reply 103 "acceptance reply" >/dev/null 2>"$TMP/reply.err" \
+  && compose_root exec -T agent status 103 | python3 "$LIB" check-status investigating >/dev/null 2>&1; then
   REPLY_OK=0
 fi
 
@@ -202,15 +207,15 @@ if [ "$SEED_OK" = "0" ]; then
   if [ "$RESTART_CMD_RC" = "0" ]; then
     RESTART_STATUS=""
     for _ in $(seq 1 60); do
-      if RESTART_STATUS="$(compose_root exec -T agent agent status 104 2>/dev/null)" \
+      if RESTART_STATUS="$(compose_root exec -T agent status 104 2>/dev/null)" \
         && printf '%s' "$RESTART_STATUS" | python3 "$LIB" check-status awaiting_approval >/dev/null 2>&1; then
         break
       fi
       sleep 1
     done
     if printf '%s' "$RESTART_STATUS" | python3 "$LIB" check-status awaiting_approval >/dev/null 2>&1 \
-      && compose_root exec -T agent agent approve 104 "approved after restart" >/dev/null 2>"$TMP/restart-approve.err" \
-      && compose_root exec -T agent agent status 104 | python3 "$LIB" check-status investigating >/dev/null 2>&1; then
+      && compose_root exec -T agent approve 104 "approved after restart" >/dev/null 2>"$TMP/restart-approve.err" \
+      && compose_root exec -T agent status 104 | python3 "$LIB" check-status investigating >/dev/null 2>&1; then
       RESTART_OK=0
     fi
   fi
@@ -480,6 +485,12 @@ if [ "$ENTRYPOINT_OK" = "0" ]; then
 else
   printf 'FAIL  12.5 ENTRYPOINT/CMD образа agent: image=%s\n' "${IMAGE_ID:-none}"
   FAILED+=("12.5 ENTRYPOINT/CMD")
+fi
+if [ "$DIRECT_COMMANDS_OK" = "0" ]; then
+  printf 'PASS  12.5 прямые команды ask/status/approve/reject/reply/watch в образе\n'
+else
+  printf 'FAIL  12.5 прямые команды в образе отсутствуют\n'
+  FAILED+=("12.5 прямые команды")
 fi
 if [ "$STATUS_RC" = "0" ] && [ "$STATUS_OUT" = "[]" ] && [ "$ASK_RC" = "0" ] && [ "$ASK_RC" = "0" ] \
   && printf '%s' "$ASK_STATUS_OUT" | grep -q "\"id\":\"$ASK_ID\""; then

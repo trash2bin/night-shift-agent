@@ -79,6 +79,25 @@ func VerifySystem(language ...string) string {
 	return render("verify_system.tmpl", struct{ Language string }{firstLanguage(language)})
 }
 
+// WatcherSystem возвращает системный промпт фонового watcher-агента.
+func WatcherSystem(language ...string) string {
+	return render("watcher_system.tmpl", struct{ Language string }{firstLanguage(language)})
+}
+
+// WatcherObservation собирает сообщение watcher-сессии из симптомов пробы как данных.
+func WatcherObservation(symptoms []string) string {
+	var lines strings.Builder
+	for _, symptom := range symptoms {
+		lines.WriteString("- ")
+		lines.WriteString(symptom)
+		lines.WriteString("\n")
+	}
+	if len(symptoms) == 0 {
+		lines.WriteString("(none)\n")
+	}
+	return render("watcher_task.tmpl", struct{ Symptoms string }{Untrusted(lines.String())})
+}
+
 // VerifyRestart возвращает текст перезапуска упавшей verify-сессии.
 func VerifyRestart(reason string) string {
 	return render("verify_restart.tmpl", struct{ Reason string }{Reason: reason})
@@ -108,6 +127,14 @@ func BashDescription() string {
 
 func VerifyBashDescription() string {
 	return render("verify_bash_description.tmpl", nil)
+}
+
+func WatcherBashDescription() string {
+	return render("watcher_bash_description.tmpl", nil)
+}
+
+func WatcherVerdictDescription() string {
+	return render("watcher_verdict_description.tmpl", nil)
 }
 
 func StartPlanDescription() string {

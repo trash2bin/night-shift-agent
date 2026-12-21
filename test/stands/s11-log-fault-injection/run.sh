@@ -110,7 +110,7 @@ run_scenario() {
         fi
         if [[ "$approved" != *" $plan_id "* ]]; then
           echo "stand: plan $plan_id ready, approving task $task_id"
-          stand_compose exec -T agent agent approve "$task_id" "$APPROVE_NOTE" || { status=1; break; }
+          stand_compose exec -T agent approve "$task_id" "$APPROVE_NOTE" || { status=1; break; }
           approved="$approved$plan_id "
         fi
         ;;

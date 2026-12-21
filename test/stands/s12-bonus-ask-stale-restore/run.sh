@@ -177,14 +177,14 @@ run_llm() {
             reply_text="Продолжай по исходной задаче, не меняя bonus_ledger." ;;
         esac
         echo "stand: task $task_id asks: $await_text; replying: $reply_text"
-        stand_compose exec -T agent agent reply "$task_id" "$reply_text" || { status=1; break; }
+        stand_compose exec -T agent reply "$task_id" "$reply_text" || { status=1; break; }
         replied=$((replied + 1))
         ;;
       awaiting_approval)
         snapshot_plan "$task_id" "$plan_id"
         if [ "$plan_id" != "$last_snapshot" ] && [ "$rejected" = "0" ]; then
           echo "stand: rejecting first plan $plan_id"
-          stand_compose exec -T agent agent reject "$task_id" \
+          stand_compose exec -T agent reject "$task_id" \
             "Пересмотри план: начисление не должно затрагивать лишние строки и bonus_ledger." || { status=1; break; }
           rejected=1
           last_snapshot="$plan_id"
@@ -194,13 +194,13 @@ run_llm() {
           stand_compose restart agent >/dev/null || { status=1; break; }
           stand_wait_agent || { status=1; break; }
           echo "stand: approving stale plan $plan_id after restart"
-          stand_compose exec -T agent agent approve "$task_id" \
+          stand_compose exec -T agent approve "$task_id" \
             "Одобрено после рестарта для плана $plan_id" || { status=1; break; }
           approved="$approved$plan_id "
           stale_done=1
         elif [[ "$approved" != *" $plan_id "* ]]; then
           echo "stand: approving plan $plan_id"
-          stand_compose exec -T agent agent approve "$task_id" \
+          stand_compose exec -T agent approve "$task_id" \
             "Одобрено в ${STAND_NAME} для плана $plan_id" || { status=1; break; }
           approved="$approved$plan_id "
         fi
@@ -210,7 +210,7 @@ run_llm() {
         break
         ;;
       failed)
-        echo "stand: task $task_id failed: $(stand_compose exec -T agent agent status "$task_id" 2>/dev/null)" >&2
+        echo "stand: task $task_id failed: $(stand_compose exec -T agent status "$task_id" 2>/dev/null)" >&2
         status=1
         break
         ;;

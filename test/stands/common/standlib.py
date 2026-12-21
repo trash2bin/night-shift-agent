@@ -44,7 +44,7 @@ class Stand:
         return self.exec_in("target", "sh", "-c", script, check=check)
 
     def agent(self, *args, check=True):
-        return self.exec_in("agent", "agent", *args, check=check)
+        return self.exec_in("agent", *args, check=check)
 
     def target_line(self, script):
         proc = self.target(script, check=False)

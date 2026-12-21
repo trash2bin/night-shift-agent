@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/trash2bin/night-shift-agent/internal/channel/cli"
@@ -35,7 +36,7 @@ func main() {
 		fmt.Print(usageText)
 		return
 	}
-	inv, err := config.ParseArgs(os.Args[1:])
+	inv, err := config.ParseArgs(invocationArgs(os.Args))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "agent: %v\n", err)
 		os.Exit(2)
@@ -68,5 +69,21 @@ func main() {
 	if err := cli.New(cfg.ControlSocket).Run(ctx, inv.Mode, inv.Args, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "agent: %v\n", err)
 		os.Exit(1)
+	}
+}
+
+func invocationArgs(argv []string) []string {
+	if len(argv) == 0 {
+		return nil
+	}
+	mode := filepath.Base(argv[0])
+	switch mode {
+	case "ask", "status", "approve", "reject", "reply", "watch":
+		out := make([]string, 0, len(argv))
+		out = append(out, mode)
+		out = append(out, argv[1:]...)
+		return out
+	default:
+		return argv[1:]
 	}
 }

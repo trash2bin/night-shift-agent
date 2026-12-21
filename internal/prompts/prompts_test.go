@@ -8,26 +8,30 @@ import (
 
 func TestAllTemplatesRenderNonEmpty(t *testing.T) {
 	cases := map[string]string{
-		"wrap_up":                    WrapUp(),
-		"ops_system":                 OpsSystem([]string{"note one", "note two"}, true),
-		"ops_system_empty_notes":     OpsSystem(nil, false),
-		"verify_system":              VerifySystem(),
-		"verify_restart":             VerifyRestart("llm_error"),
-		"verify_interrupted":         VerifyInterrupted(),
-		"untrusted":                  Untrusted("payload"),
-		"bash_description":           BashDescription(),
-		"verify_bash_description":    VerifyBashDescription(),
-		"start_plan_description":     StartPlanDescription(),
-		"add_actions_description":    AddActionsDescription(20, 20, 10, 5),
-		"finish_plan_description":    FinishPlanDescription(),
-		"execute_description":        ExecutePlanActionDescription(),
-		"run_script_description":     RunScriptDescription(120, 262144),
-		"remember_description":       RememberDescription(),
-		"read_ops_description":       ReadOpsSessionDescription(),
-		"submit_verdict_description": SubmitVerdictDescription(),
-		"db_connect_description":     DBConnectDescription(),
-		"db_query_description":       DBQueryDescription(),
-		"sql_exec_description":       SQLExecDescription(),
+		"wrap_up":                     WrapUp(),
+		"ops_system":                  OpsSystem([]string{"note one", "note two"}, true),
+		"ops_system_empty_notes":      OpsSystem(nil, false),
+		"verify_system":               VerifySystem(),
+		"watcher_system":              WatcherSystem(),
+		"verify_restart":              VerifyRestart("llm_error"),
+		"verify_interrupted":          VerifyInterrupted(),
+		"untrusted":                   Untrusted("payload"),
+		"bash_description":            BashDescription(),
+		"verify_bash_description":     VerifyBashDescription(),
+		"watcher_bash_description":    WatcherBashDescription(),
+		"watcher_verdict_description": WatcherVerdictDescription(),
+		"start_plan_description":      StartPlanDescription(),
+		"add_actions_description":     AddActionsDescription(20, 20, 10, 5),
+		"finish_plan_description":     FinishPlanDescription(),
+		"execute_description":         ExecutePlanActionDescription(),
+		"run_script_description":      RunScriptDescription(120, 262144),
+		"remember_description":        RememberDescription(),
+		"read_ops_description":        ReadOpsSessionDescription(),
+		"submit_verdict_description":  SubmitVerdictDescription(),
+		"db_connect_description":      DBConnectDescription(),
+		"db_query_description":        DBQueryDescription(),
+		"sql_exec_description":        SQLExecDescription(),
+		"watcher_task":                WatcherObservation([]string{"failed systemd unit demo.service"}),
 	}
 	for name, text := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -52,7 +56,11 @@ func TestPromptLanguageInstruction(t *testing.T) {
 	if !strings.Contains(verify, "in English") {
 		t.Fatalf("verify system prompt has no English instruction: %s", verify)
 	}
-	for _, text := range []string{ops, verify} {
+	watcher := WatcherSystem("ru")
+	if !strings.Contains(watcher, "in Russian") {
+		t.Fatalf("watcher system prompt has no Russian instruction: %s", watcher)
+	}
+	for _, text := range []string{ops, verify, watcher} {
 		for _, r := range text {
 			if r >= 0x400 && r <= 0x4FF {
 				t.Fatalf("language prompt contains Cyrillic: %q", text)
@@ -88,15 +96,17 @@ func TestEmbeddedTemplatesPresentAndNonEmpty(t *testing.T) {
 	}
 	expected := map[string]bool{
 		"ops_system.tmpl": true, "verify_system.tmpl": true, "verify_restart.tmpl": true,
-		"verify_interrupted.tmpl": true,
-		"wrap_up.tmpl":            true, "untrusted.tmpl": true,
+		"watcher_system.tmpl": true, "watcher_bash_description.tmpl": true,
+		"watcher_verdict_description.tmpl": true,
+		"verify_interrupted.tmpl":          true,
+		"wrap_up.tmpl":                     true, "untrusted.tmpl": true,
 		"bash_description.tmpl": true, "verify_bash_description.tmpl": true,
 		"start_plan_description.tmpl": true, "add_actions_description.tmpl": true,
 		"finish_plan_description.tmpl": true, "execute_plan_action_description.tmpl": true,
 		"run_script_description.tmpl": true, "remember_description.tmpl": true,
 		"read_ops_session_description.tmpl": true, "submit_verdict_description.tmpl": true,
 		"db_connect_description.tmpl": true, "db_query_description.tmpl": true,
-		"sql_exec_description.tmpl": true,
+		"sql_exec_description.tmpl": true, "watcher_task.tmpl": true,
 	}
 	seen := 0
 	for _, entry := range entries {

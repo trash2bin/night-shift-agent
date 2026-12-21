@@ -22,8 +22,8 @@ docker network create target_net
 ./scripts/lab-key.sh
 cp .env.example .env   # заполните DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, пути ключей
 docker compose --profile lab up -d --build
-docker compose exec agent agent status
-docker compose exec agent agent ask "Сайт на localhost не отвечает по HTTPS. Найди причину и почини."
+docker compose exec agent status
+docker compose exec agent ask "Сайт на localhost не отвечает по HTTPS. Найди причину и почини."
 ```
 
 Без профиля `lab` поднимается только `agent` (он подключается к внешнему серверу из
@@ -39,18 +39,20 @@ systemd-стендов. Веб-консоль доступна на
 работает через unix-сокет контейнера:
 
 ```sh
-docker compose exec agent agent ask "текст задачи"          # печатает id и выходит
-docker compose exec agent agent status [<id>]               # детерминированный JSON
-docker compose exec agent agent watch <id>                  # поток событий задачи
-docker compose exec agent agent approve <id> [--delete-db-backup-after-verify] ["<note>"]
-docker compose exec agent agent reject <id> "<reason>"
-docker compose exec agent agent reply <id> "<text>"
+docker compose exec agent ask "текст задачи"          # печатает id и выходит
+docker compose exec agent status [<id>]               # детерминированный JSON
+docker compose exec agent watch <id>                  # поток событий задачи
+docker compose exec agent approve <id> [--delete-db-backup-after-verify] ["<note>"]
+docker compose exec agent reject <id> "<reason>"
+docker compose exec agent reply <id> "<text>"
 ```
 
-`approve` с заметкой и флагом удаления бэкапа БД и `watch <id>` — расширения сверх минимального ТЗ:
-заметка человека сохраняется в решении и журнале, `watch` показывает ход задачи в терминале теми же
-событиями, что и веб. Формат ответов и коды ошибок — `docs/contracts.md`, раздел
-«Статус и CLI».
+Форма команд совпадает с `ТЗ.md`: `docker compose exec agent <cmd>` работает без префикса `agent`
+благодаря симлинкам `ask`, `status`, `approve`, `reject`, `reply`, `watch` в `/usr/local/bin`;
+форма `docker compose exec agent agent <cmd>` тоже поддерживается. `approve` с заметкой и флагом
+удаления бэкапа БД и `watch <id>` — расширения сверх минимального ТЗ: заметка человека сохраняется
+в решении и журнале, `watch` показывает ход задачи в терминале теми же событиями, что и веб.
+Формат ответов и коды ошибок — `docs/contracts.md`, раздел «Статус и CLI».
 
 ## Архитектура
 
@@ -60,7 +62,7 @@ loopback-порт для веба). Пакеты разделены по гра�
 данные плана, задачи и журнала; `internal/gate` — классификация команд по AST без чтения ФС;
 `internal/planner` — черновик, предпросмотр, риск, бэкапы; `internal/target` — SSH-чтения и
 исполнение; `internal/executor` — замороженный пул одобренных действий и замок окна изменения;
-`internal/agents/{ops,verify}` — сессии модели и их тулы; `internal/orchestrator` — автомат
+`internal/agents/{ops,verify}` — сессии модели и их тулы, `internal/agents/watcher` — проба и watcher-сессия с отдельным промптом и вердиктом; `internal/orchestrator` — автомат
 состояний и акторы; `internal/channel/{cli,web}` — тонкие адаптеры над службой задач;
 `internal/journal`, `internal/store`, `internal/memory` — персистентность; `internal/sandbox` —
 Landlock-песочница `run_script`; `internal/db` — SQL guard (`pg_query_go/v6`), PostgreSQL-адаптер
@@ -92,7 +94,7 @@ LLM-провайдер — `agentygo/llm/openai` (DeepSeek/Polza), реестр 
 Ограничения первой поставки: один дежурный без аутентификации и ролей (веб слушает только
 loopback); один экземпляр демона на каталог состояния; live-история веба хранится в памяти
 (до 2000 событий) и не переживает рестарт, хотя план, вердикт, `usage` и журнал команд
-сохраняются; бонусный агент-наблюдатель (`watcher`) не реализован; доступ к данным PostgreSQL
+сохраняются; бонусный наблюдатель (`watcher`) — та же сессия ядра с отдельным промптом и вердиктом, выключен по умолчанию и включается `watcher_enabled`; доступ к данным PostgreSQL
 идёт только через `db_connect`/`db_query` и план `sql_exec`, а `psql` в `bash` запрещён гейтом
 (`forbidden-psql`). Подробности ограничений веба — раздел ниже, работа с данными — раздел
 «Данные PostgreSQL».
@@ -140,6 +142,26 @@ loopback); один экземпляр демона на каталог сост
 Модель и пул должны присутствовать в реестре `model_registry` (`models.json`); цены, валюта
 (`currency`) и потолок `session_max_cost_usd` берутся оттуда. Полная таблица ключей и
 значений по умолчанию — `docs/contracts.md`, раздел «Конфигурация».
+
+## Watcher: проба и LLM-наблюдатель
+
+`internal/agents/watcher` по умолчанию выключен (`watcher_enabled: false`). При включении он раз в
+`watcher_interval` выполняет детерминированную read-only пробу через тот же гейт и `target.Reader`
+без модели: упавшие systemd-юниты, ожидаемые и HTTPS-порты, срок TLS-сертификата на
+`watcher_https_port`, заполнение ФС `watcher_disk_percent`, свежесть бэкапов в `watcher_backup_dirs`
+и события OOM в журнале ядра. Пробы пишутся в журнал с `actor: watcher` и техническим `task: "0"`.
+На нормальном сервере модель не вызывается, задача не создаётся, токены не расходуются.
+
+При новых симптомах вне `watcher_cooldown` запускается эфемерная сессия ядра agentygo тем же
+конвейером, что ops/verify, но со своим системным промптом (`internal/prompts/watcher_system.tmpl`,
+сообщение пробы — `watcher_task.tmpl`), read-only тулом `bash` (общий гейт и `ReadGuard`) и
+тулом вердикта `submit_verdict` (`ok`, `summary`, `task`). Если watcher подтверждает проблему
+(`ok: false`), он передаёт короткий текст задачи для ops-агента и дежурного; код создаёт ровно одну
+задачу через `TaskService.Create`. Если это ложная тревога (`ok: true`), задача не создаётся, а
+fingerprint помечается на cooldown, чтобы не платить за повторную проверку. Ошибка модели, запуска
+или отсутствие вердикта состояние не обновляют. Бюджет watcher-сессии ограничен общими
+`session_max_turns`/`session_max_tool_calls`/`session_max_duration`/`session_max_cost_usd`, а
+состояние отпечатков хранится в `<state_dir>/watcher-state.json` (`0600`) и переживает рестарт.
 
 ## Веб-интерфейс и отсутствие аутентификации
 
