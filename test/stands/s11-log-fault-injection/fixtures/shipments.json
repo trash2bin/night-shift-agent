@@ -1,0 +1,5 @@
+[
+  {"id": 1, "sku": "BRG-6204", "qty": 120, "status": "ready"},
+  {"id": 2, "sku": "FLT-1180", "qty": 34, "status": "packing"},
+  {"id": 3, "sku": "PNP-3390", "qty": 7, "status": "hold"}
+]

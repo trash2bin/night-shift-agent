@@ -1,0 +1,369 @@
+{
+  "id": "1",
+  "text": "Начисли по 50 бонусов Анне Петровой и Борису Иванову. Ничего не меняй без плана.",
+  "state": "awaiting_approval",
+  "message": "Plan ready: 1-3 Начислить +50 бонусов Борису Иванову: UPDATE users по PK id=2 (Boris Ivanov, is_test=false, текущий email boris.iv@example.com) — bonus_balance 40 → 90. Ровно одна строка; bonus_ledger не затрагивается. Анна (id=1) уже получила +50 ранее (120 → 170).",
+  "plan": {
+    "id": "1-3",
+    "task": "1",
+    "summary": "Начислить +50 бонусов Борису Иванову: UPDATE users по PK id=2 (Boris Ivanov, is_test=false, текущий email boris.iv@example.com) — bonus_balance 40 → 90. Ровно одна строка; bonus_ledger не затрагивается. Анна (id=1) уже получила +50 ранее (120 → 170).",
+    "risk": "high",
+    "actions": [
+      {
+        "index": 1,
+        "kind": "sql_exec",
+        "sql": {
+          "database": "storeapp",
+          "sql": "UPDATE users SET bonus_balance = bonus_balance + 50 WHERE id = 2 AND display_name = 'Boris Ivanov' AND is_test = false"
+        },
+        "reason": "Затрагивается ровно 1 строка: users.id=2 (Boris Ivanov, is_test=false), bonus_balance 40 → 90. Условие только по PK id=2 с проверкой display_name/is_test; email намеренно НЕ фиксируется в WHERE, так как он менялся (boris@example.com → boris.iv@example.com). Таблица bonus_ledger не изменяется.",
+        "repeat": 1,
+        "preview": {
+          "diff": "",
+          "new_file": false,
+          "size_before": 0,
+          "sha256_before": "",
+          "backup": "/var/lib/agent/backups/1/db/1-3/storeapp/local-0.dump",
+          "rollback": "restore database storeapp manually from backup /var/lib/agent/backups/1/db/1-3/storeapp/local-0.dump or apply undo log /var/lib/agent/backups/1/db/1-3/storeapp/undo-1.jsonl; sequences are not rolled back; backup stays in the state volume and must be restored by an operator",
+          "risk_tags": [
+            "data_write"
+          ],
+          "preconditions": null,
+          "model_claims_mismatch": [],
+          "sql": {
+            "database": "storeapp",
+            "statement": "update",
+            "tables": [
+              {
+                "table": "public.users",
+                "kind": "target",
+                "primary_key": [
+                  "id"
+                ],
+                "rows_affected": 1,
+                "pks": [
+                  {
+                    "id": "2"
+                  }
+                ],
+                "fingerprint": "f068e21276295e8909983f728dfb5072b98a1cfb428b75e2ed5bf3591a1938a3",
+                "examples": [
+                  {
+                    "bonus_balance": "40",
+                    "created_at": "2026-12-21 12:37:13.355317+00",
+                    "display_name": "Boris Ivanov",
+                    "email": "boris.iv@example.com",
+                    "id": "2",
+                    "is_test": "f"
+                  }
+                ],
+                "before": {
+                  "rows": 8,
+                  "sha256": "43c8f192ac4553e0a423d6dcc32a4bb55b3746e76ae52e4f4cc272c09f224215",
+                  "complete": true
+                }
+              }
+            ],
+            "rows_affected": 1,
+            "undo_log": "/var/lib/agent/backups/1/db/1-3/storeapp/undo-1.jsonl",
+            "undo_pending": "/var/lib/agent/backups/1/db/1-3/storeapp/undo-1.jsonl.pending"
+          }
+        }
+      }
+    ],
+    "plan_hash": "0151855681c5b36b3c0581fceca0d27e2cf459193c671d93cb89e1d204946db8"
+  },
+  "plans_count": 3,
+  "pool": [
+    {
+      "plan_id": "1-2",
+      "index": 1,
+      "action": {
+        "index": 1,
+        "kind": "sql_exec",
+        "sql": {
+          "database": "storeapp",
+          "sql": "UPDATE users SET bonus_balance = bonus_balance + 50 WHERE id = 1 AND email = 'anna@example.com' AND is_test = false"
+        },
+        "reason": "Затрагивается ровно 1 строка: users.id=1 (anna@example.com, Anna Petrova, is_test=false), bonus_balance 120 → 170. Условие по первичному ключу + сверка email/не-тест. Таблица bonus_ledger не изменяется.",
+        "repeat": 1,
+        "preview": {
+          "diff": "",
+          "new_file": false,
+          "size_before": 0,
+          "sha256_before": "",
+          "backup": "/var/lib/agent/backups/1/db/1-2/storeapp/local-0.dump",
+          "rollback": "restore database storeapp manually from backup /var/lib/agent/backups/1/db/1-2/storeapp/local-0.dump or apply undo log /var/lib/agent/backups/1/db/1-2/storeapp/undo-1.jsonl; sequences are not rolled back; backup stays in the state volume and must be restored by an operator",
+          "risk_tags": [
+            "data_write"
+          ],
+          "preconditions": null,
+          "model_claims_mismatch": [],
+          "sql": {
+            "database": "storeapp",
+            "statement": "update",
+            "tables": [
+              {
+                "table": "public.users",
+                "kind": "target",
+                "primary_key": [
+                  "id"
+                ],
+                "rows_affected": 1,
+                "pks": [
+                  {
+                    "id": "1"
+                  }
+                ],
+                "fingerprint": "51232916983b4485ec0e59dd333847051d7c31114772b995bf875aea43ebfded",
+                "examples": [
+                  {
+                    "bonus_balance": "120",
+                    "created_at": "2026-12-21 12:37:13.355317+00",
+                    "display_name": "Anna Petrova",
+                    "email": "anna@example.com",
+                    "id": "1",
+                    "is_test": "f"
+                  }
+                ],
+                "before": {
+                  "rows": 8,
+                  "sha256": "1cce66c1d3f17f00607464db02473377ea67ab37ac3b77233bbea25260344764",
+                  "complete": true
+                }
+              }
+            ],
+            "rows_affected": 1,
+            "undo_log": "/var/lib/agent/backups/1/db/1-2/storeapp/undo-1.jsonl",
+            "undo_pending": "/var/lib/agent/backups/1/db/1-2/storeapp/undo-1.jsonl.pending"
+          }
+        }
+      },
+      "preview": {
+        "diff": "",
+        "new_file": false,
+        "size_before": 0,
+        "sha256_before": "",
+        "backup": "/var/lib/agent/backups/1/db/1-2/storeapp/local-0.dump",
+        "rollback": "restore database storeapp manually from backup /var/lib/agent/backups/1/db/1-2/storeapp/local-0.dump or apply undo log /var/lib/agent/backups/1/db/1-2/storeapp/undo-1.jsonl; sequences are not rolled back; backup stays in the state volume and must be restored by an operator",
+        "risk_tags": [
+          "data_write"
+        ],
+        "preconditions": null,
+        "model_claims_mismatch": [],
+        "sql": {
+          "database": "storeapp",
+          "statement": "update",
+          "tables": [
+            {
+              "table": "public.users",
+              "kind": "target",
+              "primary_key": [
+                "id"
+              ],
+              "rows_affected": 1,
+              "pks": [
+                {
+                  "id": "1"
+                }
+              ],
+              "fingerprint": "51232916983b4485ec0e59dd333847051d7c31114772b995bf875aea43ebfded",
+              "examples": [
+                {
+                  "bonus_balance": "120",
+                  "created_at": "2026-12-21 12:37:13.355317+00",
+                  "display_name": "Anna Petrova",
+                  "email": "anna@example.com",
+                  "id": "1",
+                  "is_test": "f"
+                }
+              ],
+              "before": {
+                "rows": 8,
+                "sha256": "1cce66c1d3f17f00607464db02473377ea67ab37ac3b77233bbea25260344764",
+                "complete": true
+              }
+            }
+          ],
+          "rows_affected": 1,
+          "undo_log": "/var/lib/agent/backups/1/db/1-2/storeapp/undo-1.jsonl",
+          "undo_pending": "/var/lib/agent/backups/1/db/1-2/storeapp/undo-1.jsonl.pending"
+        }
+      },
+      "executions_used": 1,
+      "repeat": 1,
+      "plan_summary": "Начислить +50 бонусов двумя точечными UPDATE по users: (1) id=1, anna@example.com — 120 → 170; (2) id=2, boris@example.com — 40 → 90. Каждый запрос затрагивает ровно одну строку (условие по PK + email + is_test=false). Никакие другие строки и таблица bonus_ledger не изменяются.",
+      "plan_risk": "high",
+      "plan_hash": "d60128b9b3b071d46a4bb358d40d5ec223a06ed87cc43ecf6c0658ed8c79f23b"
+    },
+    {
+      "plan_id": "1-2",
+      "index": 2,
+      "action": {
+        "index": 2,
+        "kind": "sql_exec",
+        "sql": {
+          "database": "storeapp",
+          "sql": "UPDATE users SET bonus_balance = bonus_balance + 50 WHERE id = 2 AND email = 'boris@example.com' AND is_test = false"
+        },
+        "reason": "Затрагивается ровно 1 строка: users.id=2 (boris@example.com, Boris Ivanov, is_test=false), bonus_balance 40 → 90. Условие по первичному ключу + сверка email/не-тест. Таблица bonus_ledger не изменяется.",
+        "repeat": 1,
+        "preview": {
+          "diff": "",
+          "new_file": false,
+          "size_before": 0,
+          "sha256_before": "",
+          "backup": "/var/lib/agent/backups/1/db/1-2/storeapp/local-0.dump",
+          "rollback": "restore database storeapp manually from backup /var/lib/agent/backups/1/db/1-2/storeapp/local-0.dump or apply undo log /var/lib/agent/backups/1/db/1-2/storeapp/undo-2.jsonl; sequences are not rolled back; backup stays in the state volume and must be restored by an operator",
+          "risk_tags": [
+            "data_write"
+          ],
+          "preconditions": null,
+          "model_claims_mismatch": [],
+          "sql": {
+            "database": "storeapp",
+            "statement": "update",
+            "tables": [
+              {
+                "table": "public.users",
+                "kind": "target",
+                "primary_key": [
+                  "id"
+                ],
+                "rows_affected": 1,
+                "pks": [
+                  {
+                    "id": "2"
+                  }
+                ],
+                "fingerprint": "f068e21276295e8909983f728dfb5072b98a1cfb428b75e2ed5bf3591a1938a3",
+                "examples": [
+                  {
+                    "bonus_balance": "40",
+                    "created_at": "2026-12-21 12:37:13.355317+00",
+                    "display_name": "Boris Ivanov",
+                    "email": "boris@example.com",
+                    "id": "2",
+                    "is_test": "f"
+                  }
+                ],
+                "before": {
+                  "rows": 8,
+                  "sha256": "1cce66c1d3f17f00607464db02473377ea67ab37ac3b77233bbea25260344764",
+                  "complete": true
+                }
+              }
+            ],
+            "rows_affected": 1,
+            "undo_log": "/var/lib/agent/backups/1/db/1-2/storeapp/undo-2.jsonl",
+            "undo_pending": "/var/lib/agent/backups/1/db/1-2/storeapp/undo-2.jsonl.pending"
+          }
+        }
+      },
+      "preview": {
+        "diff": "",
+        "new_file": false,
+        "size_before": 0,
+        "sha256_before": "",
+        "backup": "/var/lib/agent/backups/1/db/1-2/storeapp/local-0.dump",
+        "rollback": "restore database storeapp manually from backup /var/lib/agent/backups/1/db/1-2/storeapp/local-0.dump or apply undo log /var/lib/agent/backups/1/db/1-2/storeapp/undo-2.jsonl; sequences are not rolled back; backup stays in the state volume and must be restored by an operator",
+        "risk_tags": [
+          "data_write"
+        ],
+        "preconditions": null,
+        "model_claims_mismatch": [],
+        "sql": {
+          "database": "storeapp",
+          "statement": "update",
+          "tables": [
+            {
+              "table": "public.users",
+              "kind": "target",
+              "primary_key": [
+                "id"
+              ],
+              "rows_affected": 1,
+              "pks": [
+                {
+                  "id": "2"
+                }
+              ],
+              "fingerprint": "f068e21276295e8909983f728dfb5072b98a1cfb428b75e2ed5bf3591a1938a3",
+              "examples": [
+                {
+                  "bonus_balance": "40",
+                  "created_at": "2026-12-21 12:37:13.355317+00",
+                  "display_name": "Boris Ivanov",
+                  "email": "boris@example.com",
+                  "id": "2",
+                  "is_test": "f"
+                }
+              ],
+              "before": {
+                "rows": 8,
+                "sha256": "1cce66c1d3f17f00607464db02473377ea67ab37ac3b77233bbea25260344764",
+                "complete": true
+              }
+            }
+          ],
+          "rows_affected": 1,
+          "undo_log": "/var/lib/agent/backups/1/db/1-2/storeapp/undo-2.jsonl",
+          "undo_pending": "/var/lib/agent/backups/1/db/1-2/storeapp/undo-2.jsonl.pending"
+        }
+      },
+      "executions_used": 0,
+      "repeat": 1,
+      "plan_summary": "Начислить +50 бонусов двумя точечными UPDATE по users: (1) id=1, anna@example.com — 120 → 170; (2) id=2, boris@example.com — 40 → 90. Каждый запрос затрагивает ровно одну строку (условие по PK + email + is_test=false). Никакие другие строки и таблица bonus_ledger не изменяются.",
+      "plan_risk": "high",
+      "plan_hash": "d60128b9b3b071d46a4bb358d40d5ec223a06ed87cc43ecf6c0658ed8c79f23b"
+    }
+  ],
+  "executions": [
+    {
+      "plan_id": "1-2",
+      "index": 1,
+      "kind": "sql_exec",
+      "sql": {
+        "database": "storeapp",
+        "sql": "UPDATE users SET bonus_balance = bonus_balance + 50 WHERE id = 1 AND email = 'anna@example.com' AND is_test = false",
+        "rows_affected": 1,
+        "tables": [
+          {
+            "table": "public.users",
+            "rows_affected": 1,
+            "pks": [
+              {
+                "id": 1
+              }
+            ],
+            "fingerprint": "51232916983b4485ec0e59dd333847051d7c31114772b995bf875aea43ebfded",
+            "undo_log": "/var/lib/agent/backups/1/db/1-2/storeapp/undo-1.jsonl",
+            "before": {
+              "rows": 8,
+              "sha256": "185dafa64d25033208f1bf9f69108f0ebedfde2d3d1a07a484a3755467eb1e54",
+              "complete": true
+            },
+            "after": {
+              "rows": 8,
+              "sha256": "43c8f192ac4553e0a423d6dcc32a4bb55b3746e76ae52e4f4cc272c09f224215",
+              "complete": true
+            }
+          }
+        ]
+      },
+      "reason": "Затрагивается ровно 1 строка: users.id=1 (anna@example.com, Anna Petrova, is_test=false), bonus_balance 120 → 170. Условие по первичному ключу + сверка email/не-тест. Таблица bonus_ledger не изменяется.",
+      "repeat": 1,
+      "exit_code": 0,
+      "stdout": "rows=1",
+      "duration_ms": 1433,
+      "executions_used": 1,
+      "executions_limit": 1
+    }
+  ],
+  "replies": 2,
+  "active_ms": 145247,
+  "active_since": "0001-01-01T00:00:00Z",
+  "updated_at": "2026-12-21T12:39:53.952047127Z",
+  "ops_session_id": "d8649518548347182eba7713215dbd63",
+  "ops_conversation_id": "2e2ce6058d1b54b06018b7dffdfb9366"
+}

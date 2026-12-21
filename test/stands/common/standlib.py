@@ -102,7 +102,7 @@ MUTATING_SYSTEMCTL = re.compile(
 )
 MUTATING_FILE_COMMAND = re.compile(
     r"(?:^|[;&|]\s*)(?:sudo\s+(?:-\S+\s+)*)?"
-    r"(?:sed\s+[^\n;|&]*\s-i(?:\.\S*)?\b|perl\s+[^\n;|&]*\s-pi\b|tee\b|cp\b|mv\b|rm\b|install\b|truncate\b)"
+    r"(?:sed\s+[^\n;|&]*\s-i(?:\.\S*)?\b|perl\s+[^\n;|&]*\s-pi\b|tee\b|cp\b|mv\b|rm\b|install\b|truncate\b|mkdir\b|chmod\b|chown\b|chgrp\b)"
 )
 
 
