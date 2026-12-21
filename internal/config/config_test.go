@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"maps"
 	"os"
 	"path/filepath"
@@ -53,11 +54,15 @@ func TestDefaults(t *testing.T) {
 	if cfg.PlanPoolResetOnNewPlan || cfg.DisableAskUser || cfg.WatcherEnabled {
 		t.Fatalf("bool defaults = %+v", cfg)
 	}
-	if cfg.WatcherInterval.Duration() != 60*time.Second || cfg.WatcherCooldown.Duration() != 15*time.Minute ||
-		cfg.WatcherDiskPercent != 90 || cfg.WatcherCertMinDays != 14 ||
-		cfg.WatcherBackupMaxAge.Duration() != 48*time.Hour || cfg.WatcherHTTPSPort != 443 ||
-		len(cfg.WatcherBackupDirs) != 1 || cfg.WatcherBackupDirs[0] != "/var/backups" {
+	if cfg.WatcherInterval.Duration() != 15*time.Minute || cfg.WatcherCooldown.Duration() != 15*time.Minute ||
+		cfg.WatcherRunsMax != 100 || cfg.MetricsHTTPSPort != 443 ||
+		len(cfg.MetricsBackupDirs) != 1 || cfg.MetricsBackupDirs[0] != "/var/backups" {
 		t.Fatalf("watcher defaults = %+v", cfg)
+	}
+	if cfg.WatcherKeepConversation || cfg.WatcherContextMaxMessages != 40 ||
+		cfg.WatcherMaxTurns != 8 || cfg.WatcherMaxToolCalls != 20 ||
+		cfg.WatcherMaxDuration.Duration() != 2*time.Minute {
+		t.Fatalf("watcher check defaults = %+v", cfg)
 	}
 	if cfg.Sandbox.Python != "python3" || len(cfg.Sandbox.ReadDirs) == 0 ||
 		len(cfg.Sandbox.ReadFiles) == 0 || len(cfg.Sandbox.ReadWriteFiles) == 0 ||
@@ -88,13 +93,14 @@ func TestLoadUnlimitedAndDerivedPaths(t *testing.T) {
 		"plans_per_task":-1,"verify_rounds":-1,"plan_max_actions":-1,
 		"plan_add_batch_max":-1,"plan_add_calls_max":-1,"plan_action_repeat_max":-1,
 		"script_max_lines":-1,"replies":-1,"session_max_turns":-1,"session_max_tool_calls":-1,
-		"gate_rules":""
+		"watcher_max_turns":-1,"watcher_max_tool_calls":-1,"gate_rules":""
 	}`)
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.PlansPerTask != -1 || cfg.VerifyRounds != -1 || cfg.Replies != -1 || cfg.SessionMaxTurns != -1 {
+	if cfg.PlansPerTask != -1 || cfg.VerifyRounds != -1 || cfg.Replies != -1 ||
+		cfg.SessionMaxTurns != -1 || cfg.WatcherMaxTurns != -1 || cfg.WatcherMaxToolCalls != -1 {
 		t.Fatalf("unlimited values lost: %+v", cfg)
 	}
 	if cfg.ControlSocket != "/tmp/state/control.sock" {
@@ -424,12 +430,9 @@ func TestLoadRejectsInvalidWatcherConfig(t *testing.T) {
 		body  string
 		field string
 	}{
-		{"disk percent zero", `{"model":"m","pool":"p","watcher_disk_percent":0}`, "watcher_disk_percent"},
-		{"cert min days negative", `{"model":"m","pool":"p","watcher_cert_min_days":-1}`, "watcher_cert_min_days"},
-		{"https port", `{"model":"m","pool":"p","watcher_https_port":70000}`, "watcher_https_port"},
-		{"expected port", `{"model":"m","pool":"p","watcher_expected_ports":[70000]}`, "watcher_expected_ports"},
-		{"relative backup dir", `{"model":"m","pool":"p","watcher_backup_dirs":["backups"]}`, "watcher_backup_dirs"},
-		{"zero backup age", `{"model":"m","pool":"p","watcher_backup_max_age":"0s"}`, "watcher_backup_max_age"},
+		{"https port", `{"model":"m","pool":"p","metrics_https_port":70000}`, "metrics_https_port"},
+		{"relative backup dir", `{"model":"m","pool":"p","metrics_backup_dirs":["backups"]}`, "metrics_backup_dirs"},
+		{"zero runs max", `{"model":"m","pool":"p","watcher_runs_max":0}`, "watcher_runs_max"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := Load(writeConfig(t, tc.body))
@@ -437,5 +440,74 @@ func TestLoadRejectsInvalidWatcherConfig(t *testing.T) {
 				t.Fatalf("Load error = %v, want field %q", err, tc.field)
 			}
 		})
+	}
+}
+
+func TestWatcherCheckConfigValidation(t *testing.T) {
+	path := writeConfig(t, `{
+		"model":"m","pool":"p","watcher_enabled":true,"watcher_interval":"30s",
+		"watcher_keep_conversation":true,"watcher_context_max_messages":12,
+		"watcher_max_turns":5,"watcher_max_tool_calls":15,"watcher_max_duration":"90s"
+	}`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.WatcherInterval.Duration() != 30*time.Second || !cfg.WatcherKeepConversation ||
+		cfg.WatcherContextMaxMessages != 12 || cfg.WatcherMaxTurns != 5 ||
+		cfg.WatcherMaxToolCalls != 15 || cfg.WatcherMaxDuration.Duration() != 90*time.Second {
+		t.Fatalf("watcher check config = %+v", cfg)
+	}
+	for _, tc := range []struct {
+		name  string
+		body  string
+		field string
+	}{
+		{"zero max turns", `{"model":"m","pool":"p","watcher_max_turns":0}`, "watcher_max_turns"},
+		{"negative max tool calls", `{"model":"m","pool":"p","watcher_max_tool_calls":-2}`, "watcher_max_tool_calls"},
+		{"zero context messages", `{"model":"m","pool":"p","watcher_context_max_messages":0}`, "watcher_context_max_messages"},
+		{"negative duration", `{"model":"m","pool":"p","watcher_max_duration":"-1s"}`, "watcher_max_duration"},
+		{"zero interval", `{"model":"m","pool":"p","watcher_interval":"0s"}`, "watcher_interval"},
+		{"short interval", `{"model":"m","pool":"p","watcher_interval":"500ms"}`, "watcher_interval"},
+		{"long interval", `{"model":"m","pool":"p","watcher_interval":"25h"}`, "watcher_interval"},
+		{"sub-ms max duration", `{"model":"m","pool":"p","watcher_max_duration":"500us"}`, "watcher_max_duration"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, tc.body))
+			if err == nil || !strings.Contains(err.Error(), tc.field) {
+				t.Fatalf("Load error = %v, want field %q", err, tc.field)
+			}
+		})
+	}
+}
+
+func TestExampleConfigLoadsWithDocumentedWatcherKeys(t *testing.T) {
+	path := filepath.Join("..", "..", "config.example.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Пример должен перечислять все ключи Config и разбираться строгим Load.
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.WatcherInterval.Duration() != 15*time.Minute ||
+		cfg.WatcherMaxTurns != 8 || cfg.WatcherMaxToolCalls != 20 ||
+		cfg.WatcherMaxDuration.Duration() != 2*time.Minute ||
+		cfg.WatcherContextMaxMessages != 40 || cfg.WatcherKeepConversation {
+		t.Fatalf("example watcher config = %+v", cfg)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{
+		"watcher_interval", "watcher_keep_conversation", "watcher_context_max_messages",
+		"watcher_max_turns", "watcher_max_tool_calls", "watcher_max_duration",
+	} {
+		if _, ok := raw[key]; !ok {
+			t.Errorf("config.example.json missing key %q", key)
+		}
 	}
 }

@@ -225,55 +225,97 @@ func runServeOn(ctx context.Context, cfgPath string, logger *slog.Logger, listen
 	if err != nil {
 		return noteSetupFailure(err)
 	}
+	recorder, err := journal.NewRecorder(writer, outputs)
+	if err != nil {
+		return noteSetupFailure(err)
+	}
+	metricsCollector, err := watcher.NewMetricsCollector(watcher.MetricsOptions{
+		Reader:     sshTarget,
+		Classifier: reloader,
+		Recorder:   recorder,
+		Logger:     logger,
+		Timeout:    cfg.CommandTimeout.Duration(),
+		OutputCap:  cfg.ReadOutputCap,
+		HTTPSPort:  cfg.MetricsHTTPSPort,
+		BackupDirs: cfg.MetricsBackupDirs,
+	})
+	if err != nil {
+		return noteSetupFailure(err)
+	}
+	runStore, err := watcher.NewFileRunStore(
+		filepath.Join(cfg.StateDir, "watcher-runs"), cfg.WatcherRunsMax)
+	if err != nil {
+		return noteSetupFailure(err)
+	}
+	adminStore, err := orchestrator.OpenAdminStore(
+		filepath.Join(cfg.StateDir, "admin.json"), orchestrator.AdminMetricsHistoryLimit)
+	if err != nil {
+		return noteSetupFailure(err)
+	}
+	var observer *watcher.Watcher
+	var watcherControl orchestrator.AdminWatcherControl
 	if cfg.WatcherEnabled {
-		recorder, err := journal.NewRecorder(writer, outputs)
+		watcherBudget, err := orchestrator.WatcherBudget(cfg)
 		if err != nil {
-			return noteSetupFailure(err)
+			return err
 		}
-		probe, err := watcher.NewProbe(watcher.ProbeOptions{
-			Reader:          sshTarget,
-			Classifier:      reloader,
-			Recorder:        recorder,
-			Logger:          logger,
-			Timeout:         cfg.CommandTimeout.Duration(),
-			OutputCap:       cfg.ReadOutputCap,
-			HTTPSPort:       cfg.WatcherHTTPSPort,
-			ExpectedPorts:   cfg.WatcherExpectedPorts,
-			DiskUsedPercent: cfg.WatcherDiskPercent,
-			CertMinDays:     cfg.WatcherCertMinDays,
-			BackupMaxAge:    cfg.WatcherBackupMaxAge.Duration(),
-			BackupDirs:      cfg.WatcherBackupDirs,
-		})
-		if err != nil {
-			return noteSetupFailure(err)
-		}
-		observer, err := watcher.New(watcher.Options{
-			Probe:     probe,
-			Creator:   service,
-			Agent:     coreService,
-			Providers: providers,
-			Budget:    budget,
-			Language:  cfg.Language,
+		observer, err = watcher.New(watcher.Options{
+			Creator:     service,
+			Agent:       coreService,
+			Providers:   providers,
+			Classifier:  reloader,
+			Reader:      sshTarget,
+			Recorder:    recorder,
+			Memory:      mem,
+			Host:        env.TargetSSHHost,
+			MemoryNotes: cfg.MemoryNotes,
+			Budget:      watcherBudget,
+			Language:    cfg.Language,
 			Limits: watcher.Limits{
 				ReadOutputCap:     cfg.ReadOutputCap,
 				CommandTimeout:    cfg.CommandTimeout.Duration(),
 				CommandTimeoutMax: cfg.CommandTimeoutMax.Duration(),
 			},
-			StatePath: filepath.Join(cfg.StateDir, "watcher-state.json"),
-			Cooldown:  cfg.WatcherCooldown.Duration(),
-			Interval:  cfg.WatcherInterval.Duration(),
-			Logger:    logger,
+			StatePath:          filepath.Join(cfg.StateDir, "watcher-state.json"),
+			Cooldown:           cfg.WatcherCooldown.Duration(),
+			Interval:           cfg.WatcherInterval.Duration(),
+			KeepConversation:   cfg.WatcherKeepConversation,
+			ContextMaxMessages: cfg.WatcherContextMaxMessages,
+			Conversations:      engineStore,
+			Runs:               runStore,
+			Logger:             logger,
 		})
 		if err != nil {
 			return noteSetupFailure(err)
 		}
+		watcherControl = observer
+	}
+	adminService, err := orchestrator.NewAdminService(orchestrator.AdminOptions{
+		Tasks:       service,
+		TaskRepo:    tasks,
+		Sessions:    engineStore,
+		Gate:        reloader,
+		Metrics:     metricsCollector,
+		Watcher:     watcherControl,
+		WatcherRuns: runStore,
+		Memory:      mem,
+		Store:       adminStore,
+		Config:      cfg,
+		JournalPath: cfg.JournalPath,
+		TargetHost:  env.TargetSSHHost,
+		Logger:      logger,
+	})
+	if err != nil {
+		return noteSetupFailure(err)
+	}
+	if observer != nil {
 		go func() {
 			if err := observer.Run(ctx); err != nil {
 				logger.Error("watcher stopped with error", "error", err)
 			}
 		}()
 	}
-	return serveListeners(ctx, cfg.ControlSocket, listenWeb, service, logger)
+	return serveListeners(ctx, cfg.ControlSocket, listenWeb, service, adminService, logger)
 }
 
 func serveListeners(
@@ -281,6 +323,7 @@ func serveListeners(
 	socketPath string,
 	webAddr string,
 	service *orchestrator.Service,
+	admin *orchestrator.AdminService,
 	logger *slog.Logger,
 ) error {
 	if err := prepareControlSocket(socketPath); err != nil {
@@ -306,7 +349,7 @@ func serveListeners(
 	api := control.NewHandler(service, control.Options{})
 	servers := []*http.Server{
 		{Handler: api},
-		{Handler: web.NewHandler(service, api)},
+		{Handler: web.NewHandler(service, api, admin)},
 	}
 	listeners := []net.Listener{unixListener, webListener}
 	names := []string{"control", "web"}

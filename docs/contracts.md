@@ -59,15 +59,17 @@
 | `tool_rate_per_second` | `50` | `core.LoopConfig.ToolRatePerSecond` (дефолт ядра — 5) |
 | `tool_rate_burst` | `10` | `core.LoopConfig.ToolRateBurst` (дефолт ядра — 1) |
 | `extra_turns` | `2` | `core.LoopConfig.ExtraTurns` |
-| `watcher_enabled` | `false` | включить watcher: детерминированную read-only пробу и LLM-сессию с вердиктом `internal/agents/watcher` |
-| `watcher_interval` | `60s` | интервал тиков watcher; только положительная Go duration |
-| `watcher_cooldown` | `15m` | окно дедупликации симптома по fingerprint; только положительная Go duration |
-| `watcher_disk_percent` | `90` | порог заполнения ФС для симптома `disk-usage` (`1..100`) |
-| `watcher_cert_min_days` | `14` | минимальный остаток дней TLS-сертификата; меньше — симптом `https-cert-expiring` |
-| `watcher_backup_max_age` | `48h` | максимальный возраст самого свежего файла бэкапа; только положительная Go duration |
-| `watcher_backup_dirs` | `["/var/backups"]` | каталоги для проверки свежести бэкапов; clean абсолютные пути |
-| `watcher_expected_ports` | `[]` | TCP-порты, отсутствие LISTEN на которых — симптом `port-missing` |
-| `watcher_https_port` | `443` | порт HTTPS-пробы (`1..65535`); проверяется только если порт слушается |
+| `watcher_enabled` | `false` | включить watcher: периодическую LLM-проверку сервера с заметками и вердиктом `internal/agents/watcher` |
+| `watcher_interval` | `15m` | интервал тиков watcher; Go duration `1s..24h` (тот же диапазон у админского override) |
+| `watcher_cooldown` | `15m` | окно подавления фоновых тиков после созданной задачи; только положительная Go duration |
+| `watcher_keep_conversation` | `false` | вести один диалог watcher между тиками (при `true` `conversation_id` хранится в `watcher-state.json`); при `false` каждый тик — новая эфемерная сессия |
+| `watcher_context_max_messages` | `40` | порог числа сообщений диалога watcher, после которого перед тиком выполняется сжатие в заметки; положительное число |
+| `watcher_max_turns` | `8` | `core.Budget.MaxTurns` watcher-сессии; `-1` — сентинел `math.MaxInt32` |
+| `watcher_max_tool_calls` | `20` | `core.Budget.MaxToolCalls` watcher-сессии; `-1` — `math.MaxInt32` |
+| `watcher_max_duration` | `2m` | `core.Budget.MaxDurationMillis` watcher-сессии; только положительная Go duration |
+| `watcher_runs_max` | `100` | сколько последних прогонов watcher хранить в архиве админки; положительное число |
+| `metrics_https_port` | `443` | порт HTTPS для пассивного сбора метрик (`1..65535`); проверяется только если порт слушается |
+| `metrics_backup_dirs` | `["/var/backups"]` | каталоги для пассивного сбора свежести бэкапов; clean абсолютные пути |
 | `db_default_host` | `""` | host PostgreSQL по умолчанию (`""` — локальный сокет psql); непустой обязан входить в `db_allowed_hosts` |
 | `db_default_port` | `0` | порт по умолчанию; `0` — не передавать `-p`; `0..65535` |
 | `db_default_database` | `postgres` | база по умолчанию для `db_connect`/`db_query`; простое имя `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$` без `..` |
@@ -113,19 +115,51 @@
 - `plans_per_task`, `verify_rounds`, `plan_max_actions`, `plan_add_batch_max`,
   `plan_add_calls_max`, `plan_action_repeat_max`, `script_max_lines`, `replies` — целочисленные
   лимиты приложения, `-1` значит «без лимита». `task_timeout` — активное время задачи, только
-  положительная Go duration. `watcher_*`: интервал, cooldown и возраст бэкапа — положительные
-  длительности, проценты/дни/порты и пути валидируются при старте; состояние watcher лежит в
-  `<state_dir>/watcher-state.json` (`0600`).
+  положительная Go duration. `watcher_*`: интервал — `1s..24h`, cooldown и `watcher_max_duration`
+  — положительные длительности (`watcher_max_duration` не меньше `1ms`); `watcher_context_max_messages`
+  и `watcher_runs_max` — положительные числа; `watcher_max_turns`/`watcher_max_tool_calls` — `-1`
+  или положительные; порты и пути метрик валидируются при старте; состояние watcher лежит в
+  `<state_dir>/watcher-state.json` (`0600`, атомарная запись); архив прогонов — в
+  `<state_dir>/watcher-runs/` (`index.json` + `runs/<id>.json`, `0600`); настройка паузы,
+  override интервала и история наблюдений админки — в `<state_dir>/admin.json` (`0600`).
 
-Watcher (`internal/agents/watcher`): тикер раз в `watcher_interval` выполняет детерминированную
-read-only пробу через гейт и `target.Reader` без модели. При новых симптомах вне `watcher_cooldown`
-запускается эфемерная сессия ядра agentygo (`FrontID: agent`, `UserID: duty`, `Ephemeral: true`,
-`DisableAskUser: true`, системный промпт из `watcher_system.tmpl`, сообщение из `watcher_task.tmpl`,
-бюджет `session_max_*`) с тулами `bash` (read-only, `actor: watcher`, `task: "0"`) и
-тулом вердикта `submit_verdict` (`ok`, `summary`, `task`). `ok: false` требует непустой `task` и
-создаёт ровно одну задачу через `TaskService.Create`; `ok: true` задачу не создаёт. Любой вердикт
-обновляет fingerprint в `<state_dir>/watcher-state.json`; ошибка запуска/сессии, ошибка создания
-задачи или отсутствие вердикта состояние не обновляют. На нормальном сервере модель не вызывается.
+Watcher (`internal/agents/watcher`): при `watcher_enabled: true` тикер раз в эффективный интервал
+(дефолт `15m`, админский override `1s..24h` без рестарта) запускает LLM-сессию проверки сервера
+(`FrontID: agent`, `UserID: duty`, системный промпт из `watcher_system.tmpl` с индексом заметок
+как недоверенными данными, сообщение из `watcher_task.tmpl`, отдельный бюджет `watcher_max_*` с
+общими `model`/`pool`, `DisableAskUser: true`). Модель сама выбирает read-команды через
+read-only `bash` (общий гейт, `ReadGuard`, журнал `actor: watcher`, `task: "0"`), тулы заметок
+`note_list`/`note_read`/`note_write` и `submit_verdict` (`ok`, `summary`, `task`). `ok: false`
+требует непустой `task` и создаёт ровно одну задачу через `TaskService.Create`, после чего
+`cooldown_until = now + watcher_cooldown` подавляет фоновые тики без LLM; `ok: true` задачу не
+создаёт. В коде нет зашитого списка команд или симптомов для запуска модели: единственный триггер —
+тик или ручной запуск из админки (`POST /api/admin/watcher/run`: вне cooldown/интервала, даже на
+паузе, не отменяется обрывом HTTP-соединения и ограничен тем же бюджетом). Ошибка запуска/сессии, ошибка создания задачи, исчерпание бюджета или отсутствие
+вердикта задача не создают и увеличивают счётчик ошибок; последний вердикт, проверка, cooldown и
+`conversation_id` хранятся в `<state_dir>/watcher-state.json`.
+При `watcher_keep_conversation: false` каждая проверка — новая эфемерная сессия
+(`Ephemeral: true`, без диалога); при `true` — обычная сессия с сохранённым `conversation_id`
+(первый тик создаёт диалог). Перед тиком при `watcher_keep_conversation: true` и размере истории
+`>= watcher_context_max_messages` выполняется сессия сжатия в том же диалоге с тулами только
+заметок (без `bash` и вердикта): модель переносит важное в заметки, после успеха
+`conversation_id` очищается и проверка идёт в новом диалоге, старый файл остаётся в
+`engine/conversations`; ошибка сжатия — счётчик ошибок и пропуск тика без сброса диалога.
+Каждая проверка и каждое сжатие сохраняются в архив прогонов `<state_dir>/watcher-runs/`:
+`index.json` хранит сводки (`id`, `kind` check/compaction, `trigger` tick/manual/auto, время,
+`status`, `error`, вердикт, задачу, `conversation_id`, `session_id`, турны/вызовы/токены/стоимость,
+записанные заметки), а `runs/<id>.json` — полный прогон с системным промптом, пользовательским
+сообщением и транскриптом (роли, текст, вызовы тулов с аргументами, результаты/ошибки). Архив
+ограничен `watcher_runs_max` (старые прогоны и их файлы удаляются), сжатые/ошибочные прогоны
+сохраняются наравне с успешными, ошибка записи архива только логируется и не валит тик.
+Пассивный сбор метрик сервера (`MetricsCollector.Collect`) выполняет простые read-команды через
+общий гейт и `target.Reader` (журнал `actor: system`, `task: "0"`): loadavg, uptime, память, `df`,
+упавшие юниты, слушающие порты, HTTPS/сертификат, бэкапы, OOM; порогов, симптомов и
+fingerprint-ов нет, в решениях watcher он не участвует и запускается вручную из админки
+(`POST /api/admin/metrics/collect`). Watcher отдаёт `Snapshot` без
+ожидания LLM-сессии (интервалы, `cooldown_until`, `conversation_id`, последний вердикт и счётчики
+тиков/проверок/задач/ok-вердиктов/ошибок/заметок/компактаций), поддерживает `SetPaused`
+(пауза пропускает тик без LLM, команд и изменения состояния), `SetInterval`, `ResetCooldown` и
+`RunNow`.
 - Пути по умолчанию: журнал, состояние, сокет и файл правил вычисляются от `state_dir`.
 - Пример конфига в репозитории — `config.example.json` в корне; в образ он кладётся как
   `/etc/agent/config.json`.
@@ -149,16 +183,17 @@ read-only пробу через гейт и `target.Reader` без модели.
   `service.RegisterFront("agent")`.
 - `WrapUpPrompt` — текст шаблона `wrap_up.tmpl` из `internal/prompts`.
 - `timeout_millis` провайдерных тулов: константа объявления тула `> 0` у `bash`, `run_script`,
-  `remember`, `read_ops_session`, `submit_verdict` (ops/verify/watcher). `TimeoutMillis == 0` валит старт сессии ядра, `< 0` значит «без ограничения», поэтому
+  `remember`, `read_ops_session`, `submit_verdict` и watcher-тулов `note_list`/`note_read`/`note_write` (ops/verify/watcher). `TimeoutMillis == 0` валит старт сессии ядра, `< 0` значит «без ограничения», поэтому
   правило `> 0`. У control-тулов (`start_plan`, `add_actions`, `finish_plan`, `execute_plan_action`,
   `ask_user`) таймаут не объявляется: свой таймаут исполнения действия проверяет код.
 - `agent.Dependencies.Guard` — `agent.NilGuard{}`.
 - Опции сессии: `DisableAskUser` для ops равен `disable_ask_user` (дефолт `false`), для verify и
-  watcher — всегда `true`; сессия watcher эфемерная (`Ephemeral: true`, без диалога и истории);
-  снимок — в `SessionState.Options`.
+  watcher — всегда `true`; сессия watcher эфемерная (`Ephemeral: true`) при
+  `watcher_keep_conversation: false`, иначе ведёт диалог с сохранённым `conversation_id`; сессия
+  сжатия идёт в том же диалоге с тулами только заметок; снимок опций — в `SessionState.Options`.
 - `internal/prompts` (`*.tmpl`, `embed`) — обязательное место для текстов, которые задают
   поведение модели и правятся при обкатке до релиза: системные промпты `ops`, `verify` и
-  `watcher`, сообщение пробы watcher, текст
+  `watcher`, сообщение тика и сжатия watcher, индекс заметок, текст
   `WrapUpPrompt`, текст перезапуска verify, описания всех тулов, маркер недоверенного содержимого
   `<untrusted-data>`. Литерал такого текста в коде — ошибка (проверяется тестом).
   Короткие утилитарные тексты — однострочные отказы и ошибки тула, возвращаемые модели, и строки
@@ -306,6 +341,18 @@ POST   /tasks/{id}/reply       {"text": "..."}      -> 200 | 409
 GET    /tasks/{id}/events                           -> text/event-stream
 GET    /tasks/{id}/events/history                   -> {"events":[{id,...},...]} история в памяти
 GET    /                                          -> веб-интерфейс (только TCP-слушатель)
+GET    /admin                                     -> техническая админ-страница (только TCP)
+GET    /api/admin/state                           -> снимок состояния админки (JSON)
+GET    /api/admin/chats/{id}                      -> история диалога агента (JSON)
+GET    /api/admin/watcher/runs/{id}               -> полный прогон watcher (JSON)
+POST   /api/admin/metrics/collect                 -> пассивный сбор простых метрик сервера (без модели и задачи)
+POST   /api/admin/watcher/paused                  {"paused": bool} -> пауза/возобновление
+POST   /api/admin/watcher/cooldown/reset          -> сброс cooldown
+POST   /api/admin/watcher/interval                {"interval": "30s"} (пусто — дефолт конфига) -> {"ok": true}
+POST   /api/admin/watcher/run                     -> {"ok": true, "created": bool, "task_id"?: "..."}
+POST   /api/admin/notes/delete                    {"scope","host","name"} | {"key": "..."} -> {"ok": true} | 404
+POST   /api/admin/gate/check                      {"command": "..."} -> {class, rule, cause}
+POST   /api/admin/gate/reload                     -> {warnings, last_error}
 ```
 
 ## Тулы
@@ -314,7 +361,8 @@ GET    /                                          -> веб-интерфейс (
 `ask_user`, `execute_plan_action`, `run_script`, `remember`, `db_connect`, `db_query` (при
 `disable_ask_user: true` — девять, без `ask_user`); у verify — ровно пять: `bash` (только
 чтение), `read_ops_session`, `run_script`, `submit_verdict`, `db_query` (только чтение); у
-watcher — ровно два: `bash` (только чтение) и `submit_verdict` (вердикт watcher, не control-тул).
+watcher — ровно пять: `bash` (только чтение), `note_list`, `note_read`, `note_write` и `submit_verdict`
+(вердикт watcher, не control-тул); сессия сжатия watcher получает только `note_list`/`note_read`/`note_write`.
 `db_connect` доступен только ops. Схема аргументов строгая (`jsonschema/v6`): лишнее поле —
 ошибка валидации до исполнения.
 
@@ -325,7 +373,7 @@ control-тулы (`core.ToolDef.Control: true`). `Control` — признак о
 вызовов турна и после всех провайдерных тулов; паркует только один control-тул за турн, парковка
 применяется после цикла. Поэтому `start_plan`/`add_actions`/`finish_plan` в одном турне идут в
 порядке, написанном моделью, а несколько `execute_plan_action` в одном турне исполняются по одному
-в порядке вызовов. Провайдерные тулы (`bash`, `run_script`, `remember`) объявляют
+в порядке вызовов. Провайдерные тулы (`bash`, `run_script`, `remember`, `note_list`, `note_read`, `note_write`) объявляют
 `timeout_millis > 0` и получают Loop-лимит частоты; они могут исполняться параллельно.
 `Interaction.ID` тул не задаёт: ядро назначает его по id вызова тула.
 
@@ -380,12 +428,31 @@ submit_verdict        args {"ok": bool, "checks": [{"name": string, "expected": 
                               "remarks": string,
                               "outcome"?: "passed"|"failed"|"unachievable"|"refused"}
                       result {"accepted": bool}
+note_list             args {"scope"?: "server"|"global"}
+                      result {"notes": [{"name": string, "scope": "server"|"global",
+                                         "host"?: string, "description": string, "updated": RFC3339}]}
+note_read             args {"name": string, "scope"?: "server"|"global"}
+                      result {"name": string, "scope": "server"|"global", "host"?: string,
+                              "description": string, "text": string, "updated": RFC3339}
+note_write            args {"name": string, "description": string, "text": string,
+                              "scope"?: "server"|"global"}
+                      result {"stored": bool, "name": string, "scope": "server"|"global",
+                              "host"?: string, "updated": RFC3339}
 ```
 
 `submit_verdict` в watcher-сессии имеет другую схему (это не verify-вердикт):
 `args {"ok": bool, "summary": string, "task"?: string}` → `result {"accepted": bool, "created": bool, "task_id"?: string}`.
 При `ok: false` непустой `task` обязателен и передаётся в `TaskService.Create` (ровно один раз);
 при `ok: true` `task` должен отсутствовать и задача не создаётся; `summary` непустой и короткий.
+Тулы заметок watcher: `name` — slug `^[a-z0-9][a-z0-9._-]{0,63}$`, `description` — непустая строка
+до 200 символов, `text` непустой и обрезается до `memory_note_max_bytes`; `scope` по умолчанию
+`server` (`host` текущего сервера), явно `global` — без host. `note_write` пишет запись с
+`source: "tool"`, `task: "0"` и полностью заменяет заметку с тем же `(scope, host, name)`
+(append-only upsert); `note_read` без `scope` ищет сначала пул сервера, затем `global`, а при
+промахе возвращает ошибку со списком доступных имён; `note_list` возвращает индекс (сервер, затем
+`global`) не больше `memory_notes` записей. Схемы строгие (лишние поля отклоняются схемой);
+мутирующих тулов и доступа к конфигу/правилам у watcher нет, вызовы тулов заметок пишутся в
+`slog` и не меняют журнал задач.
 
 Правила значений:
 
@@ -1006,8 +1073,9 @@ POST /ui/tasks                      форма text -> Create
 POST /ui/tasks/{id}/approve         форма note -> Approve
 POST /ui/tasks/{id}/reject          форма reason -> Reject (required в форме; пустую причину отклоняет служба)
 POST /ui/tasks/{id}/reply           форма text -> Reply
-GET  /static/tokens.css, app.css, i18n.js, theme.js, list.js, app.js, trace.js, favicon.svg
-                                    встроенная статика
+GET  /admin                         техническая админ-страница (см. раздел «Админка»)
+GET  /static/tokens.css, app.css, admin.css, i18n.js, theme.js, list.js, app.js, trace.js,
+     admin.js, favicon.svg          встроенная статика
 ```
 
 Статика локальная: внешних шрифтов, CDN и сетевых запросов нет. Тема оформления — дневная
@@ -1052,21 +1120,112 @@ GET  /static/tokens.css, app.css, i18n.js, theme.js, list.js, app.js, trace.js, 
 live-история пуста, а состояние задачи, план, вердикт, `usage` и журнал команд остаются на volume.
 При `done`/`failed` поток закрывается, список обновляется по кнопке и опросом.
 
-## Память и мост скрипта
+## Админка
 
-`<state volume>/memory/notes.jsonl` — одна запись в строке:
+Админка — часть существующего веб-канала (`internal/channel/web` + `orchestrator`), без нового
+контейнера, образа или внешних зависимостей. Страница `/admin` отдаёт встроенный HTML-каркас с
+вкладками Overview/Watcher/Journal/Data, статикой `admin.js`/`admin.css` и переводами RU/EN из
+общего `i18n.js`; тема оформления общая с консолью задач. Маршруты и JSON:
 
-```json
-{"ts":"<RFC3339>","source":"tool"|"code","scope":"global"|"server","host":"<TARGET_SSH_HOST>","task":"7","text":"..."}
+```
+GET  /admin                               HTML-каркас админки
+GET  /api/admin/state                     AdminState: задачи, расход, конфиг, гейт, watcher, метрики, журнал, чаты, память
+GET  /api/admin/chats/{id}                AdminChat: сообщения диалога ops/verify по conversation id из задач
+GET  /api/admin/watcher/runs/{id}         AdminWatcherRunDetail: полный прогон watcher с промптами и транскриптом
+POST /api/admin/metrics/collect           пассивный сбор простых метрик сервера -> AdminObservation
+POST /api/admin/watcher/paused            {"paused": bool} -> {"ok": true, "paused": bool}
+POST /api/admin/watcher/cooldown/reset    -> {"ok": true}
+POST /api/admin/watcher/interval          {"interval": "30s"} (пусто — дефолт) -> {"ok": true}
+POST /api/admin/watcher/run               ручной тик watcher -> AdminWatcherRun {"ok", "created", "task_id"?}
+POST /api/admin/notes/delete              {"scope","host","name"} | {"key": "..."} -> {"ok": true} | 404
+POST /api/admin/gate/check                {"command": "..."} -> {"class", "rule", "cause"}
+POST /api/admin/gate/reload               перечитывание правил/политики гейта -> AdminGateState
 ```
 
-Два пула заметок: общие (`scope: "global"`, `host` пустой) и заметки к серверу (`scope: "server"`,
-`host` — адрес сервера из `TARGET_SSH_HOST`). `remember` пишет `scope: "server"` по умолчанию
-(`scope: "global"` — явно); `text` обрезан до `memory_note_max_bytes`. `source: code` пишет наш код:
-замечания отклонённого вердикта, отказы гейта и ошибки исполнителя — в пул сервера задачи; сбои
-конфигурации и привязки сессии — в общий пул. При старте ops-сессии на сервере `host` читаются
-новейшие заметки: сначала пул этого сервера, затем общий, всего не больше `memory_notes` записей;
-остальные остаются на диске. Повреждённый файл — старт без памяти и предупреждение в лог.
+- `AdminState` (`orchestrator`): `now`, `target_host` (единственный target из
+  `TARGET_SSH_HOST`; переключение сервера не поддерживается, UI только показывает его), `tasks`
+  (`counts` по состояниям, `usage` — сумма `usage` задач, последние 100 задач), `watcher`
+  (`enabled`, `paused`, эффективный `interval`, `default_interval`, `interval_override`,
+  `cooldown`, `cooldown_until`, `keep_conversation`, `conversation_id`,
+  `conversation_messages`, `last_check_at`, `last_verdict`, индекс именованных заметок `notes`,
+  архив прогонов `runs` (сводки от новых к старым, до `watcher_runs_max`) и `runs_error`, счётчики
+  `ticks`/`checks`/`tasks_created`/`ok_checks`/`errors`/`notes`/`compactions` и `last_error`),
+  `metrics` (последнее наблюдение и история), `journal` (последние 200 событий файла,
+  `total`, `error` при ошибке чтения), `chats` (список диалогов из задач: `task`, `task_text`,
+  `state`, `kind` ops/verify, `conversation_id`, `updated_at`; полная история в state не
+  загружается), `memory` (эффективные заметки всех хостов и global через `memory.Store.AllNotes`: `ts`,
+  `updated`, `source`, `scope`, `host`, `task`, `name`, `description`, `text`, `key`;
+  `memory_error`), `gate` (`warnings`, `last_error`), `config` — JSON-снимок `config.Config` без
+  секретов окружения. Ошибка чтения журнала/памяти/чатов отдаётся полем и не валит страницу.
+- `AdminWatcherControl`: `Snapshot`, `SetPaused`, `ResetCooldown()`, `SetInterval(time.Duration)` и
+  `RunNow(ctx)`; интервал проверяется `1s..24h`, пустое значение сбрасывает override к дефолту
+  `watcher_interval` из конфига и применяется к работающему watcher без рестарта. Снимок watcher
+  не блокируется на LLM-сессии; ручной запуск идёт с тем же бюджетом `watcher_max_*`.
+- `GET /api/admin/watcher/runs/{id}` читает `RunRecord` из архива прогонов и отдаёт
+  `AdminWatcherRunDetail` (сводка + `system_prompt`, `prompt`, `messages` в формате
+  `AdminChatMessage`); неизвестный id — `404` JSON, ошибка архива — `500`.
+- `GET /api/admin/chats/{id}` читает `LoadHistory` из `engine/conversations` ядра только для
+  conversation id, найденного в `ops_conversation_id`/`verify_conversation_id` задач; ответ —
+  `AdminChat{conversation_id, task, task_text, kind, messages:[{role, parts:[{kind, text,
+  tool_name, tool_call_id, arguments, output, error, data}]}]}`. Неизвестный id — `404` JSON
+  `{"error": ...}`; файлы не создаются и не меняются.
+- Действия безопасны: сбор метрик (`POST /api/admin/metrics/collect`) выполняет только простые
+  read-команды через общий гейт и `target.Reader`, пишет их в журнал (`actor: system`,
+  `task: "0"`), не вызывает модель, не создаёт задачу и не меняет watcher; ручной запуск
+  (`POST /api/admin/watcher/run`) выполняет
+  один тик watcher с тем же бюджетом и тулами; проверка гейта только классифицирует команду без
+  исполнения; конфиг, промпты и правила гейта из UI не редактируются; создание задачи и решения
+  по плану идут через существующие `/ui/tasks*`/`/tasks*`. Удаление заметки
+  (`POST /api/admin/notes/delete`) удаляет именованную заметку со всеми версиями ключа
+  `(scope, host, name)` или анонимную запись по `key`; файл `notes.jsonl` переписывается атомарно
+  под мьютексом store (`0600`), target/конфиг/правила/журнал не затрагиваются, неизвестный ключ —
+  `404` JSON `{"error": ...}`. Модели (ops/watcher) тула удаления не имеют.
+- `<state_dir>/admin.json` (`0600`, атомарная запись через temp+rename) хранит
+  `version`, `updated_at`, `settings.watcher_paused`, `settings.watcher_interval` (override
+  интервала, `1s..24h`, отсутствует — дефолт конфига) и `metrics` (последние 120 наблюдений).
+  Файл создаётся при первой записи; повреждённый JSON, неподдерживаемая версия или невалидный
+  `settings.watcher_interval` останавливают старт с путём файла. Пауза и override интервала из
+  `admin.json` применяются к watcher при старте (переживают рестарт); если watcher выключен
+  конфигом, сбор метрик, просмотр заметок, архив прогонов и сохранение override остаются доступны, а
+  пауза/сброс/ручной запуск возвращают ошибку `watcher disabled`.
+- Тело запросов действий ограничено `1 MiB`, неизвестные поля JSON и лишние данные — `400`;
+  ошибки действий — JSON `{"error": "..."}` со статусом `400`/`409`/`500`/`502`.
+- Граница безопасности та же, что у веба: аутентификации нет, порт публикуется только на
+  loopback; значения `DEEPSEEK_API_KEY`, `TARGET_SSH_KEY` и других переменных окружения в
+  админку не попадают. Полная схема метрик: `TargetMetrics` (`collected_at`, `load1/5/15`,
+  `uptime_seconds`, `memory_total_bytes/memory_available_bytes/memory_used_percent`, `disks`,
+  `failed_units`, `listening_ports`, `https`, `backups`, `oom_events`); старые поля `symptoms` и
+  `expected_ports` в `admin.json` игнорируются при чтении.
+
+## Память и мост скрипта
+
+`<state volume>/memory/notes.jsonl` — одна запись в строке, append-only:
+
+```json
+{"ts":"<RFC3339>","source":"tool"|"code","scope":"global"|"server","host":"<TARGET_SSH_HOST>","task":"7","name":"server-profile","description":"...","text":"..."}
+```
+
+`name` (slug `^[a-z0-9][a-z0-9._-]{0,63}$`) и `description` (до 200 символов) необязательны и
+задают именованную заметку-скилл; в старых записях их нет и они читаются как раньше. Два пула
+заметок: общие (`scope: "global"`, `host` пустой) и заметки к серверу (`scope: "server"`, `host` —
+адрес сервера из `TARGET_SSH_HOST`). Запись с тем же `(scope, host, name)` вытесняет предыдущую
+при чтении (upsert поверх append-only файла): `updated` эффективной заметки равен `ts` последней
+записи ключа, старые версии остаются в файле. `remember` у ops пишет анонимную заметку
+`scope: "server"` по умолчанию (`scope: "global"` — явно); `text` обрезан до
+`memory_note_max_bytes`. `source: code` пишет наш код: замечания отклонённого вердикта, отказы
+гейта и ошибки исполнителя — в пул сервера задачи; сбои конфигурации и привязки сессии — в общий
+пул. Именованные заметки общие для ops и watcher: ops видят их в системном промпте (имя, scope,
+`updated`, описание и текст), watcher получает в системном промпте только индекс (имя, scope,
+host, описание, `updated`) как недоверенные данные и читает текст тулом `note_read`; админка
+показывает все эффективные заметки (`AllNotes`), verify-сессия заметки не читает и тулов заметок не
+имеет (служебные анонимные `source: code` заметки об отказах гейта/вердикта пишет код, как у ops). При старте
+ops-сессии на сервере `host` читаются новейшие эффективные заметки (именованные без дублей и
+анонимные): сначала пул этого сервера, затем общий, всего не больше `memory_notes` записей;
+остальные остаются на диске. `note_write` пишет `source: "tool"`, `task: "0"`; `note_read` ищет
+сначала пул сервера, затем `global`. Удаление из админки (`DeleteNotes`) удаляет все записи ключа
+`(scope, host, name)` или одну анонимную запись по `key` и атомарно переписывает `notes.jsonl`
+(`tmp` + `rename`, `0600`) под мьютексом store; у моделей тула удаления нет. Повреждённый файл —
+старт без памяти и предупреждение в лог.
 
 `<state volume>/memory/hostkeys.jsonl` — пиннинг отпечатков ключей хоста:
 

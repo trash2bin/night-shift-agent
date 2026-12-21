@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
+	"strings"
 
 	"github.com/trash2bin/agentygo/agent"
 	"github.com/trash2bin/agentygo/core"
@@ -68,6 +70,50 @@ func SessionBudget(cfg *config.Config) (core.Budget, error) {
 		MaxDuration:  cfg.SessionMaxDuration.Duration(),
 		MaxCostUSD:   cfg.SessionMaxCostUSD,
 	})
+}
+
+// WatcherBudget собирает отдельный короткий бюджет сессии watcher из watcher_max_*.
+func WatcherBudget(cfg *config.Config) (core.Budget, error) {
+	if cfg == nil {
+		return core.Budget{}, errors.New("orchestrator: watcher config is required")
+	}
+	if strings.TrimSpace(cfg.Model) == "" {
+		return core.Budget{}, errors.New(`config field "model": must not be empty`)
+	}
+	if strings.TrimSpace(cfg.Pool) == "" {
+		return core.Budget{}, errors.New(`config field "pool": must not be empty`)
+	}
+	maxTurns, err := watcherLimit(cfg.WatcherMaxTurns, "watcher_max_turns")
+	if err != nil {
+		return core.Budget{}, err
+	}
+	maxToolCalls, err := watcherLimit(cfg.WatcherMaxToolCalls, "watcher_max_tool_calls")
+	if err != nil {
+		return core.Budget{}, err
+	}
+	if cfg.WatcherMaxDuration.Duration() <= 0 {
+		return core.Budget{}, errors.New(`config field "watcher_max_duration": must be positive`)
+	}
+	durationMS := cfg.WatcherMaxDuration.Duration().Milliseconds()
+	if durationMS < 1 {
+		return core.Budget{}, errors.New(`config field "watcher_max_duration": must be at least 1ms`)
+	}
+	return core.Budget{
+		MaxTurns: maxTurns, MaxToolCalls: maxToolCalls,
+		MaxDurationMillis: durationMS, MaxCostUSD: 0,
+		Model: cfg.Model, Pool: cfg.Pool,
+	}, nil
+}
+
+func watcherLimit(value int, field string) (int, error) {
+	switch {
+	case value == -1:
+		return math.MaxInt32, nil
+	case value < 1:
+		return 0, fmt.Errorf("config field %q: must be -1 or positive", field)
+	default:
+		return value, nil
+	}
 }
 
 // NewCoreService проверяет обязательные зависимости и собирает agent.Service ядра.

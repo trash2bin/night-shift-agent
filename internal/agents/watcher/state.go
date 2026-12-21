@@ -1,4 +1,4 @@
-// state.go: персистентное состояние watcher: последние срабатывания по отпечаткам.
+// state.go: персистентное состояние watcher: cooldown, диалог и последний вердикт.
 package watcher
 
 import (
@@ -7,18 +7,28 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
+// StoredVerdict последний принятый вердикт watcher с временем проверки.
+type StoredVerdict struct {
+	OK      bool      `json:"ok"`
+	Summary string    `json:"summary"`
+	Task    string    `json:"task,omitempty"`
+	At      time.Time `json:"at"`
+}
+
 type watcherState struct {
-	Fingerprints map[string]time.Time `json:"fingerprints"`
+	CooldownUntil  time.Time      `json:"cooldown_until"`
+	ConversationID string         `json:"conversation_id,omitempty"`
+	LastVerdict    *StoredVerdict `json:"last_verdict,omitempty"`
+	LastCheckAt    time.Time      `json:"last_check_at"`
 }
 
 func loadState(path string) (watcherState, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return watcherState{Fingerprints: map[string]time.Time{}}, nil
+		return watcherState{}, nil
 	}
 	if err != nil {
 		return watcherState{}, fmt.Errorf("watcher state %s: %w", path, err)
@@ -27,21 +37,13 @@ func loadState(path string) (watcherState, error) {
 	if err := json.Unmarshal(data, &state); err != nil {
 		return watcherState{}, fmt.Errorf("watcher state %s: %w", path, err)
 	}
-	if state.Fingerprints == nil {
-		state.Fingerprints = map[string]time.Time{}
-	}
-	for key, ts := range state.Fingerprints {
-		if strings.TrimSpace(key) == "" || ts.IsZero() {
-			return watcherState{}, fmt.Errorf("watcher state %s: invalid fingerprint entry %q", path, key)
-		}
+	if state.LastVerdict != nil && state.LastVerdict.At.IsZero() {
+		return watcherState{}, fmt.Errorf("watcher state %s: invalid last_verdict", path)
 	}
 	return state, nil
 }
 
 func saveState(path string, state watcherState) error {
-	if state.Fingerprints == nil {
-		state.Fingerprints = map[string]time.Time{}
-	}
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return fmt.Errorf("watcher state %s: %w", path, err)

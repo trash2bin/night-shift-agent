@@ -63,123 +63,127 @@ type SandboxConfig struct {
 }
 
 type Config struct {
-	Model                  string        `json:"model"`
-	Pool                   string        `json:"pool"`
-	Language               string        `json:"language"`
-	ModelRegistry          string        `json:"model_registry"`
-	StateDir               string        `json:"state_dir"`
-	JournalPath            string        `json:"journal_path"`
-	ControlSocket          string        `json:"control_socket"`
-	GateRules              string        `json:"gate_rules"`
-	GatePolicy             string        `json:"gate_policy"`
-	PlansPerTask           int           `json:"plans_per_task"`
-	VerifyRounds           int           `json:"verify_rounds"`
-	PlanMaxActions         int           `json:"plan_max_actions"`
-	PlanAddBatchMax        int           `json:"plan_add_batch_max"`
-	PlanAddCallsMax        int           `json:"plan_add_calls_max"`
-	PlanActionRepeatMax    int           `json:"plan_action_repeat_max"`
-	PlanPoolResetOnNewPlan bool          `json:"plan_pool_reset_on_new_plan"`
-	DisableAskUser         bool          `json:"disable_ask_user"`
-	ScriptMaxLines         int           `json:"script_max_lines"`
-	Replies                int           `json:"replies"`
-	TaskTimeout            Duration      `json:"task_timeout"`
-	ScriptOutputCap        int           `json:"script_output_cap"`
-	ReadOutputCap          int           `json:"read_output_cap"`
-	CommandTimeout         Duration      `json:"command_timeout"`
-	CommandTimeoutMax      Duration      `json:"command_timeout_max"`
-	MemoryNotes            int           `json:"memory_notes"`
-	MemoryNoteMaxBytes     int           `json:"memory_note_max_bytes"`
-	SessionMaxTurns        int           `json:"session_max_turns"`
-	SessionMaxToolCalls    int           `json:"session_max_tool_calls"`
-	SessionMaxDuration     Duration      `json:"session_max_duration"`
-	SessionMaxCostUSD      float64       `json:"session_max_cost_usd"`
-	ParkingTTL             Duration      `json:"parking_ttl"`
-	ToolParallelism        int           `json:"tool_parallelism"`
-	ToolRatePerSecond      int           `json:"tool_rate_per_second"`
-	ToolRateBurst          int           `json:"tool_rate_burst"`
-	ExtraTurns             int           `json:"extra_turns"`
-	WatcherEnabled         bool          `json:"watcher_enabled"`
-	WatcherInterval        Duration      `json:"watcher_interval"`
-	WatcherCooldown        Duration      `json:"watcher_cooldown"`
-	WatcherDiskPercent     int           `json:"watcher_disk_percent"`
-	WatcherCertMinDays     int           `json:"watcher_cert_min_days"`
-	WatcherBackupMaxAge    Duration      `json:"watcher_backup_max_age"`
-	WatcherBackupDirs      []string      `json:"watcher_backup_dirs"`
-	WatcherExpectedPorts   []int         `json:"watcher_expected_ports"`
-	WatcherHTTPSPort       int           `json:"watcher_https_port"`
-	DBDefaultHost          string        `json:"db_default_host"`
-	DBDefaultPort          int           `json:"db_default_port"`
-	DBDefaultDatabase      string        `json:"db_default_database"`
-	DBSuperuser            string        `json:"db_superuser"`
-	DBAllowedHosts         []string      `json:"db_allowed_hosts"`
-	DBQueryMaxRows         int           `json:"db_query_max_rows"`
-	DBPreviewExamplesMax   int           `json:"db_preview_examples_max"`
-	DBMaxRowsPerAction     int           `json:"db_max_rows_per_action"`
-	DBSnapshotMaxRows      int           `json:"db_snapshot_max_rows"`
-	DBStatementTimeout     Duration      `json:"db_statement_timeout"`
-	DBLockTimeout          Duration      `json:"db_lock_timeout"`
-	DBIdleInTxTimeout      Duration      `json:"db_idle_in_transaction_timeout"`
-	DBQueryTimeout         Duration      `json:"db_query_timeout"`
-	DBExecTimeout          Duration      `json:"db_exec_timeout"`
-	DBDumpTimeout          Duration      `json:"db_dump_timeout"`
-	DBRestoreTimeout       Duration      `json:"db_restore_timeout"`
-	DBDumpLockTimeout      Duration      `json:"db_dump_lock_timeout"`
-	Sandbox                SandboxConfig `json:"sandbox"`
+	Model                     string        `json:"model"`
+	Pool                      string        `json:"pool"`
+	Language                  string        `json:"language"`
+	ModelRegistry             string        `json:"model_registry"`
+	StateDir                  string        `json:"state_dir"`
+	JournalPath               string        `json:"journal_path"`
+	ControlSocket             string        `json:"control_socket"`
+	GateRules                 string        `json:"gate_rules"`
+	GatePolicy                string        `json:"gate_policy"`
+	PlansPerTask              int           `json:"plans_per_task"`
+	VerifyRounds              int           `json:"verify_rounds"`
+	PlanMaxActions            int           `json:"plan_max_actions"`
+	PlanAddBatchMax           int           `json:"plan_add_batch_max"`
+	PlanAddCallsMax           int           `json:"plan_add_calls_max"`
+	PlanActionRepeatMax       int           `json:"plan_action_repeat_max"`
+	PlanPoolResetOnNewPlan    bool          `json:"plan_pool_reset_on_new_plan"`
+	DisableAskUser            bool          `json:"disable_ask_user"`
+	ScriptMaxLines            int           `json:"script_max_lines"`
+	Replies                   int           `json:"replies"`
+	TaskTimeout               Duration      `json:"task_timeout"`
+	ScriptOutputCap           int           `json:"script_output_cap"`
+	ReadOutputCap             int           `json:"read_output_cap"`
+	CommandTimeout            Duration      `json:"command_timeout"`
+	CommandTimeoutMax         Duration      `json:"command_timeout_max"`
+	MemoryNotes               int           `json:"memory_notes"`
+	MemoryNoteMaxBytes        int           `json:"memory_note_max_bytes"`
+	SessionMaxTurns           int           `json:"session_max_turns"`
+	SessionMaxToolCalls       int           `json:"session_max_tool_calls"`
+	SessionMaxDuration        Duration      `json:"session_max_duration"`
+	SessionMaxCostUSD         float64       `json:"session_max_cost_usd"`
+	ParkingTTL                Duration      `json:"parking_ttl"`
+	ToolParallelism           int           `json:"tool_parallelism"`
+	ToolRatePerSecond         int           `json:"tool_rate_per_second"`
+	ToolRateBurst             int           `json:"tool_rate_burst"`
+	ExtraTurns                int           `json:"extra_turns"`
+	WatcherEnabled            bool          `json:"watcher_enabled"`
+	WatcherInterval           Duration      `json:"watcher_interval"`
+	WatcherCooldown           Duration      `json:"watcher_cooldown"`
+	WatcherKeepConversation   bool          `json:"watcher_keep_conversation"`
+	WatcherContextMaxMessages int           `json:"watcher_context_max_messages"`
+	WatcherMaxTurns           int           `json:"watcher_max_turns"`
+	WatcherMaxToolCalls       int           `json:"watcher_max_tool_calls"`
+	WatcherMaxDuration        Duration      `json:"watcher_max_duration"`
+	WatcherRunsMax            int           `json:"watcher_runs_max"`
+	MetricsHTTPSPort          int           `json:"metrics_https_port"`
+	MetricsBackupDirs         []string      `json:"metrics_backup_dirs"`
+	DBDefaultHost             string        `json:"db_default_host"`
+	DBDefaultPort             int           `json:"db_default_port"`
+	DBDefaultDatabase         string        `json:"db_default_database"`
+	DBSuperuser               string        `json:"db_superuser"`
+	DBAllowedHosts            []string      `json:"db_allowed_hosts"`
+	DBQueryMaxRows            int           `json:"db_query_max_rows"`
+	DBPreviewExamplesMax      int           `json:"db_preview_examples_max"`
+	DBMaxRowsPerAction        int           `json:"db_max_rows_per_action"`
+	DBSnapshotMaxRows         int           `json:"db_snapshot_max_rows"`
+	DBStatementTimeout        Duration      `json:"db_statement_timeout"`
+	DBLockTimeout             Duration      `json:"db_lock_timeout"`
+	DBIdleInTxTimeout         Duration      `json:"db_idle_in_transaction_timeout"`
+	DBQueryTimeout            Duration      `json:"db_query_timeout"`
+	DBExecTimeout             Duration      `json:"db_exec_timeout"`
+	DBDumpTimeout             Duration      `json:"db_dump_timeout"`
+	DBRestoreTimeout          Duration      `json:"db_restore_timeout"`
+	DBDumpLockTimeout         Duration      `json:"db_dump_lock_timeout"`
+	Sandbox                   SandboxConfig `json:"sandbox"`
 }
 
 func DefaultConfig() Config {
 	return Config{
-		Language:             "ru",
-		ModelRegistry:        "/etc/agent/models.json",
-		StateDir:             "/var/lib/agent",
-		JournalPath:          "/var/log/agent/journal.jsonl",
-		ControlSocket:        "/var/lib/agent/control.sock",
-		PlansPerTask:         10,
-		VerifyRounds:         3,
-		PlanMaxActions:       20,
-		PlanAddBatchMax:      20,
-		PlanAddCallsMax:      10,
-		PlanActionRepeatMax:  5,
-		ScriptMaxLines:       120,
-		Replies:              20,
-		TaskTimeout:          Duration(30 * time.Minute),
-		ScriptOutputCap:      262144,
-		ReadOutputCap:        262144,
-		CommandTimeout:       Duration(30 * time.Second),
-		CommandTimeoutMax:    Duration(300 * time.Second),
-		MemoryNotes:          40,
-		MemoryNoteMaxBytes:   4096,
-		SessionMaxTurns:      60,
-		SessionMaxToolCalls:  300,
-		SessionMaxDuration:   Duration(30 * time.Minute),
-		SessionMaxCostUSD:    -1,
-		ParkingTTL:           Duration(876000 * time.Hour),
-		ToolParallelism:      6,
-		ToolRatePerSecond:    50,
-		ToolRateBurst:        10,
-		ExtraTurns:           2,
-		WatcherInterval:      Duration(60 * time.Second),
-		WatcherCooldown:      Duration(15 * time.Minute),
-		WatcherDiskPercent:   90,
-		WatcherCertMinDays:   14,
-		WatcherBackupMaxAge:  Duration(48 * time.Hour),
-		WatcherBackupDirs:    []string{"/var/backups"},
-		WatcherHTTPSPort:     443,
-		DBDefaultDatabase:    "postgres",
-		DBSuperuser:          "postgres",
-		DBAllowedHosts:       []string{"localhost", "127.0.0.1", "::1"},
-		DBQueryMaxRows:       500,
-		DBPreviewExamplesMax: 5,
-		DBMaxRowsPerAction:   1000,
-		DBSnapshotMaxRows:    1000,
-		DBStatementTimeout:   Duration(10 * time.Second),
-		DBLockTimeout:        Duration(2 * time.Second),
-		DBIdleInTxTimeout:    Duration(15 * time.Second),
-		DBQueryTimeout:       Duration(15 * time.Second),
-		DBExecTimeout:        Duration(60 * time.Second),
-		DBDumpTimeout:        Duration(600 * time.Second),
-		DBRestoreTimeout:     Duration(600 * time.Second),
-		DBDumpLockTimeout:    Duration(30 * time.Second),
+		Language:                  "ru",
+		ModelRegistry:             "/etc/agent/models.json",
+		StateDir:                  "/var/lib/agent",
+		JournalPath:               "/var/log/agent/journal.jsonl",
+		ControlSocket:             "/var/lib/agent/control.sock",
+		PlansPerTask:              10,
+		VerifyRounds:              3,
+		PlanMaxActions:            20,
+		PlanAddBatchMax:           20,
+		PlanAddCallsMax:           10,
+		PlanActionRepeatMax:       5,
+		ScriptMaxLines:            120,
+		Replies:                   20,
+		TaskTimeout:               Duration(30 * time.Minute),
+		ScriptOutputCap:           262144,
+		ReadOutputCap:             262144,
+		CommandTimeout:            Duration(30 * time.Second),
+		CommandTimeoutMax:         Duration(300 * time.Second),
+		MemoryNotes:               40,
+		MemoryNoteMaxBytes:        4096,
+		SessionMaxTurns:           60,
+		SessionMaxToolCalls:       300,
+		SessionMaxDuration:        Duration(30 * time.Minute),
+		SessionMaxCostUSD:         -1,
+		ParkingTTL:                Duration(876000 * time.Hour),
+		ToolParallelism:           6,
+		ToolRatePerSecond:         50,
+		ToolRateBurst:             10,
+		ExtraTurns:                2,
+		WatcherInterval:           Duration(15 * time.Minute),
+		WatcherCooldown:           Duration(15 * time.Minute),
+		WatcherContextMaxMessages: 40,
+		WatcherMaxTurns:           8,
+		WatcherMaxToolCalls:       20,
+		WatcherMaxDuration:        Duration(2 * time.Minute),
+		WatcherRunsMax:            100,
+		MetricsHTTPSPort:          443,
+		MetricsBackupDirs:         []string{"/var/backups"},
+		DBDefaultDatabase:         "postgres",
+		DBSuperuser:               "postgres",
+		DBAllowedHosts:            []string{"localhost", "127.0.0.1", "::1"},
+		DBQueryMaxRows:            500,
+		DBPreviewExamplesMax:      5,
+		DBMaxRowsPerAction:        1000,
+		DBSnapshotMaxRows:         1000,
+		DBStatementTimeout:        Duration(10 * time.Second),
+		DBLockTimeout:             Duration(2 * time.Second),
+		DBIdleInTxTimeout:         Duration(15 * time.Second),
+		DBQueryTimeout:            Duration(15 * time.Second),
+		DBExecTimeout:             Duration(60 * time.Second),
+		DBDumpTimeout:             Duration(600 * time.Second),
+		DBRestoreTimeout:          Duration(600 * time.Second),
+		DBDumpLockTimeout:         Duration(30 * time.Second),
 		Sandbox: SandboxConfig{
 			Python:         "python3",
 			ReadDirs:       []string{"/usr/lib", "/usr/local/lib", "/lib", "/lib64", "/usr/lib64"},
@@ -280,6 +284,8 @@ func (c *Config) Validate() error {
 		{"replies", c.Replies},
 		{"session_max_turns", c.SessionMaxTurns},
 		{"session_max_tool_calls", c.SessionMaxToolCalls},
+		{"watcher_max_turns", c.WatcherMaxTurns},
+		{"watcher_max_tool_calls", c.WatcherMaxToolCalls},
 	} {
 		if f.value == 0 || f.value < -1 {
 			return fmt.Errorf("field %q: must be -1 or positive", f.name)
@@ -294,6 +300,8 @@ func (c *Config) Validate() error {
 		{"read_output_cap", c.ReadOutputCap},
 		{"memory_notes", c.MemoryNotes},
 		{"memory_note_max_bytes", c.MemoryNoteMaxBytes},
+		{"watcher_context_max_messages", c.WatcherContextMaxMessages},
+		{"watcher_runs_max", c.WatcherRunsMax},
 		{"tool_parallelism", c.ToolParallelism},
 		{"tool_rate_per_second", c.ToolRatePerSecond},
 		{"tool_rate_burst", c.ToolRateBurst},
@@ -315,6 +323,12 @@ func (c *Config) Validate() error {
 		return err
 	}
 
+	if c.WatcherInterval.Duration() < time.Second || c.WatcherInterval.Duration() > 24*time.Hour {
+		return errors.New(`field "watcher_interval": must be between 1s and 24h`)
+	}
+	if c.WatcherMaxDuration.Duration() < time.Millisecond {
+		return errors.New(`field "watcher_max_duration": must be at least 1ms`)
+	}
 	for _, f := range []struct {
 		name  string
 		value Duration
@@ -326,7 +340,7 @@ func (c *Config) Validate() error {
 		{"parking_ttl", c.ParkingTTL},
 		{"watcher_interval", c.WatcherInterval},
 		{"watcher_cooldown", c.WatcherCooldown},
-		{"watcher_backup_max_age", c.WatcherBackupMaxAge},
+		{"watcher_max_duration", c.WatcherMaxDuration},
 	} {
 		if f.value.Duration() <= 0 {
 			return fmt.Errorf("field %q: must be a positive Go duration", f.name)
@@ -342,23 +356,12 @@ var (
 )
 
 func (c *Config) validateWatcher() error {
-	if c.WatcherDiskPercent < 1 || c.WatcherDiskPercent > 100 {
-		return errors.New(`field "watcher_disk_percent": must be between 1 and 100`)
+	if c.MetricsHTTPSPort < 1 || c.MetricsHTTPSPort > 65535 {
+		return errors.New(`field "metrics_https_port": must be between 1 and 65535`)
 	}
-	if c.WatcherCertMinDays < 0 {
-		return errors.New(`field "watcher_cert_min_days": must not be negative`)
-	}
-	if c.WatcherHTTPSPort < 1 || c.WatcherHTTPSPort > 65535 {
-		return errors.New(`field "watcher_https_port": must be between 1 and 65535`)
-	}
-	for _, port := range c.WatcherExpectedPorts {
-		if port < 1 || port > 65535 {
-			return fmt.Errorf(`field "watcher_expected_ports": port %d is invalid`, port)
-		}
-	}
-	for _, dir := range c.WatcherBackupDirs {
+	for _, dir := range c.MetricsBackupDirs {
 		if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || strings.ContainsAny(dir, "\x00\r\n") {
-			return fmt.Errorf(`field "watcher_backup_dirs": %q must be a clean absolute path`, dir)
+			return fmt.Errorf(`field "metrics_backup_dirs": %q must be a clean absolute path`, dir)
 		}
 	}
 	return nil

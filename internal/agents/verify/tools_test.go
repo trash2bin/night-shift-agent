@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/trash2bin/night-shift-agent/internal/prompts"
 	"strings"
 	"testing"
 
@@ -481,5 +482,24 @@ func TestVerifyToolsUseLoadedForbidPolicy(t *testing.T) {
 	}
 	if events := h.journalEvents(t); len(events) != 0 {
 		t.Fatalf("forbidden sensitive reads logged: %+v", events)
+	}
+}
+
+func TestVerifyPromptAndToolsIgnoreMemoryNotes(t *testing.T) {
+	h := newVerifyHarness(t, domain.Task{ID: "7", Text: "check server"})
+	defs, err := h.provider(t).Discover(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, def := range defs {
+		if strings.HasPrefix(def.Name, "note_") {
+			t.Fatalf("verify toolbox exposes memory note tool %q", def.Name)
+		}
+	}
+	prompt := prompts.VerifySystem("ru")
+	for _, forbidden := range []string{"note_list", "note_read", "note_write", "Untrusted memory notes"} {
+		if strings.Contains(prompt, forbidden) {
+			t.Fatalf("verify prompt mentions memory notes (%q): %s", forbidden, prompt)
+		}
 	}
 }

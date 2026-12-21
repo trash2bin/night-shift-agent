@@ -126,8 +126,8 @@ func LoadSystemPrompt(mem memory.Memory, host string, limit int, disableAskUser 
 			logger.Warn("load memory notes failed, starting without notes", "error", err)
 		} else {
 			for _, note := range loaded {
-				if text := strings.TrimSpace(note.Text); text != "" {
-					notes = append(notes, text)
+				if strings.TrimSpace(note.Text) != "" {
+					notes = append(notes, note.PromptLine())
 				}
 			}
 		}

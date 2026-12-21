@@ -79,23 +79,48 @@ func VerifySystem(language ...string) string {
 	return render("verify_system.tmpl", struct{ Language string }{firstLanguage(language)})
 }
 
-// WatcherSystem возвращает системный промпт фонового watcher-агента.
-func WatcherSystem(language ...string) string {
-	return render("watcher_system.tmpl", struct{ Language string }{firstLanguage(language)})
-}
-
-// WatcherObservation собирает сообщение watcher-сессии из симптомов пробы как данных.
-func WatcherObservation(symptoms []string) string {
+// WatcherSystem возвращает системный промпт watcher-агента с индексом заметок как данными.
+func WatcherSystem(index []string, language ...string) string {
 	var lines strings.Builder
-	for _, symptom := range symptoms {
+	for _, item := range index {
 		lines.WriteString("- ")
-		lines.WriteString(symptom)
+		lines.WriteString(item)
 		lines.WriteString("\n")
 	}
-	if len(symptoms) == 0 {
+	if len(index) == 0 {
 		lines.WriteString("(none)\n")
 	}
-	return render("watcher_task.tmpl", struct{ Symptoms string }{Untrusted(lines.String())})
+	return render("watcher_system.tmpl", struct {
+		Notes    string
+		Language string
+	}{Untrusted(lines.String()), firstLanguage(language)})
+}
+
+// WatcherTask возвращает сообщение тика watcher-сессии.
+func WatcherTask() string {
+	return render("watcher_task.tmpl", nil)
+}
+
+// WatcherCompactionSystem возвращает системный промпт сжатия диалога watcher в заметки.
+func WatcherCompactionSystem(index []string, language ...string) string {
+	var lines strings.Builder
+	for _, item := range index {
+		lines.WriteString("- ")
+		lines.WriteString(item)
+		lines.WriteString("\n")
+	}
+	if len(index) == 0 {
+		lines.WriteString("(none)\n")
+	}
+	return render("watcher_compress_system.tmpl", struct {
+		Notes    string
+		Language string
+	}{Untrusted(lines.String()), firstLanguage(language)})
+}
+
+// WatcherCompactionTask возвращает сообщение сессии сжатия.
+func WatcherCompactionTask() string {
+	return render("watcher_compress_task.tmpl", nil)
 }
 
 // VerifyRestart возвращает текст перезапуска упавшей verify-сессии.
@@ -135,6 +160,18 @@ func WatcherBashDescription() string {
 
 func WatcherVerdictDescription() string {
 	return render("watcher_verdict_description.tmpl", nil)
+}
+
+func NoteListDescription() string {
+	return render("note_list_description.tmpl", nil)
+}
+
+func NoteReadDescription() string {
+	return render("note_read_description.tmpl", nil)
+}
+
+func NoteWriteDescription() string {
+	return render("note_write_description.tmpl", nil)
 }
 
 func StartPlanDescription() string {

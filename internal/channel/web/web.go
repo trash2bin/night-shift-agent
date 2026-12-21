@@ -36,11 +36,13 @@ type Service interface {
 }
 
 type handler struct {
-	service  Service
-	listTmpl *template.Template
-	taskTmpl *template.Template
-	liveTmpl *template.Template
-	staticFS http.Handler
+	service   Service
+	admin     Admin
+	listTmpl  *template.Template
+	taskTmpl  *template.Template
+	liveTmpl  *template.Template
+	adminTmpl *template.Template
+	staticFS  http.Handler
 }
 
 type listPage struct {
@@ -72,9 +74,13 @@ type cardPage struct {
 }
 
 // NewHandler собирает веб-маршруты и монтирует переданный HTTP/JSON API под /tasks.
-func NewHandler(service Service, api http.Handler) http.Handler {
+func NewHandler(service Service, api http.Handler, admins ...Admin) http.Handler {
 	if service == nil {
 		panic("web: task service is required")
+	}
+	var admin Admin
+	if len(admins) > 0 {
+		admin = admins[0]
 	}
 	funcs := template.FuncMap{
 		"join":        strings.Join,
@@ -100,16 +106,20 @@ func NewHandler(service Service, api http.Handler) http.Handler {
 		assets, "templates/layout.html", "templates/task.html"))
 	liveTmpl := template.Must(template.New("layout").Funcs(funcs).ParseFS(
 		assets, "templates/layout.html", "templates/live.html"))
+	adminTmpl := template.Must(template.New("layout").Funcs(funcs).ParseFS(
+		assets, "templates/layout.html", "templates/admin.html"))
 	staticRoot, err := fs.Sub(assets, "static")
 	if err != nil {
 		panic(fmt.Sprintf("web: static assets: %v", err))
 	}
 	h := &handler{
-		service:  service,
-		listTmpl: listTmpl,
-		taskTmpl: taskTmpl,
-		liveTmpl: liveTmpl,
-		staticFS: http.StripPrefix("/static/", http.FileServer(http.FS(staticRoot))),
+		service:   service,
+		admin:     admin,
+		listTmpl:  listTmpl,
+		taskTmpl:  taskTmpl,
+		liveTmpl:  liveTmpl,
+		adminTmpl: adminTmpl,
+		staticFS:  http.StripPrefix("/static/", http.FileServer(http.FS(staticRoot))),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.list)
@@ -123,6 +133,20 @@ func NewHandler(service Service, api http.Handler) http.Handler {
 	if api != nil {
 		mux.Handle("/tasks", api)
 		mux.Handle("/tasks/", api)
+	}
+	if admin != nil {
+		mux.HandleFunc("GET /admin", h.adminPage)
+		mux.HandleFunc("GET /api/admin/state", h.adminState)
+		mux.HandleFunc("GET /api/admin/chats/{id}", h.adminChat)
+		mux.HandleFunc("GET /api/admin/watcher/runs/{id}", h.adminWatcherRunDetail)
+		mux.HandleFunc("POST /api/admin/metrics/collect", h.adminMetricsCollect)
+		mux.HandleFunc("POST /api/admin/watcher/paused", h.adminPaused)
+		mux.HandleFunc("POST /api/admin/watcher/cooldown/reset", h.adminResetCooldown)
+		mux.HandleFunc("POST /api/admin/watcher/interval", h.adminWatcherInterval)
+		mux.HandleFunc("POST /api/admin/watcher/run", h.adminWatcherRun)
+		mux.HandleFunc("POST /api/admin/notes/delete", h.adminNotesDelete)
+		mux.HandleFunc("POST /api/admin/gate/check", h.adminGateCheck)
+		mux.HandleFunc("POST /api/admin/gate/reload", h.adminGateReload)
 	}
 	return mux
 }

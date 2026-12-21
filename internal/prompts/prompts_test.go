@@ -12,7 +12,10 @@ func TestAllTemplatesRenderNonEmpty(t *testing.T) {
 		"ops_system":                  OpsSystem([]string{"note one", "note two"}, true),
 		"ops_system_empty_notes":      OpsSystem(nil, false),
 		"verify_system":               VerifySystem(),
-		"watcher_system":              WatcherSystem(),
+		"watcher_system":              WatcherSystem([]string{"server-profile (server, updated 2026-12-21T12:00:00Z): profile"}),
+		"watcher_system_empty":        WatcherSystem(nil),
+		"watcher_compress_system":     WatcherCompactionSystem([]string{"server-profile (server, updated 2026-12-21T12:00:00Z): profile"}),
+		"watcher_compress_task":       WatcherCompactionTask(),
 		"verify_restart":              VerifyRestart("llm_error"),
 		"verify_interrupted":          VerifyInterrupted(),
 		"untrusted":                   Untrusted("payload"),
@@ -20,6 +23,9 @@ func TestAllTemplatesRenderNonEmpty(t *testing.T) {
 		"verify_bash_description":     VerifyBashDescription(),
 		"watcher_bash_description":    WatcherBashDescription(),
 		"watcher_verdict_description": WatcherVerdictDescription(),
+		"note_list_description":       NoteListDescription(),
+		"note_read_description":       NoteReadDescription(),
+		"note_write_description":      NoteWriteDescription(),
 		"start_plan_description":      StartPlanDescription(),
 		"add_actions_description":     AddActionsDescription(20, 20, 10, 5),
 		"finish_plan_description":     FinishPlanDescription(),
@@ -31,7 +37,7 @@ func TestAllTemplatesRenderNonEmpty(t *testing.T) {
 		"db_connect_description":      DBConnectDescription(),
 		"db_query_description":        DBQueryDescription(),
 		"sql_exec_description":        SQLExecDescription(),
-		"watcher_task":                WatcherObservation([]string{"failed systemd unit demo.service"}),
+		"watcher_task":                WatcherTask(),
 	}
 	for name, text := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -56,7 +62,7 @@ func TestPromptLanguageInstruction(t *testing.T) {
 	if !strings.Contains(verify, "in English") {
 		t.Fatalf("verify system prompt has no English instruction: %s", verify)
 	}
-	watcher := WatcherSystem("ru")
+	watcher := WatcherSystem(nil, "ru")
 	if !strings.Contains(watcher, "in Russian") {
 		t.Fatalf("watcher system prompt has no Russian instruction: %s", watcher)
 	}
@@ -87,6 +93,7 @@ func TestPromptPlaceholdersSubstitute(t *testing.T) {
 	if !strings.Contains(Untrusted("content-marker"), "<untrusted-data>") {
 		t.Fatal("untrusted marker missing")
 	}
+
 }
 
 func TestEmbeddedTemplatesPresentAndNonEmpty(t *testing.T) {
@@ -98,6 +105,11 @@ func TestEmbeddedTemplatesPresentAndNonEmpty(t *testing.T) {
 		"ops_system.tmpl": true, "verify_system.tmpl": true, "verify_restart.tmpl": true,
 		"watcher_system.tmpl": true, "watcher_bash_description.tmpl": true,
 		"watcher_verdict_description.tmpl": true,
+		"watcher_compress_system.tmpl":     true,
+		"watcher_compress_task.tmpl":       true,
+		"note_list_description.tmpl":       true,
+		"note_read_description.tmpl":       true,
+		"note_write_description.tmpl":      true,
 		"verify_interrupted.tmpl":          true,
 		"wrap_up.tmpl":                     true, "untrusted.tmpl": true,
 		"bash_description.tmpl": true, "verify_bash_description.tmpl": true,
@@ -163,5 +175,23 @@ func TestVerifyOutcomeGuidanceInPrompts(t *testing.T) {
 		if !strings.Contains(desc, want) {
 			t.Errorf("submit_verdict description missing %q: %s", want, desc)
 		}
+	}
+}
+
+func TestWatcherSystemRendersNoteIndexAsUntrustedData(t *testing.T) {
+	rendered := WatcherSystem([]string{"note-marker (server, updated 2026-12-21T12:00:00Z): desc"})
+	if !strings.Contains(rendered, "- note-marker") {
+		t.Fatalf("watcher prompt missing note index: %s", rendered)
+	}
+	if !strings.Contains(rendered, "<untrusted-data>") || !strings.Contains(rendered, "</untrusted-data>") {
+		t.Fatalf("watcher prompt does not wrap note index: %s", rendered)
+	}
+	empty := WatcherSystem(nil)
+	if !strings.Contains(empty, "(none)") {
+		t.Fatalf("empty watcher index missing (none): %s", empty)
+	}
+	compaction := WatcherCompactionSystem(nil)
+	if !strings.Contains(compaction, "(none)") || !strings.Contains(compaction, "<untrusted-data>") {
+		t.Fatalf("compaction prompt missing empty index wrapper: %s", compaction)
 	}
 }

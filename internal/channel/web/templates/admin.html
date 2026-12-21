@@ -1,0 +1,134 @@
+{{define "content"}}
+<div id="admin-app">
+  <header class="page-head admin-head">
+    <div class="page-head-title">
+      <p class="eyebrow" data-i18n="admin.eyebrow">TECHNICAL CONSOLE</p>
+      <h1 class="page-title" data-i18n="admin.title">Admin</h1>
+      <p class="page-subtitle" data-i18n="admin.subtitle">Dashboard of the agent daemon: tasks, watcher, server metrics, journal, memory and settings.</p>
+    </div>
+    <div class="admin-actions">
+      <button type="button" id="admin-refresh" class="btn btn-secondary btn-small" data-i18n="admin.refresh">Refresh</button>
+    </div>
+  </header>
+
+  <p id="admin-error" class="error" role="alert" hidden></p>
+  <p id="admin-status" class="hint admin-status" role="status" hidden></p>
+
+  <nav class="admin-tabs" role="tablist" aria-label="Admin sections">
+    <button type="button" class="admin-tab is-active" role="tab" aria-selected="true" data-tab="overview" data-i18n="admin.tab.overview">Overview</button>
+    <button type="button" class="admin-tab" role="tab" aria-selected="false" data-tab="watcher" data-i18n="admin.tab.watcher">Watcher</button>
+    <button type="button" class="admin-tab" role="tab" aria-selected="false" data-tab="journal" data-i18n="admin.tab.journal">Journal</button>
+    <button type="button" class="admin-tab" role="tab" aria-selected="false" data-tab="agent" data-i18n="admin.tab.agent">Agent</button>
+    <button type="button" class="admin-tab" role="tab" aria-selected="false" data-tab="data" data-i18n="admin.tab.data">Data &amp; settings</button>
+  </nav>
+
+  <section class="admin-panel" data-panel="overview">
+    <div class="admin-toolbar">
+      <button type="button" id="admin-metrics-collect" class="btn btn-secondary btn-small" data-i18n="admin.metrics.collect">Collect server metrics</button>
+      <span id="admin-target-hint" class="hint"></span>
+    </div>
+    <div id="admin-overview"></div>
+    <section class="panel admin-quick" aria-labelledby="admin-quick-title">
+      <form method="post" action="/ui/tasks" class="compose-form">
+        <label id="admin-quick-title" class="field-label" for="admin-task-text" data-i18n="admin.quick.title">New task</label>
+        <textarea id="admin-task-text" name="text" required rows="2" placeholder="Describe the problem, for example: The website is not opening" data-i18n-placeholder="admin.quick.placeholder"></textarea>
+        <div class="compose-actions">
+          <span class="hint" data-i18n="admin.quick.hint">The agent investigates first and proposes a plan.</span>
+          <button type="submit" class="btn btn-primary" data-i18n="admin.quick.submit">Ask agent</button>
+        </div>
+      </form>
+    </section>
+  </section>
+
+  <section class="admin-panel" data-panel="watcher" hidden>
+    <div class="admin-toolbar">
+      <button type="button" id="admin-watcher-run" class="btn btn-secondary btn-small" data-i18n="admin.watcher.run">Check now</button>
+      <button type="button" id="admin-pause" class="btn btn-secondary btn-small" data-i18n="admin.watcher.pause">Pause watcher</button>
+      <button type="button" id="admin-reset-cooldown" class="btn btn-secondary btn-small" data-i18n="admin.watcher.reset">Reset cooldown</button>
+    </div>
+    <p class="hint" data-i18n="admin.watcher.hint">Check now runs one watcher LLM check with its budget. Each check and compaction is saved in the run archive below; read-only bash commands are also visible in the journal.</p>
+    <form id="admin-interval-form" class="admin-interval">
+      <label class="field-label" for="admin-interval" data-i18n="admin.watcher.intervalLabel">Check interval</label>
+      <div class="admin-filter-row">
+        <input id="admin-interval" type="text" placeholder="15m" aria-label="Watcher interval" data-i18n-placeholder="admin.watcher.intervalPlaceholder">
+        <button type="submit" id="admin-interval-save" class="btn btn-secondary btn-small" data-i18n="admin.watcher.intervalSave">Save interval</button>
+      </div>
+      <p class="hint" data-i18n="admin.watcher.intervalHint">Empty value resets to the config default. Changes apply without restart and survive a restart.</p>
+    </form>
+    <div id="admin-watcher"></div>
+    <section class="admin-section">
+      <h2 class="admin-title" data-i18n="admin.watcher.runs">Watcher runs</h2>
+      <p class="hint" data-i18n="admin.watcher.runsHint">Saved check and compaction sessions with prompts, tool calls and verdicts.</p>
+      <div id="admin-watcher-runs"></div>
+    </section>
+    <div id="admin-watcher-run-view"></div>
+  </section>
+
+  <section class="admin-panel" data-panel="journal" hidden>
+    <div class="admin-filters">
+      <label class="field-label" data-i18n="admin.journal.filter">Filter journal</label>
+      <div class="admin-filter-row">
+        <input id="admin-journal-task" type="text" placeholder="task id" aria-label="Task">
+        <select id="admin-journal-actor" aria-label="Actor">
+          <option value="">actor</option>
+          <option value="human">human</option>
+          <option value="ops">ops</option>
+          <option value="verify">verify</option>
+          <option value="watcher">watcher</option>
+          <option value="system">system</option>
+        </select>
+        <select id="admin-journal-type" aria-label="Type">
+          <option value="">type</option>
+          <option value="task">task</option>
+          <option value="plan">plan</option>
+          <option value="approval">approval</option>
+          <option value="rejection">rejection</option>
+          <option value="question">question</option>
+          <option value="reply">reply</option>
+          <option value="command">command</option>
+          <option value="verify">verify</option>
+          <option value="result">result</option>
+        </select>
+        <input id="admin-journal-text" type="text" placeholder="text" aria-label="Text">
+        <button type="button" id="admin-journal-clear" class="btn btn-secondary btn-small" data-i18n="admin.journal.clear">Clear</button>
+      </div>
+    </div>
+    <div id="admin-journal"></div>
+  </section>
+
+  <section class="admin-panel" data-panel="agent" hidden>
+    <section class="admin-section">
+      <h2 class="admin-title" data-i18n="admin.chats.title">Agent chats</h2>
+      <p class="hint" data-i18n="admin.chats.hint">ops and verify conversations stored in the engine. Open a dialog to read its messages.</p>
+      <div class="admin-toolbar">
+        <input id="admin-chat-filter" type="text" placeholder="task / text / kind" aria-label="Filter chats" data-i18n-placeholder="admin.chats.filter">
+      </div>
+      <div id="admin-chats"></div>
+    </section>
+    <div id="admin-chat-view"></div>
+    <section class="admin-section">
+      <h2 class="admin-title" data-i18n="admin.memory.title">Memory notes</h2>
+      <div class="admin-toolbar">
+        <input id="admin-memory-filter" type="text" placeholder="name / description / text / host" aria-label="Filter memory" data-i18n-placeholder="admin.memory.filter">
+      </div>
+      <div id="admin-memory"></div>
+      <div id="admin-note-view"></div>
+    </section>
+  </section>
+
+  <section class="admin-panel" data-panel="data" hidden>
+    <div id="admin-gate"></div>
+    <section class="panel admin-tester" aria-labelledby="admin-gate-title">
+      <label id="admin-gate-title" class="field-label" data-i18n="admin.gate.tester">Gate tester</label>
+      <p class="hint" data-i18n="admin.gate.testerHint">Classifies a command without executing it on the server.</p>
+      <textarea id="admin-gate-command" rows="2" placeholder="systemctl restart nginx" aria-label="Command"></textarea>
+      <div class="compose-actions">
+        <button type="button" id="admin-gate-check" class="btn btn-secondary btn-small" data-i18n="admin.gate.check">Check command</button>
+        <button type="button" id="admin-gate-reload" class="btn btn-secondary btn-small" data-i18n="admin.gate.reload">Reload gate files</button>
+      </div>
+      <pre id="admin-gate-result" class="admin-result" hidden></pre>
+    </section>
+    <div id="admin-config"></div>
+  </section>
+</div>
+{{end}}

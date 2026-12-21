@@ -323,3 +323,30 @@ func TestConcurrentAddNotes(t *testing.T) {
 		t.Fatalf("notes = %d, want %d", len(notes), n)
 	}
 }
+
+func TestAllNotesReturnsAllHostsNewestFirst(t *testing.T) {
+	st, err := NewStore(t.TempDir(), 4096, discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, note := range []Note{
+		{Source: SourceTool, Scope: ScopeGlobal, Text: "global"},
+		{Source: SourceTool, Scope: ScopeServer, Host: "one", Text: "one"},
+		{Source: SourceCode, Scope: ScopeServer, Host: "two", Text: "two"},
+	} {
+		if err := st.Add(note); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := st.AllNotes(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 3 || all[0].Text != "two" || all[1].Text != "one" || all[2].Text != "global" {
+		t.Fatalf("all = %+v", all)
+	}
+	limited, err := st.AllNotes(2)
+	if err != nil || len(limited) != 2 || limited[0].Text != "two" {
+		t.Fatalf("limited = %+v err=%v", limited, err)
+	}
+}

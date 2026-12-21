@@ -25,14 +25,17 @@ const (
 	ScopeServer = "server"
 )
 
-// Запись заметки из notes.jsonl.
+// Запись заметки из notes.jsonl; name/description задают именованную заметку-скилл.
 type Note struct {
-	Ts     time.Time     `json:"ts"`
-	Source string        `json:"source"` // tool | code
-	Scope  string        `json:"scope"`  // global | server
-	Host   string        `json:"host"`   // пусто для global
-	Task   domain.TaskID `json:"task"`
-	Text   string        `json:"text"`
+	Ts          time.Time     `json:"ts"`
+	Source      string        `json:"source"` // tool | code
+	Scope       string        `json:"scope"`  // global | server
+	Host        string        `json:"host"`   // пусто для global
+	Task        domain.TaskID `json:"task"`
+	Name        string        `json:"name,omitempty"`
+	Description string        `json:"description,omitempty"`
+	Text        string        `json:"text"`
+	Key         string        `json:"-"` // вычисляется Store для админки и удаления
 }
 
 // Контрактный интерфейс памяти для тулов, оркестратора и адаптера target.
