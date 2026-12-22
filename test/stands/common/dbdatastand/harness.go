@@ -182,8 +182,9 @@ func newHarness(env *standEnv, sc Scenario) (*harness, error) {
 			AddCallsMax: cfg.PlanAddCallsMax, ActionRepeat: cfg.PlanActionRepeatMax,
 		},
 		Classifier: reloader, Reader: sshTarget, Journal: writer, Outputs: outputs,
-		BackupsRoot: filepath.Join(env.stateDir, "backups"),
-		DBReader:    dbReader, DBConfig: dbConfig,
+		BackupsRoot:    filepath.Join(env.stateDir, "backups"),
+		BackupMaxBytes: config.DefaultConfig().FileBackupMaxBytes,
+		DBReader:       dbReader, DBConfig: dbConfig,
 	})
 	if err != nil {
 		return nil, err

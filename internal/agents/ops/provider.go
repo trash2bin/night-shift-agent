@@ -2,6 +2,12 @@
 package ops
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/trash2bin/agentygo/core"
 	"github.com/trash2bin/agentygo/tools"
 
 	"github.com/trash2bin/night-shift-agent/internal/agents/shared"
@@ -91,13 +97,30 @@ func (t *Toolbox) Register(r *tools.Registry) error {
 	return nil
 }
 
+// schemaErrorProvider приводит ошибки валидации аргументов ядром к машинному префиксу schema_error:.
+type schemaErrorProvider struct {
+	inner tools.ToolProvider
+}
+
+func (p schemaErrorProvider) Discover(ctx context.Context, names []string) ([]core.ToolDef, error) {
+	return p.inner.Discover(ctx, names)
+}
+
+func (p schemaErrorProvider) Execute(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
+	out, err := p.inner.Execute(ctx, name, args)
+	if err != nil && strings.HasPrefix(err.Error(), "jsonschema validation failed") {
+		return out, fmt.Errorf("schema_error: %w", err)
+	}
+	return out, err
+}
+
 // Provider собирает провайдер тулов с отдельным реестром на сессию.
 func (t *Toolbox) Provider() (tools.ToolProvider, error) {
 	registry := tools.NewRegistry()
 	if err := t.Register(registry); err != nil {
 		return nil, err
 	}
-	return tools.NewProvider(registry), nil
+	return schemaErrorProvider{inner: tools.NewProvider(registry)}, nil
 }
 
 // Providers адресует провайдеры ops-тулов по id сессии и диалога.

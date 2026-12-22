@@ -35,7 +35,7 @@ func TestDefaults(t *testing.T) {
 	}
 	if cfg.PlansPerTask != 10 || cfg.VerifyRounds != 3 || cfg.PlanMaxActions != 20 ||
 		cfg.PlanAddBatchMax != 20 || cfg.PlanAddCallsMax != 10 || cfg.PlanActionRepeatMax != 5 ||
-		cfg.ScriptMaxLines != 120 || cfg.Replies != 20 {
+		cfg.ScriptMaxLines != 120 || cfg.Replies != 20 || cfg.FileBackupMaxBytes != 16*1024*1024 {
 		t.Fatalf("limit defaults = %+v", cfg)
 	}
 	if cfg.TaskTimeout.Duration() != 30*time.Minute ||

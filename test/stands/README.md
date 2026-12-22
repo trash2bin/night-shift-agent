@@ -71,9 +71,10 @@ cron-бэкап задан строкой в `/etc/crontab` без читаем�
 symlink/hardlink-цепочек, pre-existing симлинков, `nlink > 1`, `plan_stale` при подмене цели
 `file_write` и обычные записи; `outcomes` — валидация `submit_verdict` и терминальные исходы
 `unachievable`/`refused` в scripted-оркестраторе с реальным SSH, журналом, API и веб-рендером.
-Проверка `ordinary cp/ln to new destination accepted (real-target candidate regression)`
-фиксирует известную регрессию: на реальной ФС кандидат `dest/base(src)` у несуществующего
-назначения даёт `readlink -f` exit 1 и план `cp src newdest`/`ln -s src newlink` отклоняется.
+Проверка `ordinary cp/ln to new destination accepted (real-target candidate regression)` —
+регрессионный тест на реальной ФС: `cp src newdest` и `ln -s /etc/hosts newlink` в ещё
+несуществующее назначение должны приниматься планировщиком (раньше кандидат `dest/base(src)`
+у несуществующего назначения давал `readlink -f` exit 1, и такие обычные планы отклонялись).
 Цель не входит в `./scripts/check.sh`.
 
 ## s4-delete-cascade и s5-update-bonus

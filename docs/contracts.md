@@ -46,6 +46,7 @@
 | `task_timeout` | `30m` | активное время жизни задачи; только строка Go duration, `-1` не принимается |
 | `script_output_cap` | `262144` | предел вывода `run_script`, байт |
 | `read_output_cap` | `262144` | предел вывода `bash`, моста `target_read` и результата `execute_plan_action`, байт |
+| `file_backup_max_bytes` | `16777216` | предел потокового чтения оригинала для бэкапа `file_write`/`command`, байт; превышение — `precondition_failed: backup ...` до одобрения |
 | `command_timeout` | `30s` | таймаут читающей команды `bash` по умолчанию |
 | `command_timeout_max` | `300s` | потолок `timeout_ms` вызова `bash` и таймаут действия плана |
 | `memory_notes` | `40` | сколько заметок вклеивается в системный промпт ops |
@@ -385,7 +386,7 @@ start_plan            args {"title"?: string}
                       result {"actions": int}
 add_actions           args {"actions": [{"kind": "command", "command": {"argv": [...], "stdin": "..."},
                                           "reason"?: string, "repeat"?: int},
-                                         {"kind": "file_write", "file": {"path": "/...", "content": "..."},
+                                         {"kind": "file_write", "file": {"path": "/...", "content": "...", "sudo"?: true},
                                           "reason"?: string},
                                          {"kind": "sql_exec", "sql": {"database": "...", "sql": "...",
                                                                      "host"?: "...", "port"?: int},
@@ -554,8 +555,11 @@ note_write            args {"name": string, "description": string, "text": strin
   отклоняется ошибкой `script_action_required:` до одобрения. `kind: "script"` отклоняется
   схемой/планировщиком с `schema_error: script actions are disabled; use command, file_write or
   sql_exec`; сохранённые legacy-действия `script` не исполняются (`script_disabled:`).
-  `file_write` с содержимым, начинающимся с `#!` (с точностью до ведущих пробелов/BOM), или с
-  NUL, `command` с NUL в `argv`/`stdin`, `command` с `argv[0]` из `shell_names`
+  `file_write` с необязательным `sudo: true` читает оригинал, проверяет предусловия и пишет файл
+  от `root` через `sudo -n`; запрещённые и `forbid`-пути отклоняются до чтения в обоих режимах,
+  без `sudo` поведение и ошибки для недоступных `ops` путей прежние. `file_write` с содержимым,
+  начинающимся с `#!` (с точностью до ведущих пробелов/BOM), или с NUL, `command` с NUL в
+  `argv`/`stdin`, `command` с `argv[0]` из `shell_names`
   без `/` (`let`, `declare`, `typeset`, `printf`, `command`, `exec`, `builtin`, `time` и др.),
   оболочкой/интерпретатором (`bash`/`sh`/`python3`/`awk` и аналогичные из политики),
   загрузчиком (`ld.so`/`ld-linux*`) или непрозрачным писателем/формой (`sed e`/`w`/`-f`,
@@ -705,12 +709,18 @@ type Action struct {
 	Index   int            `json:"index"`             // 1-based внутри плана
 	Kind    string         `json:"kind"`              // command | file_write | script | sql_exec
 	Command *CommandAction `json:"command,omitempty"` // {argv, stdin?}
-	File    *FileAction    `json:"file,omitempty"`    // {path, content}
+	File    *FileAction    `json:"file,omitempty"`    // {path, content, sudo?}
 	Script  *ScriptAction  `json:"script,omitempty"`  // {interpreter, content}
 	SQL     *SQLAction     `json:"sql,omitempty"`     // {database, sql, host?, port?}
 	Reason  string         `json:"reason,omitempty"`  // зачем действие, из add_actions; входит в хэш
 	Repeat  int            `json:"repeat"`            // сколько раз разрешено исполнить, 1..plan_action_repeat_max; входит в хэш
 	Preview Preview        `json:"preview,omitempty"` // считается кодом, не моделью; в хэш не входит
+}
+
+type FileAction struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	Sudo    bool   `json:"sudo,omitempty"` // true — чтение/запись от root через sudo -n
 }
 
 type ScriptAction struct {
@@ -744,19 +754,27 @@ type SQLPreview struct {
 	UndoPending  string            `json:"undo_pending"`
 }
 
+type BackupPreview struct {
+	Target       string `json:"target"`
+	Backup       string `json:"backup"`
+	SizeBefore   int    `json:"size_before"`
+	SHA256Before string `json:"sha256_before"`
+}
+
 type Preview struct {
-	Diff                string         `json:"diff"`                    // unified diff a/ b/, 3 строки контекста
-	NewFile             bool           `json:"new_file"`
-	SizeBefore          int            `json:"size_before"`
-	SHA256Before        string         `json:"sha256_before"`
-	Backup              string         `json:"backup"`
-	Rollback            string         `json:"rollback"`
-	RiskTags            []string       `json:"risk_tags"`
-	Preconditions       []Precondition `json:"preconditions"`
-	ModelClaimsMismatch []string       `json:"model_claims_mismatch"`
-	ResolvedArgv        []string       `json:"resolved_argv,omitempty"`   // копия argv с абсолютными путями исполняемых слотов; в plan_hash не входит
-	WritePaths          []string       `json:"write_paths,omitempty"`     // вычисленные цели записи; в plan_hash не входит
-	SensitiveReads      []string       `json:"sensitive_reads,omitempty"` // пути чувствительных чтений; содержимое не читается и в plan_hash не входит
+	Diff                string          `json:"diff"`                    // unified diff a/ b/, 3 строки контекста
+	NewFile             bool            `json:"new_file"`
+	SizeBefore          int             `json:"size_before"`
+	SHA256Before        string          `json:"sha256_before"`
+	Backup              string          `json:"backup"`
+	Backups             []BackupPreview `json:"backups,omitempty"`       // бэкапы существующих целей файловых command
+	Rollback            string          `json:"rollback"`
+	RiskTags            []string        `json:"risk_tags"`
+	Preconditions       []Precondition  `json:"preconditions"`
+	ModelClaimsMismatch []string        `json:"model_claims_mismatch"`
+	ResolvedArgv        []string        `json:"resolved_argv,omitempty"`   // копия argv с абсолютными путями исполняемых слотов; в plan_hash не входит
+	WritePaths          []string        `json:"write_paths,omitempty"`     // вычисленные цели записи; в plan_hash не входит
+	SensitiveReads      []string        `json:"sensitive_reads,omitempty"` // пути чувствительных чтений; содержимое не читается и в plan_hash не входит
 }
 
 type Precondition struct {
@@ -781,10 +799,12 @@ type Precondition struct {
   планировщиком, счётчик не двигает; отклонённый человеком план — двигает.
 - `plan_hash` = `hex(sha256(json.Marshal(actions)))`: действия маршалятся полями структуры в их
   порядке (`index`, `kind`, `command`, `file`, `script`, `sql`, `reason`, `repeat`), пустые
-  необязательные поля (`command`, `file`, `script`, `sql`, `stdin`, `host`, `port`, `reason`)
-  опущены; `summary` и `preview` (включая `preview.sql`, `before`/`after`, `backup`, `undo_log`, `rollback`) в хэш не
-  входят (`preview` с тегом `omitempty` обнуляется перед маршалингом). `SQLAction` маршалится
-  полями `database`, `sql`, `host`, `port`; `repeat` у `sql_exec` всегда `1`. Имя
+  необязательные поля (`command`, `file`, `script`, `sql`, `stdin`, `sudo`, `host`, `port`, `reason`)
+  опущены; `summary` и `preview` (включая `preview.sql`, `before`/`after`, `backup`, `backups`, `undo_log`, `rollback`) в хэш не
+  входят (`preview` с тегом `omitempty` обнуляется перед маршалингом). `FileAction` маршалится
+  полями `path`, `content`, `sudo` (false опускается); старые планы без `sudo` читаются как
+  `false` и сохраняют `plan_hash`. `SQLAction` маршалится полями `database`, `sql`, `host`, `port`;
+  `repeat` у `sql_exec` всегда `1`. Имя
   ключа — `plan_hash` везде: в плане, решении, `TaskView` и журнале (`hash` не используется).
 - **Пул одобренных действий.** У задачи есть пул записей из одобренных планов: ключ
   `(plan_id, index)`, внутри — замороженное действие, его `preview`/предусловия, счётчик
@@ -841,10 +861,15 @@ type Precondition struct {
   `resolved_argv` при исполнении даёт `plan_stale:`.
 - Бэкап: `file_write` перед первой записью сохраняет оригинал в
   `<state volume>/backups/<task>/<plan_seq>/<action_index>/original` (всё 1-based; путь лежит в
-  `Preview.backup`); в журнал пишется запись `command`, `actor: ops`, `content: "backup <path>"`,
-  `exit_code` `0`/`1`, `output: "size=<n> sha256=<hex>"`; предпросмотр проверяет, что бэкап читается.
-  Каталоги бэкапа создаются с правами `0700` (существующий каталог действия также приводится к
-  `0700`), файл `original` — `0600`. `state_dir` при старте проверяется без изменения прав:
+  `Preview.backup`), а `command` с существующими целями содержимого — каждый оригинал в
+  `<state volume>/backups/<task>/<plan_seq>/<action_index>/<target_index>/original`
+  (`Preview.backups`; для `sudo: true` чтение и запись идут от `root`); в журнал пишется запись
+  `command`, `actor: ops`, `content: "backup <path>"`, `exit_code` `0`/`1`,
+  `output: "size=<n> sha256=<hex>"`; предпросмотр проверяет, что бэкап читается. Карточка задачи
+  показывает все `Preview.backups` (цель и путь) до кнопки одобрения; старый секрет
+  sensitive-цели в неё не попадает. Каталоги бэкапа
+  создаются с правами `0700` (существующий каталог действия также приводится к `0700`), файл
+  `original` — `0600`. `state_dir` при старте проверяется без изменения прав:
   отсутствующий каталог создаётся с `0700`, существующий должен уже иметь ровно `0700` (иначе
   запуск завершается ошибкой с просьбой выполнить `chmod 700`); владелец существующего каталога
   должен совпадать с UID процесса (иначе ошибка с подсказкой `chown`). Проверяется вся цепочка
@@ -895,9 +920,12 @@ type Precondition struct {
 - Откат: для `file_write` — `restore <path> from backup <backup>` (существующий файл) или
   `remove created file <path>` (новый файл); для `command`, где обратная команда неоднозначна,
   `Preview.rollback` говорит это прямо: `no automatic rollback: command actions are not reversed;
-  propose a new plan`; для legacy `script` — `no automatic rollback: script actions are not
-  reversed; propose a new plan`; для симметричных `systemctl start`/`stop` — `reverse command: <argv>`.
-  Откат — отдельный план с новым одобрением.
+  propose a new plan`, а при наличии бэкапов/новых целей дополнительно перечисляет
+  `restore <target> from backup <backup>` и `remove created file <path>`, а если diff нельзя
+  вывести без исполнения (`sed -i`, `patch`, `dd`, `sort -o` и т. п.), содержит
+  `diff unavailable without executing the command`; для legacy `script` — `no automatic rollback:
+  script actions are not reversed; propose a new plan`; для симметричных `systemctl start`/`stop` —
+  `reverse command: <argv>`. Откат — отдельный план с новым одобрением.
 - Чувствительные чтения: `command` с `SensitiveReads` (все статические операнды эффективной
   команды, включая источники `cp`/`mv`/`install` и не-read команды) в режиме `plan` принимается
   с тегом `secret_read` и риском `high`; содержимое файла планировщик не читает и в предпросмотр

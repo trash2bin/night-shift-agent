@@ -184,6 +184,11 @@ func (r *planRun) staticCommand(ctx context.Context, argv []string, stdin string
 	if len(analysis.Reasons) > 0 {
 		return analysis, scriptActionError(analysis.Reasons)
 	}
+	if err := r.p.checkCommandSensitiveReads(domain.Action{
+		Command: &domain.CommandAction{Argv: argv, Stdin: stdin},
+	}, analysis); err != nil {
+		return analysis, err
+	}
 	analysis, err := r.resolveReadAliases(ctx, analysis, line)
 	if err != nil {
 		return analysis, err

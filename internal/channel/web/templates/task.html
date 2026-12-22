@@ -186,6 +186,13 @@
           </div>
           {{end}}
 
+          {{if .Preview.Backups}}
+          <div class="meta-line backup-list">
+            <span class="field-label" data-i18n="action.backup">backup</span>
+            <ul class="backup-items">{{range .Preview.Backups}}<li data-backup-target="{{.Target}}"><code>{{.Target}}</code> &rarr; <code>{{.Backup}}</code></li>{{end}}</ul>
+          </div>
+          {{end}}
+
           <div class="meta-line">
             <span class="field-label" data-i18n="action.rollback">rollback</span>
             <span class="prewrap">{{if .Preview.Rollback}}{{.Preview.Rollback}}{{else}}<span class="muted">&mdash;</span>{{end}}</span>

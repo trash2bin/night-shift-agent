@@ -90,6 +90,48 @@ func TestActionFileWriteJSON(t *testing.T) {
 	}, `{"argv":["cat"],"stdin":"hello"}`)
 }
 
+func TestFileSudoAndCommandBackupsJSONHash(t *testing.T) {
+	plain := Action{
+		Index: 1, Kind: ActionKindFileWrite,
+		File:   &FileAction{Path: "/etc/nginx/site.conf", Content: "x\n"},
+		Reason: "fix", Repeat: 1,
+	}
+	assertJSON(t, plain.File, `{"path":"/etc/nginx/site.conf","content":"x\n"}`)
+	privileged := plain
+	privileged.File = &FileAction{Path: "/etc/nginx/site.conf", Content: "x\n", Sudo: true}
+	assertJSON(t, privileged.File, `{"path":"/etc/nginx/site.conf","content":"x\n","sudo":true}`)
+	if HashActions([]Action{plain}) == HashActions([]Action{privileged}) {
+		t.Fatal("sudo must change plan_hash")
+	}
+
+	var oldPlan Plan
+	if err := json.Unmarshal([]byte(`{"id":"7-1","task":"7","summary":"s","risk":"low","actions":[{"index":1,"kind":"file_write","file":{"path":"/tmp/a","content":"x"},"repeat":1,"preview":{"diff":"","new_file":false,"size_before":0,"sha256_before":"","backup":"","rollback":"","risk_tags":[],"preconditions":[],"model_claims_mismatch":[]}}],"plan_hash":"h"}`), &oldPlan); err != nil {
+		t.Fatal(err)
+	}
+	if oldPlan.Actions[0].File == nil || oldPlan.Actions[0].File.Sudo || oldPlan.Actions[0].Preview.Backups != nil {
+		t.Fatalf("old plan file/preview = %+v", oldPlan.Actions[0])
+	}
+	wantHash := HashActions([]Action{{
+		Index: 1, Kind: ActionKindFileWrite,
+		File: &FileAction{Path: "/tmp/a", Content: "x"}, Repeat: 1,
+	}})
+	if HashActions(oldPlan.Actions) != wantHash {
+		t.Fatal("old plan hash changed")
+	}
+
+	preview := Preview{
+		Backups: []BackupPreview{{
+			Target: "/etc/nginx/site.conf", Backup: "/var/lib/agent/backups/7/1/1/1/original",
+			SizeBefore: 4, SHA256Before: "abc",
+		}},
+	}
+	assertJSON(t, preview.Backups, `[{"target":"/etc/nginx/site.conf","backup":"/var/lib/agent/backups/7/1/1/1/original","size_before":4,"sha256_before":"abc"}]`)
+	got, err := json.Marshal(Preview{})
+	if err != nil || strings.Contains(string(got), `"backups"`) {
+		t.Fatalf("empty preview JSON = %s, err=%v", got, err)
+	}
+}
+
 func TestTaskViewJSONCarriesRequestAndFailure(t *testing.T) {
 	assertJSON(t, TaskView{
 		ID:         "7",

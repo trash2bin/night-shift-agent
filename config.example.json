@@ -19,6 +19,7 @@
   "task_timeout": "30m",
   "script_output_cap": 262144,
   "read_output_cap": 262144,
+  "file_backup_max_bytes": 16777216,
   "command_timeout": "30s",
   "command_timeout_max": "300s",
   "memory_notes": 40,

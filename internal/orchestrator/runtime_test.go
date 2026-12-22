@@ -112,7 +112,8 @@ func newRuntimeHarnessAt(
 			AddCallsMax: cfg.PlanAddCallsMax, ActionRepeat: cfg.PlanActionRepeatMax,
 		},
 		Classifier: reloader, Reader: scripted, Journal: writer, Outputs: outputs,
-		BackupsRoot: filepath.Join(dir, "backups"),
+		BackupsRoot:    filepath.Join(dir, "backups"),
+		BackupMaxBytes: config.DefaultConfig().FileBackupMaxBytes,
 	})
 	if err != nil {
 		t.Fatal(err)

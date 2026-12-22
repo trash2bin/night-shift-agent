@@ -47,10 +47,11 @@ type CommandRequest struct {
 	Stdin string   `json:"stdin,omitempty"`
 }
 
-// запись файла: абсолютный путь и полное новое содержимое.
+// запись файла: абсолютный путь, полное новое содержимое и необязательная запись от root.
 type FileRequest struct {
 	Path    string `json:"path" jsonschema:"minLength=1"`
 	Content string `json:"content"`
+	Sudo    bool   `json:"sudo,omitempty"`
 }
 
 // параметры SQL-действия sql_exec.

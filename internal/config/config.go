@@ -85,6 +85,7 @@ type Config struct {
 	TaskTimeout               Duration      `json:"task_timeout"`
 	ScriptOutputCap           int           `json:"script_output_cap"`
 	ReadOutputCap             int           `json:"read_output_cap"`
+	FileBackupMaxBytes        int           `json:"file_backup_max_bytes"`
 	CommandTimeout            Duration      `json:"command_timeout"`
 	CommandTimeoutMax         Duration      `json:"command_timeout_max"`
 	MemoryNotes               int           `json:"memory_notes"`
@@ -147,6 +148,7 @@ func DefaultConfig() Config {
 		TaskTimeout:               Duration(30 * time.Minute),
 		ScriptOutputCap:           262144,
 		ReadOutputCap:             262144,
+		FileBackupMaxBytes:        16 * 1024 * 1024,
 		CommandTimeout:            Duration(30 * time.Second),
 		CommandTimeoutMax:         Duration(300 * time.Second),
 		MemoryNotes:               40,
@@ -298,6 +300,7 @@ func (c *Config) Validate() error {
 	}{
 		{"script_output_cap", c.ScriptOutputCap},
 		{"read_output_cap", c.ReadOutputCap},
+		{"file_backup_max_bytes", c.FileBackupMaxBytes},
 		{"memory_notes", c.MemoryNotes},
 		{"memory_note_max_bytes", c.MemoryNoteMaxBytes},
 		{"watcher_context_max_messages", c.WatcherContextMaxMessages},

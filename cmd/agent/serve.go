@@ -133,13 +133,14 @@ func runServeOn(ctx context.Context, cfgPath string, logger *slog.Logger, listen
 			AddCallsMax:  cfg.PlanAddCallsMax,
 			ActionRepeat: cfg.PlanActionRepeatMax,
 		},
-		Classifier:  reloader,
-		Reader:      sshTarget,
-		Journal:     writer,
-		Outputs:     outputs,
-		BackupsRoot: filepath.Join(cfg.StateDir, "backups"),
-		DBReader:    dbReader,
-		DBConfig:    dbConfig,
+		Classifier:     reloader,
+		Reader:         sshTarget,
+		Journal:        writer,
+		Outputs:        outputs,
+		BackupsRoot:    filepath.Join(cfg.StateDir, "backups"),
+		BackupMaxBytes: cfg.FileBackupMaxBytes,
+		DBReader:       dbReader,
+		DBConfig:       dbConfig,
 	})
 	if err != nil {
 		return noteSetupFailure(err)

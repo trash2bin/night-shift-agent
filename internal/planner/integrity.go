@@ -281,8 +281,8 @@ func (p *Planner) commandWriteIntegrity(ctx context.Context, run *planRun, analy
 }
 
 // fileWriteIntegrity строит write_path/write_identity для file_write; hardlink даёт precondition_failed.
-func (p *Planner) fileWriteIntegrity(ctx context.Context, run *planRun, path string) ([]domain.Precondition, error) {
-	pathPre, identityPre, identity, _, err := p.writePathAndIdentity(ctx, run, path, "", false, true)
+func (p *Planner) fileWriteIntegrity(ctx context.Context, run *planRun, path, user string) ([]domain.Precondition, error) {
+	pathPre, identityPre, identity, _, err := p.writePathAndIdentity(ctx, run, path, user, false, true)
 	if err != nil {
 		return nil, err
 	}

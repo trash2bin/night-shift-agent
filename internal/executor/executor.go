@@ -327,7 +327,11 @@ func (e *Executor) executeFileWrite(
 	defer cancel()
 	filePath := action.File.Path
 	jreader := &JournaledReader{Reader: e.reader, Recorder: e.recorder, Task: taskID, Actor: journal.ActorOps, Preflight: true}
-	resolveRes, resolveErr := jreader.Read(execCtx, target.Command{Argv: []string{"readlink", "-f", "--", filePath}})
+	resolveArgv := []string{"readlink", "-f", "--", filePath}
+	if action.File.Sudo {
+		resolveArgv = append([]string{"sudo", "-n", "-u", "root"}, resolveArgv...)
+	}
+	resolveRes, resolveErr := jreader.Read(execCtx, target.Command{Argv: resolveArgv})
 	if resolveErr != nil {
 		res := failureResult(resolveErr)
 		if err := e.recordFileWrite(taskID, filePath, 1, res, action); err != nil {
@@ -355,8 +359,12 @@ func (e *Executor) executeFileWrite(
 			ErrPlanStale, filePath, resolved, gateRes.Rule)
 	}
 
+	writeArgv := []string{"/bin/bash", "-c", `cat > "$1"`, "_", resolved}
+	if action.File.Sudo {
+		writeArgv = append([]string{"sudo", "-n", "-u", "root"}, writeArgv...)
+	}
 	writeCmd := target.Command{
-		Argv:  []string{"/bin/bash", "-c", `cat > "$1"`, "_", resolved},
+		Argv:  writeArgv,
 		Stdin: []byte(action.File.Content),
 	}
 	res, err := e.executor.Exec(execCtx, writeCmd)

@@ -459,6 +459,7 @@ func TestCommandWritableAndRiskTags(t *testing.T) {
 		const file = "/etc/nginx/conf.d/site.conf"
 		tp := newTestPlanner(t, []target.ScriptedEntry{
 			{Argv: []string{"stat", "-c", "%F", "--", file}, Result: target.Result{ExitCode: 0, Stdout: []byte("regular file\n")}},
+			{Argv: []string{"cat", "--", file}, Result: target.Result{ExitCode: 0, Stdout: []byte("old {}\n")}},
 		}, defaultLimits())
 		draft := tp.planner.StartDraft("config")
 		if _, err := addActions(t, tp, &draft, nil, `{"actions":[

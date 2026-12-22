@@ -924,6 +924,88 @@ func TestCardSensitiveReadWarningAndLocale(t *testing.T) {
 	}
 }
 
+func TestCardRendersCommandBackupsRollbackAndSensitiveRedaction(t *testing.T) {
+	t.Run("command backups and diff", func(t *testing.T) {
+		view := samplePlanView()
+		targetPath := "/etc/nginx/conf.d/site.conf"
+		backupPath := "/var/lib/agent/backups/7/1/1/1/original"
+		view.Plan.Actions = []domain.Action{{
+			Index: 1, Kind: domain.ActionKindCommand,
+			Command: &domain.CommandAction{Argv: []string{"sudo", "-n", "tee", targetPath}, Stdin: "listen 8080;\n"},
+			Reason:  "update config", Repeat: 1,
+			Preview: domain.Preview{
+				Diff:     "--- a/etc/nginx/conf.d/site.conf\n+++ b/etc/nginx/conf.d/site.conf\n@@ -1 +1 @@\n-listen 80;\n+listen 8080;\n",
+				Rollback: "no automatic rollback: command actions are not reversed; propose a new plan\nrestore " + targetPath + " from backup " + backupPath,
+				Backups: []domain.BackupPreview{{
+					Target: targetPath, Backup: backupPath, SizeBefore: 11, SHA256Before: "abc",
+				}},
+				RiskTags: []string{"config_write", "file_overwrite"},
+			},
+		}}
+		handler := NewHandler(newFakeService(view), nil)
+		_, body := getBody(t, handler, "/ui/tasks/7")
+		text := html.UnescapeString(body)
+		for _, want := range []string{
+			`data-i18n="action.backup"`, `class="meta-line backup-list"`,
+			`data-backup-target="/etc/nginx/conf.d/site.conf"`,
+			`/var/lib/agent/backups/7/1/1/1/original`,
+			`-listen 80;`, `+listen 8080;`, `restore /etc/nginx/conf.d/site.conf from backup /var/lib/agent/backups/7/1/1/1/original`,
+			`data-i18n="action.rollback"`,
+		} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("card missing %q\n%s", want, body)
+			}
+		}
+		if strings.Index(body, backupPath) > strings.Index(body, `action="/ui/tasks/7/approve"`) {
+			t.Fatal("backup path must be rendered before approve button")
+		}
+		_, script := getBody(t, handler, "/static/i18n.js")
+		for _, want := range []string{
+			`"action.backup": "backup"`, `"action.backup": "бэкап"`,
+			`"action.rollback": "rollback"`, `"action.rollback": "откат"`,
+		} {
+			if !strings.Contains(script, want) {
+				t.Fatalf("i18n missing %q", want)
+			}
+		}
+	})
+
+	t.Run("sensitive command backup hides old secret", func(t *testing.T) {
+		view := samplePlanView()
+		targetPath := "/tmp/.env"
+		backupPath := "/var/lib/agent/backups/7/1/1/1/original"
+		view.Plan.Actions = []domain.Action{{
+			Index: 1, Kind: domain.ActionKindCommand,
+			Command: &domain.CommandAction{Argv: []string{"sudo", "-n", "tee", targetPath}, Stdin: "TOKEN=new\n"},
+			Reason:  "update env", Repeat: 1,
+			Preview: domain.Preview{
+				Diff:           "--- a/tmp/.env\n+++ b/tmp/.env\n@@ -0,0 +1 @@\n+TOKEN=new\n",
+				Rollback:       "diff unavailable without executing the command\nrestore " + targetPath + " from backup " + backupPath,
+				Backups:        []domain.BackupPreview{{Target: targetPath, Backup: backupPath, SizeBefore: 15, SHA256Before: "def"}},
+				RiskTags:       []string{"secret_read", "file_overwrite"},
+				SensitiveReads: []string{targetPath},
+			},
+		}}
+		handler := NewHandler(newFakeService(view), nil)
+		_, body := getBody(t, handler, "/ui/tasks/7")
+		text := html.UnescapeString(body)
+		for _, want := range []string{
+			backupPath, `data-i18n="risk.secret_read"`, `class="warning sensitive-read-warning"`,
+			`data-i18n="action.sensitiveReadWarning"`, `+TOKEN=new`,
+		} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("sensitive card missing %q", want)
+			}
+		}
+		if strings.Contains(body, "old-secret") || strings.Contains(body, "TOKEN=old") {
+			t.Fatal("old secret leaked into card")
+		}
+		if strings.Index(body, backupPath) > strings.Index(body, `action="/ui/tasks/7/approve"`) {
+			t.Fatal("sensitive backup path must be before approve button")
+		}
+	})
+}
+
 func TestCardVerdictOutcomesAndLegacyRendering(t *testing.T) {
 	cases := []struct {
 		name         string

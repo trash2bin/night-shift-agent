@@ -52,10 +52,11 @@ type CommandAction struct {
 	Stdin string   `json:"stdin,omitempty"`
 }
 
-// Действие записи файла: полное новое содержимое.
+// Действие записи файла: полное новое содержимое и необязательная запись от root.
 type FileAction struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
+	Sudo    bool   `json:"sudo,omitempty"`
 }
 
 // Явный скрипт на target: интерпретатор и полное содержимое, которое видит человек.
@@ -101,21 +102,30 @@ type SQLPreview struct {
 	UndoPending  string            `json:"undo_pending"`
 }
 
+// Один сохранённый оригинал файла, который меняет command.
+type BackupPreview struct {
+	Target       string `json:"target"`
+	Backup       string `json:"backup"`
+	SizeBefore   int    `json:"size_before"`
+	SHA256Before string `json:"sha256_before"`
+}
+
 // Предпросмотр действия, посчитанный кодом до одобрения плана. Модель эти поля не задаёт.
 type Preview struct {
-	Diff                string         `json:"diff"`                      // unified diff a/ b/, 3 строки контекста
-	NewFile             bool           `json:"new_file"`                  // файла до записи не существовало
-	SizeBefore          int            `json:"size_before"`               // размер оригинала в байтах
-	SHA256Before        string         `json:"sha256_before"`             // hex sha256 оригинала
-	Backup              string         `json:"backup"`                    // путь к бэкапу оригинала на volume состояния
-	Rollback            string         `json:"rollback"`                  // как откатить действие
-	RiskTags            []string       `json:"risk_tags"`                 // теги риска по словарю контракта
-	Preconditions       []Precondition `json:"preconditions"`             // проверенные предусловия
-	ModelClaimsMismatch []string       `json:"model_claims_mismatch"`     // расхождения цифр модели с посчитанными кодом
-	ResolvedArgv        []string       `json:"resolved_argv,omitempty"`   // argv с абсолютными путями исполняемых слотов
-	WritePaths          []string       `json:"write_paths,omitempty"`     // вычисленные цели записи действия
-	SensitiveReads      []string       `json:"sensitive_reads,omitempty"` // пути чувствительных чтений плана; содержимое не читается
-	SQL                 *SQLPreview    `json:"sql,omitempty"`             // предпросмотр sql_exec; в plan_hash не входит
+	Diff                string          `json:"diff"`                      // unified diff a/ b/, 3 строки контекста
+	NewFile             bool            `json:"new_file"`                  // файла до записи не существовало
+	SizeBefore          int             `json:"size_before"`               // размер оригинала в байтах
+	SHA256Before        string          `json:"sha256_before"`             // hex sha256 оригинала
+	Backup              string          `json:"backup"`                    // путь к бэкапу оригинала на volume состояния
+	Backups             []BackupPreview `json:"backups,omitempty"`         // бэкапы целей файловых command
+	Rollback            string          `json:"rollback"`                  // как откатить действие
+	RiskTags            []string        `json:"risk_tags"`                 // теги риска по словарю контракта
+	Preconditions       []Precondition  `json:"preconditions"`             // проверенные предусловия
+	ModelClaimsMismatch []string        `json:"model_claims_mismatch"`     // расхождения цифр модели с посчитанными кодом
+	ResolvedArgv        []string        `json:"resolved_argv,omitempty"`   // argv с абсолютными путями исполняемых слотов
+	WritePaths          []string        `json:"write_paths,omitempty"`     // вычисленные цели записи действия
+	SensitiveReads      []string        `json:"sensitive_reads,omitempty"` // пути чувствительных чтений плана; содержимое не читается
+	SQL                 *SQLPreview     `json:"sql,omitempty"`             // предпросмотр sql_exec; в plan_hash не входит
 }
 
 // Проверенное предусловие действия: unit, dir, file, content_sha256, executable,

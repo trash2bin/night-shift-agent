@@ -412,13 +412,16 @@ func dedupeStrings(values []string) []string {
 	return out
 }
 
-// checkFileWriteWritable проверяет право записи file_write от текущего пользователя.
-func (p *Planner) checkFileWriteWritable(ctx context.Context, run *planRun, filePath string) error {
+// checkFileWriteWritable проверяет право записи file_write от текущего или явно заданного пользователя.
+func (p *Planner) checkFileWriteWritable(ctx context.Context, run *planRun, filePath, user string) error {
 	pre := []domain.Precondition{{
-		Kind: "writable", Target: filePath, Expected: target.ExpectedWritable,
+		Kind: "writable", Target: filePath, Expected: target.ExpectedWritable, User: user,
 	}}
 	checked, err := target.EvaluatePreconditions(ctx, taskReader{p: p, task: run.task}, pre)
 	if err != nil {
+		if user != "" {
+			return &PreconditionError{Preconditions: []domain.Precondition{{Kind: "writable", Target: filePath, Expected: target.ExpectedWritable, User: user}}}
+		}
 		return err
 	}
 	if failed := failedPreconditions(checked); len(failed) > 0 {

@@ -46,27 +46,29 @@ type Classifier interface {
 // Зависимости планировщика; Reader нужен для предпросмотра и предусловий,
 // журнал — для записей чтений планировщика и бэкапов.
 type Options struct {
-	Limits      Limits
-	Classifier  Classifier
-	Reader      target.Reader
-	Journal     *journal.Writer
-	Outputs     *journal.Outputs
-	BackupsRoot string
-	DBReader    db.Reader
-	DBConfig    db.Config
+	Limits         Limits
+	Classifier     Classifier
+	Reader         target.Reader
+	Journal        *journal.Writer
+	Outputs        *journal.Outputs
+	BackupsRoot    string
+	BackupMaxBytes int
+	DBReader       db.Reader
+	DBConfig       db.Config
 }
 
 // Планировщик планов задачи.
 type Planner struct {
-	limits      Limits
-	classifier  Classifier
-	reader      target.Reader
-	recorder    *journal.Recorder
-	journal     *journal.Writer
-	outputs     *journal.Outputs
-	backupsRoot string
-	dbReader    db.Reader
-	dbConfig    db.Config
+	limits         Limits
+	classifier     Classifier
+	reader         target.Reader
+	recorder       *journal.Recorder
+	journal        *journal.Writer
+	outputs        *journal.Outputs
+	backupsRoot    string
+	backupMaxBytes int
+	dbReader       db.Reader
+	dbConfig       db.Config
 }
 
 // Ошибка запрета действия гейтом: пачка или план отклоняются с именем правила.
@@ -120,6 +122,9 @@ func New(opts Options) (*Planner, error) {
 	if strings.TrimSpace(opts.BackupsRoot) == "" {
 		return nil, errors.New("planner: backups root is required")
 	}
+	if opts.BackupMaxBytes <= 0 {
+		return nil, errors.New("planner: file backup max bytes must be positive")
+	}
 	recorder, err := journal.NewRecorder(opts.Journal, opts.Outputs)
 	if err != nil {
 		return nil, err
@@ -129,15 +134,16 @@ func New(opts Options) (*Planner, error) {
 		dbCfg.BackupsRoot = opts.BackupsRoot
 	}
 	return &Planner{
-		limits:      opts.Limits,
-		classifier:  opts.Classifier,
-		reader:      opts.Reader,
-		recorder:    recorder,
-		journal:     opts.Journal,
-		outputs:     opts.Outputs,
-		backupsRoot: opts.BackupsRoot,
-		dbReader:    opts.DBReader,
-		dbConfig:    dbCfg,
+		limits:         opts.Limits,
+		classifier:     opts.Classifier,
+		reader:         opts.Reader,
+		recorder:       recorder,
+		journal:        opts.Journal,
+		outputs:        opts.Outputs,
+		backupsRoot:    opts.BackupsRoot,
+		backupMaxBytes: opts.BackupMaxBytes,
+		dbReader:       opts.DBReader,
+		dbConfig:       dbCfg,
 	}, nil
 }
 
@@ -172,6 +178,7 @@ type CommandInput struct {
 type FileInput struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
+	Sudo    bool   `json:"sudo,omitempty"`
 }
 
 // Явный скрипт на target: интерпретатор и полное содержимое.
@@ -320,10 +327,11 @@ func (p *Planner) AddActions(
 				return AddResult{}, err
 			}
 		case domain.ActionKindFileWrite:
-			if err := p.checkFileWriteWritable(ctx, run, action.File.Path); err != nil {
+			user := fileWriteUser(action.File)
+			if err := p.checkFileWriteWritable(ctx, run, action.File.Path, user); err != nil {
 				return AddResult{}, err
 			}
-			if _, err := p.fileWriteIntegrity(ctx, run, action.File.Path); err != nil {
+			if _, err := p.fileWriteIntegrity(ctx, run, action.File.Path, user); err != nil {
 				return AddResult{}, err
 			}
 		}
@@ -384,7 +392,7 @@ func (p *Planner) parseActionInput(input ActionInput, index int) (domain.Action,
 		return domain.Action{
 			Index:  index,
 			Kind:   domain.ActionKindFileWrite,
-			File:   &domain.FileAction{Path: input.File.Path, Content: input.File.Content},
+			File:   &domain.FileAction{Path: input.File.Path, Content: input.File.Content, Sudo: input.File.Sudo},
 			Reason: reason,
 			Repeat: 1,
 		}, nil
@@ -588,7 +596,7 @@ func (p *Planner) Finish(
 		var err error
 		switch action.Kind {
 		case domain.ActionKindCommand:
-			preview, err = p.previewCommand(ctx, run, *action, analyses[i], known)
+			preview, err = p.previewCommand(ctx, run, *action, analyses[i], known, planSeq)
 		case domain.ActionKindFileWrite:
 			preview, err = p.previewFileWrite(ctx, run, taskID, planSeq, *action)
 		case domain.ActionKindScript:

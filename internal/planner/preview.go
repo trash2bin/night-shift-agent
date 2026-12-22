@@ -25,6 +25,7 @@ func (p *Planner) previewCommand(
 	action domain.Action,
 	analysis gate.CommandAnalysis,
 	known []knownPath,
+	planSeq int,
 ) (domain.Preview, error) {
 	argv := action.Command.Argv
 	if err := checkCommandStdinShebang(action, analysis); err != nil {
@@ -42,9 +43,20 @@ func (p *Planner) previewCommand(
 	if err != nil {
 		return domain.Preview{}, err
 	}
+	backups, err := p.prepareCommandBackups(ctx, run, action, analysis, planSeq)
+	if err != nil {
+		return domain.Preview{}, err
+	}
 	preconditions = append(preconditions, writes.writePre...)
+	preconditions = append(preconditions, backups.preconditions...)
+	rollback := commandRollback(argv)
+	if len(backups.backups) > 0 || len(backups.newTargets) > 0 {
+		rollback = commandBackupsRollback(argv, backups.backups, backups.newTargets, backups.diffUnavailable)
+	}
 	return domain.Preview{
-		Rollback:            commandRollback(argv),
+		Diff:                backups.diff,
+		Backups:             backups.backups,
+		Rollback:            rollback,
 		RiskTags:            writes.riskTags,
 		Preconditions:       preconditions,
 		ModelClaimsMismatch: []string{},
@@ -82,6 +94,13 @@ func checkCommandStdinShebang(action domain.Action, analysis gate.CommandAnalysi
 		target.CommandLine(action.Command.Argv))
 }
 
+func fileWriteUser(file *domain.FileAction) string {
+	if file != nil && file.Sudo {
+		return "root"
+	}
+	return ""
+}
+
 func (p *Planner) previewFileWrite(
 	ctx context.Context,
 	run *planRun,
@@ -90,16 +109,17 @@ func (p *Planner) previewFileWrite(
 	action domain.Action,
 ) (domain.Preview, error) {
 	filePath := action.File.Path
+	user := fileWriteUser(action.File)
 	if err := p.checkFileWriteSensitiveForbidden(filePath); err != nil {
 		return domain.Preview{}, err
 	}
-	integrity, err := p.fileWriteIntegrity(ctx, run, filePath)
+	integrity, err := p.fileWriteIntegrity(ctx, run, filePath, user)
 	if err != nil {
 		return domain.Preview{}, err
 	}
 	sensitivePaths := p.fileWriteSensitivePaths(filePath, writePathExpected(integrity))
 	sensitive := len(sensitivePaths) > 0
-	oldContent, exists, err := p.inspectFile(ctx, task, filePath, sensitive)
+	oldContent, exists, err := p.inspectFile(ctx, task, filePath, sensitive, user)
 	if err != nil {
 		return domain.Preview{}, err
 	}
@@ -108,7 +128,7 @@ func (p *Planner) previewFileWrite(
 		return domain.Preview{}, fmt.Errorf("file_write %s: content is unchanged", filePath)
 	}
 
-	preconditions, err := p.fileWritePreconditions(ctx, task, filePath, oldContent, exists)
+	preconditions, err := p.fileWritePreconditions(ctx, task, filePath, oldContent, exists, user)
 	if err != nil {
 		return domain.Preview{}, err
 	}
@@ -150,29 +170,36 @@ func (p *Planner) fileWritePreconditions(
 	filePath string,
 	oldContent []byte,
 	exists bool,
+	user string,
 ) ([]domain.Precondition, error) {
 	var preconditions []domain.Precondition
 	if exists {
 		preconditions = append(preconditions, domain.Precondition{
-			Kind: "content_sha256", Target: filePath, Expected: sha256Hex(oldContent), OK: true,
+			Kind: "content_sha256", Target: filePath, Expected: sha256Hex(oldContent), OK: true, User: user,
 		})
 	} else {
 		preconditions = append(preconditions, domain.Precondition{
-			Kind: "file", Target: filePath, Expected: target.ExpectedMissing, OK: true,
+			Kind: "file", Target: filePath, Expected: target.ExpectedMissing, OK: true, User: user,
 		})
 	}
-	dirPre := domain.Precondition{Kind: "dir", Target: filepath.Dir(filePath), Expected: target.ExpectedDirectory}
+	dirPre := domain.Precondition{Kind: "dir", Target: filepath.Dir(filePath), Expected: target.ExpectedDirectory, User: user}
 	checked, err := target.EvaluatePreconditions(ctx, taskReader{p: p, task: task}, []domain.Precondition{dirPre})
 	if err != nil {
+		if user != "" {
+			return nil, &PreconditionError{Preconditions: []domain.Precondition{{Kind: "dir", Target: dirPre.Target, Expected: dirPre.Expected, User: user}}}
+		}
 		return nil, err
 	}
 	preconditions = append(preconditions, checked[0])
 	if failed := failedPreconditions(preconditions); len(failed) > 0 {
 		return nil, &PreconditionError{Preconditions: failed}
 	}
-	writablePre := domain.Precondition{Kind: "writable", Target: filePath, Expected: target.ExpectedWritable}
+	writablePre := domain.Precondition{Kind: "writable", Target: filePath, Expected: target.ExpectedWritable, User: user}
 	checkedWritable, err := target.EvaluatePreconditions(ctx, taskReader{p: p, task: task}, []domain.Precondition{writablePre})
 	if err != nil {
+		if user != "" {
+			return nil, &PreconditionError{Preconditions: []domain.Precondition{{Kind: "writable", Target: filePath, Expected: target.ExpectedWritable, User: user}}}
+		}
 		return nil, err
 	}
 	preconditions = append(preconditions, checkedWritable[0])
@@ -220,19 +247,44 @@ func (p *Planner) fileWriteSensitivePaths(raw, canonical string) []string {
 	return out
 }
 
+func privilegedReadArgv(user string, argv []string) []string {
+	if user == "" {
+		return argv
+	}
+	return append([]string{"sudo", "-n", "-u", user}, argv...)
+}
+
+func fileWritePreconditionError(filePath, user string) error {
+	if user == "" {
+		return nil
+	}
+	return &PreconditionError{Preconditions: []domain.Precondition{{
+		Kind: "file", Target: filePath, Expected: target.ExpectedRegularFile, User: user,
+	}}}
+}
+
 // inspectFile возвращает текущее содержимое обычного файла или признак отсутствия.
-func (p *Planner) inspectFile(ctx context.Context, task domain.TaskID, filePath string, sensitive bool) ([]byte, bool, error) {
-	res, err := p.read(ctx, task, []string{"stat", "-c", "%F", "--", filePath}, nil)
+func (p *Planner) inspectFile(ctx context.Context, task domain.TaskID, filePath string, sensitive bool, user string) ([]byte, bool, error) {
+	res, err := p.read(ctx, task, privilegedReadArgv(user, []string{"stat", "-c", "%F", "--", filePath}), nil)
 	if err != nil {
+		if preErr := fileWritePreconditionError(filePath, user); preErr != nil {
+			return nil, false, preErr
+		}
 		return nil, false, fmt.Errorf("file_write %s: stat: %w", filePath, err)
 	}
 	if res.TimedOut {
+		if preErr := fileWritePreconditionError(filePath, user); preErr != nil {
+			return nil, false, preErr
+		}
 		return nil, false, fmt.Errorf("file_write %s: stat timed out", filePath)
 	}
 	if res.ExitCode != 0 {
 		stderr := strings.TrimSpace(string(res.Stderr))
 		if strings.Contains(stderr, statNotFoundMessage) {
 			return nil, false, nil
+		}
+		if preErr := fileWritePreconditionError(filePath, user); preErr != nil {
+			return nil, false, preErr
 		}
 		return nil, false, fmt.Errorf("file_write %s: cannot stat path: %s", filePath, stderr)
 	}
@@ -244,23 +296,51 @@ func (p *Planner) inspectFile(ctx context.Context, task domain.TaskID, filePath 
 	default:
 		return nil, false, fmt.Errorf("file_write %s: unsupported file type %q", filePath, kind)
 	}
+	catArgv := privilegedReadArgv(user, []string{"cat", "--", filePath})
 	var catRes target.Result
 	if sensitive {
-		catRes, err = p.readRedacted(ctx, task, []string{"cat", "--", filePath}, nil)
+		catRes, err = p.readRedacted(ctx, task, catArgv, nil)
 	} else {
-		catRes, err = p.read(ctx, task, []string{"cat", "--", filePath}, nil)
+		catRes, err = p.read(ctx, task, catArgv, nil)
 	}
 	if err != nil {
+		if preErr := fileWritePreconditionError(filePath, user); preErr != nil {
+			return nil, false, preErr
+		}
 		return nil, false, fmt.Errorf("file_write %s: read: %w", filePath, err)
 	}
 	if catRes.TimedOut {
+		if preErr := fileWritePreconditionError(filePath, user); preErr != nil {
+			return nil, false, preErr
+		}
 		return nil, false, fmt.Errorf("file_write %s: read timed out", filePath)
 	}
+	if catRes.Truncated && catRes.ExitCode == 0 {
+		catRes, err = p.streamRead(ctx, task, catArgv, sensitive)
+		if err != nil {
+			if preErr := fileWritePreconditionError(filePath, user); preErr != nil {
+				return nil, false, preErr
+			}
+			return nil, false, fmt.Errorf("file_write %s: read: %w", filePath, err)
+		}
+		if catRes.TimedOut {
+			if preErr := fileWritePreconditionError(filePath, user); preErr != nil {
+				return nil, false, preErr
+			}
+			return nil, false, fmt.Errorf("file_write %s: read timed out", filePath)
+		}
+		if catRes.Truncated {
+			return nil, false, fmt.Errorf("file_write %s: current content is truncated: exceeds backup limit %d bytes", filePath, p.backupMaxBytes)
+		}
+	}
 	if catRes.ExitCode != 0 {
+		if preErr := fileWritePreconditionError(filePath, user); preErr != nil {
+			return nil, false, preErr
+		}
 		return nil, false, fmt.Errorf("file_write %s: cannot read current content (exit %d): %s",
 			filePath, catRes.ExitCode, strings.TrimSpace(string(catRes.Stderr)))
 	}
-	// Обрезанное чтение даёт неверные diff, sha256_before и бэкап: такой план не строим.
+	// Обрезанное чтение без потокового fallback (streamer недоступен) даёт неверный бэкап.
 	if catRes.Truncated {
 		return nil, false, fmt.Errorf("file_write %s: current content is truncated by output cap", filePath)
 	}

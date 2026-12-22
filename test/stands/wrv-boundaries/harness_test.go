@@ -185,7 +185,8 @@ func newPlannerHarness(e *standEnv, dir, policyPath string) (*plannerHarness, er
 			AddCallsMax: cfg.PlanAddCallsMax, ActionRepeat: cfg.PlanActionRepeatMax,
 		},
 		Classifier: reloader, Reader: e.ssh, Journal: writer, Outputs: outputs,
-		BackupsRoot: filepath.Join(dir, "backups"),
+		BackupsRoot:    filepath.Join(dir, "backups"),
+		BackupMaxBytes: config.DefaultConfig().FileBackupMaxBytes,
 	})
 	if err != nil {
 		return nil, err
@@ -379,7 +380,8 @@ func newOrchestrationHarness(
 			AddCallsMax: cfg.PlanAddCallsMax, ActionRepeat: cfg.PlanActionRepeatMax,
 		},
 		Classifier: reloader, Reader: e.ssh, Journal: writer, Outputs: outputs,
-		BackupsRoot: filepath.Join(dir, "backups"),
+		BackupsRoot:    filepath.Join(dir, "backups"),
+		BackupMaxBytes: config.DefaultConfig().FileBackupMaxBytes,
 	})
 	if err != nil {
 		return nil, err

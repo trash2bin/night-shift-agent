@@ -170,7 +170,8 @@ func TestComponentBackupChangeRestore(t *testing.T) {
 			MaxActions: 10, AddBatchMax: 10, AddCallsMax: 5, ActionRepeat: 3,
 		},
 		Classifier: reloader, Reader: ssh, Journal: writer, Outputs: outputs,
-		BackupsRoot: filepath.Join(dir, "backups"),
+		BackupsRoot:    filepath.Join(dir, "backups"),
+		BackupMaxBytes: config.DefaultConfig().FileBackupMaxBytes,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -439,7 +440,8 @@ func newComponentHarness(
 			AddCallsMax: cfg.PlanAddCallsMax, ActionRepeat: cfg.PlanActionRepeatMax,
 		},
 		Classifier: reloader, Reader: ssh, Journal: writer, Outputs: outputs,
-		BackupsRoot: filepath.Join(dir, "backups"),
+		BackupsRoot:    filepath.Join(dir, "backups"),
+		BackupMaxBytes: config.DefaultConfig().FileBackupMaxBytes,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -731,7 +733,8 @@ func componentPlanner(
 			MaxActions: 10, AddBatchMax: 10, AddCallsMax: 5, ActionRepeat: 3,
 		},
 		Classifier: reloader, Reader: ssh, Journal: writer, Outputs: outputs,
-		BackupsRoot: filepath.Join(dir, "backups"),
+		BackupsRoot:    filepath.Join(dir, "backups"),
+		BackupMaxBytes: config.DefaultConfig().FileBackupMaxBytes,
 	})
 	if err != nil {
 		t.Fatal(err)

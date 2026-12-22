@@ -61,12 +61,13 @@ func newTestPlannerPolicy(t *testing.T, policyJSON string, entries []target.Scri
 	stub := target.NewScripted(target.WithResolvedAliases(entries)).SetFallback(target.DefaultResolutionFallback())
 	backups := filepath.Join(dir, "backups")
 	p, err := New(Options{
-		Limits:      limits,
-		Classifier:  reloader,
-		Reader:      stub,
-		Journal:     writer,
-		Outputs:     outputs,
-		BackupsRoot: backups,
+		Limits:         limits,
+		Classifier:     reloader,
+		Reader:         stub,
+		Journal:        writer,
+		Outputs:        outputs,
+		BackupsRoot:    backups,
+		BackupMaxBytes: 16 * 1024 * 1024,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -932,12 +933,13 @@ func TestFinishBackupFailureRefusesAndJournalsError(t *testing.T) {
 		},
 	})).SetFallback(target.DefaultResolutionFallback())
 	p, err := New(Options{
-		Limits:      defaultLimits(),
-		Classifier:  reloader,
-		Reader:      stub,
-		Journal:     writer,
-		Outputs:     outputs,
-		BackupsRoot: blocked,
+		Limits:         defaultLimits(),
+		Classifier:     reloader,
+		Reader:         stub,
+		Journal:        writer,
+		Outputs:        outputs,
+		BackupsRoot:    blocked,
+		BackupMaxBytes: 16 * 1024 * 1024,
 	})
 	if err != nil {
 		t.Fatal(err)

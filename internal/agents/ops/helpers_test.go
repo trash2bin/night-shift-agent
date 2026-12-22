@@ -374,13 +374,14 @@ func newHarnessWith(t *testing.T, opts harnessOptions) *testHarness {
 			AddCallsMax:  limits.PlanAddCallsMax,
 			ActionRepeat: limits.PlanActionRepeatMax,
 		},
-		Classifier:  classifier,
-		Reader:      scripted,
-		Journal:     writer,
-		Outputs:     outputs,
-		BackupsRoot: filepath.Join(dir, "backups"),
-		DBReader:    opts.dbReader,
-		DBConfig:    opts.dbConfig,
+		Classifier:     classifier,
+		Reader:         scripted,
+		Journal:        writer,
+		Outputs:        outputs,
+		BackupsRoot:    filepath.Join(dir, "backups"),
+		BackupMaxBytes: 16 * 1024 * 1024,
+		DBReader:       opts.dbReader,
+		DBConfig:       opts.dbConfig,
 	})
 	if err != nil {
 		t.Fatal(err)
