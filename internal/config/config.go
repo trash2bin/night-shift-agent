@@ -563,6 +563,9 @@ func LoadEnv(lookup func(string) (string, bool)) (Env, error) {
 		*r.dst = val
 	}
 	env.DeepSeekBaseURL, _ = lookup("DEEPSEEK_BASE_URL")
+	if model, ok := lookup("DEEPSEEK_MODEL"); ok {
+		env.DeepSeekModel = strings.TrimSpace(model)
+	}
 	env.ConfigPath = ResolveConfigPath("", lookup)
 	if _, err := os.Stat(env.TargetSSHKey); err != nil {
 		return Env{}, fmt.Errorf("environment TARGET_SSH_KEY: path %q: %w", env.TargetSSHKey, err)
@@ -573,6 +576,7 @@ func LoadEnv(lookup func(string) (string, bool)) (Env, error) {
 type Env struct {
 	DeepSeekAPIKey  string
 	DeepSeekBaseURL string
+	DeepSeekModel   string
 	TargetSSHHost   string
 	TargetSSHUser   string
 	TargetSSHKey    string

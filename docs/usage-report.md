@@ -11,7 +11,7 @@ AI-инструмента — снимок локальных логов на 20
 `~/.pi/agent/sessions/--Users-ivan-code-night-shift-agent--/*.jsonl` — **8 файлов, 84.9 МиБ**
 (88 985 826 байт) на 2026-12-22 08:52 UTC, сеансы 2026-12-16…2026-12-21. Каталог растёт по
 мере работы, поэтому таблица ниже — снимок на указанный момент, а не постоянная величина.
-Сырые логи в репозиторий не добавляются (см. `docs/ai-sessions/README.md`), в отчёте —
+Сырые логи лежат в ZIP-архиве в `docs/ai-sessions/` (см. `docs/ai-sessions/README.md`), в отчёте —
 агрегаты.
 
 Как считано (схема JSONL Pi v3):
@@ -66,7 +66,7 @@ AI-инструмента — снимок локальных логов на 20
 
 Источник — `usage` в файле задачи (`docs/contracts.md`, раздел «Статус и CLI») и
 `docs/reference-s1-trace.md`. Расход одной задачи — это сумма `SessionState.Usage` сессий ops и
-verify, посчитанная ядром `agentygo v0.1.10` по `models.json`; валюта реестра — RUB.
+verify, посчитанная ядром `agentygo v0.1.11` по `models.json`; валюта реестра — RUB.
 
 | Прогон | Ходов | Тулов | input | output | reasoning | cache_read | Стоимость, RUB |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -90,7 +90,7 @@ S10 на чужой схеме — 0.25 ₽ (20 ходов, 22 тула, пер�
 
 ## Сходимость с учётом usage ядра
 
-Ядро (`agentygo v0.1.10`, `llm/accounting.go`) считает стоимость по `models.json` так:
+Ядро (`agentygo v0.1.11`, `llm/accounting.go`) считает стоимость по `models.json` так:
 
 ```text
 cost = ((input - cache_read - cache_write) * input_per_million

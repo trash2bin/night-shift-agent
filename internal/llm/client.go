@@ -6,9 +6,6 @@ import (
 	"net/url"
 	"strings"
 
-	sdk "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-
 	corellm "github.com/trash2bin/agentygo/llm"
 	"github.com/trash2bin/agentygo/llm/openai"
 )
@@ -27,14 +24,5 @@ func NewClient(apiKey, baseURL string) (corellm.Client, error) {
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return nil, errors.New("environment DEEPSEEK_BASE_URL: must be an absolute http(s) URL")
 	}
-	sdkClient := sdk.NewClient(
-		option.WithAPIKey(apiKey),
-		option.WithBaseURL(baseURL),
-		option.WithMaxRetries(0),
-	)
-	client, err := openai.New(&sdkClient)
-	if err != nil {
-		return nil, err
-	}
-	return client, nil
+	return openai.NewClient(apiKey, baseURL)
 }

@@ -253,6 +253,7 @@ func TestLoadEnv(t *testing.T) {
 	values := map[string]string{
 		"DEEPSEEK_API_KEY":  "sk-test",
 		"DEEPSEEK_BASE_URL": "https://example.invalid/v1",
+		"DEEPSEEK_MODEL":    " custom-model ",
 		"TARGET_SSH_HOST":   "target",
 		"TARGET_SSH_USER":   "ops",
 		"TARGET_SSH_KEY":    keyFile,
@@ -265,7 +266,7 @@ func TestLoadEnv(t *testing.T) {
 	}
 	if env.DeepSeekAPIKey != "sk-test" || env.TargetSSHHost != "target" || env.TargetSSHUser != "ops" ||
 		env.TargetSSHKey != keyFile || env.DeepSeekBaseURL != "https://example.invalid/v1" ||
-		env.ConfigPath != "/etc/agent/custom.json" {
+		env.DeepSeekModel != "custom-model" || env.ConfigPath != "/etc/agent/custom.json" {
 		t.Fatalf("env = %+v", env)
 	}
 

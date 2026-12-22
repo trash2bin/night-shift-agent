@@ -51,7 +51,10 @@ func runServeOn(ctx context.Context, cfgPath string, logger *slog.Logger, listen
 	if err != nil {
 		return err
 	}
-	registry, err := llm.LoadRegistry(cfg.ModelRegistry)
+	if env.DeepSeekModel != "" {
+		cfg.Model = env.DeepSeekModel
+	}
+	registry, err := llm.LoadRegistryForModel(cfg.ModelRegistry, env.DeepSeekModel, cfg.Pool)
 	if err != nil {
 		return err
 	}

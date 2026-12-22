@@ -1,5 +1,5 @@
 {
-  "model": "deepseek/deepseek-v4.1-flash-1214@provider=modelrun/fp4&allow_fallbacks=false",
+  "model": "deepseek-flash",
   "pool": "smart",
   "language": "ru",
   "plans_per_task": 5,

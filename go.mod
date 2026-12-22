@@ -4,10 +4,9 @@ go 1.27.5
 
 require (
 	github.com/landlock-lsm/go-landlock v0.11.2
-	github.com/openai/openai-go/v3 v3.98.0
 	github.com/pganalyze/pg_query_go/v6 v6.2.5
 	github.com/tidwall/jsonc v0.3.4
-	github.com/trash2bin/agentygo v0.1.10
+	github.com/trash2bin/agentygo v0.1.11
 	golang.org/x/crypto v0.57.0
 	google.golang.org/protobuf v1.33.0
 	mvdan.cc/sh/v3 v3.15.0
@@ -18,6 +17,7 @@ require (
 	github.com/buger/jsonparser v1.1.2 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/invopop/jsonschema v0.14.0 // indirect
+	github.com/openai/openai-go/v3 v3.98.0 // indirect
 	github.com/pb33f/ordered-map/v2 v2.3.1 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
 	github.com/tidwall/gjson v1.20.0 // indirect

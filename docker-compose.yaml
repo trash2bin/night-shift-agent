@@ -19,11 +19,20 @@ services:
         source: ${TARGET_SSH_KEY_HOST:-./secrets/lab_key}
         target: /run/agent/target_key
         read_only: true
+      - type: bind
+        source: ${AGENT_CONFIG_HOST:-./config.example.json}
+        target: /etc/agent/config.json
+        read_only: true
+      - type: bind
+        source: ${MODELS_REGISTRY_HOST:-./models.json}
+        target: /etc/agent/models.json
+        read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     environment:
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?DEEPSEEK_API_KEY is required}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-}
       TARGET_SSH_HOST: ${TARGET_SSH_HOST:-target}
       TARGET_SSH_USER: ${TARGET_SSH_USER:-ops}
       TARGET_SSH_KEY: ${TARGET_SSH_KEY:-/run/agent/target_key}

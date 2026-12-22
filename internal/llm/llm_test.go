@@ -3,6 +3,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -132,6 +133,69 @@ func TestNewRouterComputesCostUSD(t *testing.T) {
 }
 
 const completedStream = "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":1,\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"created_at\":1,\"status\":\"completed\",\"model\":\"deepseek-chat\",\"output\":[],\"usage\":{\"input_tokens\":1000000,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":500000,\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n"
+
+func TestLoadRegistryForModelAddsMissingModel(t *testing.T) {
+	path := writeRegistry(t, testRegistryJSON)
+	const customModel = "vendor/model@route/x&flag=false"
+	registry, err := LoadRegistryForModel(path, customModel, "smart")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckModelPool(registry, customModel, "smart"); err != nil {
+		t.Fatal(err)
+	}
+	spec, ok := registry.Models[customModel]
+	if !ok || spec.Provider != "deepseek" || !spec.Capabilities.Streaming || !spec.Capabilities.ToolCalling {
+		t.Fatalf("custom model = %+v, ok=%v", spec, ok)
+	}
+	if !strings.Contains(strings.Join(registry.Pools["smart"], ","), "deepseek") {
+		t.Fatalf("pool chain = %v", registry.Pools["smart"])
+	}
+	existing, err := LoadRegistryForModel(path, "deepseek-chat", "smart")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if existing.Models["deepseek-chat"].Pricing.InputPerMillion != 1 {
+		t.Fatalf("existing pricing changed: %+v", existing.Models["deepseek-chat"].Pricing)
+	}
+	plain, err := LoadRegistryForModel(path, "", "smart")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := plain.Models[customModel]; ok {
+		t.Fatal("empty env model must not modify registry")
+	}
+}
+
+func TestRootExampleConfigMatchesRegistry(t *testing.T) {
+	registry, err := LoadRegistry(filepath.Join("..", "..", "models.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join("..", "..", "config.example.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var example struct {
+		Model string `json:"model"`
+		Pool  string `json:"pool"`
+	}
+	if err := json.Unmarshal(data, &example); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckModelPool(registry, example.Model, example.Pool); err != nil {
+		t.Fatal(err)
+	}
+	if example.Model != "deepseek-flash" || example.Pool != "smart" {
+		t.Fatalf("example model/pool = %q/%q, want deepseek-flash/smart", example.Model, example.Pool)
+	}
+	if registry.Currency != "USD" {
+		t.Fatalf("registry currency = %q, want USD", registry.Currency)
+	}
+	if _, ok := registry.Models["deepseek-flash"]; !ok {
+		t.Fatal("registry is missing deepseek-flash")
+	}
+}
 
 func TestLoadRegistryCarriesDeclaredCurrency(t *testing.T) {
 	declared := strings.Replace(testRegistryJSON, `{`, `{"currency":"RUB",`, 1)

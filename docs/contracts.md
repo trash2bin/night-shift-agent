@@ -13,7 +13,10 @@
   подкоманды: `agent --config <path> status`).
 - **Окружение** — только секреты и контракт ТЗ: `DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL`,
   `TARGET_SSH_HOST`, `TARGET_SSH_USER`, `TARGET_SSH_KEY`, `TARGET_SSH_KEY_HOST` (хостовая сторона
-  монтирования ключа; читает compose, не процесс), путь к конфигу `AGENT_CONFIG`, а также
+  монтирования ключа; читает compose, не процесс), путь к конфигу `AGENT_CONFIG`, необязательный
+  `DEEPSEEK_MODEL` (override модели, helper дополняет реестр по схеме ядра), а также
+  compose-переменные `AGENT_CONFIG_HOST` и `MODELS_REGISTRY_HOST` (хост-пути JSON-конфига и
+  реестра моделей для read-only bind mount; процесс их не читает) и
   `AGENT_WEB_HOST_PORT` (интерполяция compose для публикации порта на loopback; процесс его не
   читает). Остальные настройки сервиса в окружении не читаются.
 - **JSON-конфиг сервиса** — файл по `AGENT_CONFIG` (по умолчанию `/etc/agent/config.json`),
@@ -24,7 +27,7 @@
 
 | Ключ | По умолчанию | Смысл |
 |---|---|---|
-| `model` | — (обязателен) | идентификатор модели из секции `models` реестра; проверяется по `Registry.Models` на старте, уходит в `core.Budget.Model` |
+| `model` | — (обязателен) | идентификатор модели из секции `models` реестра; проверяется по `Registry.Models` на старте, уходит в `core.Budget.Model`; непустой `DEEPSEEK_MODEL` переопределяет значение |
 | `pool` | — (обязателен) | имя пула из секции `pools` реестра; проверяется по `Registry.Pools` на старте, уходит в `core.Budget.Pool` |
 | `language` | `ru` | язык человекочитаемых ответов модели (`ru`/`en` или иное имя/код); ядро получает его в системных промптах ops и verify; машинные значения и команды не переводятся |
 | `model_registry` | `/etc/agent/models.json` | реестр моделей ядра |
@@ -221,18 +224,32 @@ fingerprint-ов нет, в решениях watcher он не участвуе�
   отклоняют загрузку реестра. Неявного перехода между пулами нет: запасные провайдеры перечисляются
   в цепочке.
 - Сборка: `llm.LoadRegistry(model_registry)` и
-  `llm.NewRouter(registry, clients, usageSink, meter, logger)`; клиенты — `llm/openai` с
+  `llm.NewRouter(registry, clients, usageSink, meter, logger)`; клиенты — `llm/openai.NewClient` с
   `DEEPSEEK_BASE_URL` и `DEEPSEEK_API_KEY`.
 - Стоимость считает роутер по `pricing` реестра: `llm/openai` заполняет только токены
   (`InputTokens`, `OutputTokens`, `ReasoningTokens`, `CacheReadTokens`, `CacheWriteTokens`). Без
   реестра или цен `CostUSD` нулевой и денежный потолок не работает. Валюта задаётся в реестре
   верхним полем `currency` (ISO 4217, по умолчанию `USD`; для Polza — `RUB`) и относится ко всем
   ценам `pricing` за миллион токенов (включая `reasoning_per_million`); пересчёта курсов в коде
-  нет. Ядро `agentygo` с `v0.1.10` переносит `currency` реестра в `Usage.Currency` и
+  нет. Ядро `agentygo` с `v0.1.11` переносит `currency` реестра в `Usage.Currency` и
   `SessionResult.Currency`; приложение хранит и показывает `cost` и `currency` из результата ядра.
 - Проверка конфигурации: `model` ∈ `Registry.Models`, `pool` ∈ `Registry.Pools` на старте,
   ошибка называет переменную. Имя пула ядро сверяет только на первом обращении к модели
   (`llm.ProviderChain`, `unknown provider pool`).
+- JSON-конфиг и реестр моделей по умолчанию (`./config.example.json` и `./models.json`)
+  монтируются compose read-only в `/etc/agent/config.json` и `/etc/agent/models.json`; пути на
+  хосте переопределяются `AGENT_CONFIG_HOST`/`MODELS_REGISTRY_HOST`, поэтому смену провайдера,
+  модели и тарифа можно применить пересозданием контейнера без пересборки образа.
+- Необязательный `DEEPSEEK_MODEL` переопределяет `model` после загрузки конфига; `LoadRegistryForModel`
+  сначала строго читает реестр, а при отсутствии модели добавляет её в `models`, провайдера и
+  пул (провайдер `deepseek`/первый из пула, пул из конфига, `streaming`/`tool_calling`, нулевые
+  цены) и повторно валидирует через ядро. Структура `models`/`providers`/`pools` сохраняется.
+- Поставляемый `models.json` по умолчанию содержит официальные модели DeepSeek
+  (`deepseek-flash`) с провайдером `deepseek`, пулом `smart` и валютой `USD`;
+  `config.example.json` выбирает `deepseek-flash`/`smart`. Один клиент `llm/openai`
+  обслуживает все провайдеры реестра по общему `DEEPSEEK_BASE_URL` и `DEEPSEEK_API_KEY`, поэтому
+  другой OpenAI-совместимый провайдер подключается правкой `models.json`/JSON-конфига или
+  `DEEPSEEK_MODEL` без кода.
 
 ## Статус и CLI
 
@@ -1738,6 +1755,25 @@ type TaskService interface {
   получают только `db.Reader`, `db.Writer` — только `internal/executor`. SQL guard
   (`CheckRead`/`CheckWrite`) разбирает `pg_query_go/v6`, исполняет только `Deparse` и повторно
   разбирает каноническую строку. `psql` в bash остаётся `forbidden-psql`.
+
+## Остаточные риски
+
+- **Окно между preflight-проверкой и исполнением (TOCTOU).** Между проверкой пути/предусловий
+  планировщиком или read-guard и отдельным SSH-вызовом (read-only `bash`, запуск команды,
+  запись) остаётся теоретическое окно для параллельного процесса на target. Закрыть его
+  полностью можно только fd-pinning/`openat2` или target-side песочницей, что недоступно через
+  SSH-транспорт. Риск сужен закреплёнными предусловиями `binary_path`/`binary_sha256`/
+  `binary_inode`/`binary_mode`, `write_path`/`write_identity`, каноническими путями
+  `ResolvedArgv` и замком окна изменения; модель угроз — защита от ошибок и инъекций модели, а не
+  от враждебного процесса с доступом к target. При инциденте разбор идёт по `journal.jsonl`,
+  логам сервиса и target (`journalctl`/файлы).
+- **Бэкап чувствительного `file_write` до одобрения.** Создаётся при подготовке плана, чтобы
+  зафиксировать `content_sha256` и `Preview.Backup`; закрыт правами `0600`/`0700` в state volume.
+  Если требуется не читать секрет планировщиком до approve, создание бэкапа нужно переносить в
+  исполнитель.
+- **Wall-clock сверка БД.** Сверка count/fingerprint идёт под блокировкой строк, но параллельный
+  DDL или изменение схемы между preview и транзакцией не исключены; дополнительные риски —
+  `sudo -u postgres` обходит права приложения/RLS, а автоматического отката по кнопке нет.
 
 ## Глоссарий
 
