@@ -15,7 +15,7 @@
 
 - Каркас Go-приложения по фиксированной раскладке модулей: `cmd/agent` (демон и CLI),
   `internal/{config,logging,domain,journal,store,gate,target,db,planner,executor,agents,orchestrator,channel,memory,prompts,llm,sandbox}`.
-  Ядро — внешний модуль `github.com/trash2bin/agentygo` `v0.1.10`: сессии `ops` и `verify` живут в
+  Ядро — внешний модуль `github.com/trash2bin/agentygo` `v0.1.11`: сессии `ops` и `verify` живут в
   одном процессе, каждая задача — своя сессия ядра, парковка на одобрение плана — своим
   control-тулом (`tools.Park`/`tools.ParkOf`, метка `core.ToolDef.Control`,
   `core.Interaction.Kind/Payload`, `core.Reply.Payload`), а различие ролей — группой опций на
@@ -124,7 +124,7 @@
 ## Impact
 
 - Новый Go-модуль: `go.mod`/`go.sum`, `cmd/agent`, `internal/*` — вся первая поставка.
-- Внешние зависимости: `github.com/trash2bin/agentygo` `v0.1.10` (ядровые change'и
+- Внешние зависимости: `github.com/trash2bin/agentygo` `v0.1.11` (ядровые change'и
   `parking-tools-and-session-options`, `per-session-options` и `core-contract-fixes` выпущены;
   на время разработки ядро подключается через `go.work` на локальную копию; перед сдачей `go.work`
   убирается, сборка идёт с пином из `go.mod`); `mvdan.cc/sh/v3`,

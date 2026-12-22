@@ -52,7 +52,7 @@
 
 ## 6. Ядро, промпты и тулы ops-агента
 
-- [x] 6.1 Подключить ядро `github.com/trash2bin/agentygo` `v0.1.10`: пин в `go.mod`, `go.work` на время разработки, абзац в README про пин и `GOWORK=off go mod tidy`; проверить: сборка, пустой `go mod tidy -diff`, README.
+- [x] 6.1 Подключить ядро `github.com/trash2bin/agentygo` `v0.1.11`: пин в `go.mod`, `go.work` на время разработки, абзац в README про пин и `GOWORK=off go mod tidy`; проверить: сборка, пустой `go mod tidy -diff`, README.
 - [x] 6.2 `internal/prompts`: `*.tmpl` с `embed` и функциями доступа (системные промпты ops и verify, текст перезапуска verify, `WrapUpPrompt`, описания тулов, маркер недоверенного содержимого); короткие однострочные отказы и ошибки тула — литералы в коде, длинные/спорные тексты — только в шаблонах; проверить: непустые тексты без кириллицы, полный список шаблонов и префиксы отказов.
 - [x] 6.3 `internal/llm`: клиент DeepSeek через `llm/openai` с `DEEPSEEK_BASE_URL` и `DEEPSEEK_API_KEY` (роутер и реестр — 6.13); проверить: unit-тест base URL, ключ не попадает в лог и в `String()`.
 - [x] 6.4 Реестр тулов ops-сессии: ровно восемь имён (`bash`, `start_plan`, `add_actions`, `finish_plan`, `ask_user`, `execute_plan_action`, `run_script`, `remember`; при `disable_ask_user: true` — семь), провайдер по адресу сессии, `start_plan`/`add_actions`/`finish_plan`/`execute_plan_action` — `Control: true`, провайдерные (`bash`, `run_script`, `remember`) — `timeout_millis > 0`; проверить: имена набора в обоих режимах `disable_ask_user`, вызов вне набора отклоняется, control-тул вне гейта частоты.
@@ -147,8 +147,8 @@
 - [x] 14.2 Журналы прогонов на учебном сервере: поломка сервиса — в первой поставке, просьба по данным — после фазы 2; проверить: журналы в репозитории, соответствуют схеме, по ним восстанавливается ход задачи.
 - [x] 14.3 Отчёт о расходе: токены и деньги на разработку и на типичный прогон; проверить: цифры, источник, сходимость с учётом usage ядра.
 - [x] 14.4 `openspec validate ops-verify-agents --strict` без замечаний и `./scripts/check.sh` зелёный; проверить: обе команды успешны.
-- [ ] 14.5 Логи сессий AI-инструментов (сдача владельца, не код): собрать и положить в репозиторий; проверить: файлы есть и открываются. Каталог `docs/ai-sessions/` и инструкция подготовлены (`README.md`), сырые JSONL кладёт владелец.
-- [x] 14.6 Убрать `go.work`/`go.work.sum` и локальную копию ядра, прогнать `GOWORK=off go mod tidy`; проверить: сборка и тесты с пином `v0.1.10` из `go.mod`, `go list -m github.com/trash2bin/agentygo` печатает `v0.1.10`.
+- [x] 14.5 Логи сессий AI-инструментов (сдача владельца, не код): собрать и положить в репозиторий; проверить: файлы есть и открываются. Каталог `docs/ai-sessions/` и инструкция подготовлены (`README.md`), сырые JSONL кладёт владелец.
+- [x] 14.6 Убрать `go.work`/`go.work.sum` и локальную копию ядра, прогнать `GOWORK=off go mod tidy`; проверить: сборка и тесты с пином `v0.1.11` из `go.mod`, `go list -m github.com/trash2bin/agentygo` печатает `v0.1.11`.
 
 ## 15. Спайк БД через bash и фаза 2 (объём зафиксирован change `database-access-boundary`)
 
@@ -165,4 +165,4 @@
 
 - Заархивировать change после сдачи: `openspec archive ops-verify-agents`.
 - Проверить, что дельты слились в `openspec/specs/{command-gate,agent-tools,script-sandbox,plan-approval,verify-agent,agent-runtime,task-lifecycle,human-channel,deployment,lab-server,test-harness}/spec.md`.
-- После завершения разработки убрать `go.work` и убедиться, что сборка идёт с пином `v0.1.10` (задача 14.6).
+- После завершения разработки убрать `go.work` и убедиться, что сборка идёт с пином `v0.1.11` (задача 14.6).
