@@ -17,7 +17,9 @@ func testPolicy() Policy {
 		RLimitASBytes:    512 * 1024 * 1024,
 		RLimitFSIZEBytes: 16 * 1024 * 1024,
 		RLimitNOFILE:     64,
-		RLimitNPROC:      64,
+		// RLIMIT_NPROC считается на весь real UID, а под ним живут потоки раннера и
+		// параллельных тест-бинарников: маленький предел роняет fork в песочнице.
+		RLimitNPROC: 4096,
 	}
 }
 
